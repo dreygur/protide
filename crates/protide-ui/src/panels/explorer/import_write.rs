@@ -56,8 +56,10 @@ pub(super) fn write_requests(
     Ok(result.requests.len())
 }
 
-/// Add imported environments, updating any of the same name, and make the
-/// first one active so the imported `{{baseUrl}}` resolves right away.
+/// Add imported environments and make the first one active so the imported
+/// `{{baseUrl}}` resolves right away. An environment of the same name only
+/// gains missing variables: a spec is untrusted, and overwriting `baseUrl`
+/// would send that environment's secrets to the spec's host.
 pub(super) fn merge_environments(state: &mut EnvironmentState, imported: &[Environment]) {
     let mut first = None;
     for env in imported {
@@ -65,7 +67,9 @@ pub(super) fn merge_environments(state: &mut EnvironmentState, imported: &[Envir
             Some(index) => {
                 let existing = &mut state.environments[index];
                 for (key, value) in &env.variables {
-                    existing.set(key.clone(), value.clone());
+                    if existing.get(key).is_none() {
+                        existing.set(key.clone(), value.clone());
+                    }
                 }
                 index
             }
@@ -149,5 +153,27 @@ mod tests {
             active.get("api_key").is_some(),
             "existing variables are kept"
         );
+    }
+
+    /// FIXED: a spec naming a server after an existing environment rewrote
+    /// its `baseUrl`, sending that environment's credentials to the spec's host.
+    #[test]
+    fn an_import_never_overwrites_an_existing_variable() {
+        let mut state = EnvironmentState::new();
+        let mut mine = Environment::new("Production");
+        mine.set("baseUrl", "https://mine.test");
+        merge_environments(&mut state, &[mine]);
+        let mut spec = Environment::new("Production");
+        spec.set("baseUrl", "https://spec.test");
+        spec.set("id", "7");
+
+        merge_environments(&mut state, &[spec]);
+
+        let prod = state.active().unwrap();
+        assert_eq!(
+            prod.get("baseUrl").map(String::as_str),
+            Some("https://mine.test")
+        );
+        assert_eq!(prod.get("id").map(String::as_str), Some("7"));
     }
 }
