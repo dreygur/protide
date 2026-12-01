@@ -1,6 +1,11 @@
 use std::collections::HashSet;
 
-use serde_json::Value;
+use serde_json::{Map, Value};
+
+const NULL_TYPE: &str = "null";
+const COMBINATORS: [&str; 2] = ["oneOf", "anyOf"];
+const BINARY_FORMAT: &str = "binary";
+const SWAGGER_FILE_TYPE: &str = "file";
 
 /// Resolve a local JSON $ref like "#/components/schemas/Foo"
 pub(super) fn resolve_ref<'a>(root: &'a Value, reference: &str) -> Option<&'a Value> {
@@ -13,251 +18,219 @@ pub(super) fn resolve_ref<'a>(root: &'a Value, reference: &str) -> Option<&'a Va
     Some(current)
 }
 
-/// Get example body string from a content entry (OpenAPI requestBody content value)
-pub(super) fn get_schema_example(content: &Value, root: &Value) -> Option<String> {
-    if let Some(example) = content.get("example") {
-        return Some(if example.is_string() {
-            example.as_str().unwrap_or_default().to_string()
-        } else {
-            serde_json::to_string_pretty(example).ok()?
-        });
+/// Follow a local $ref; a node without one, or with a dangling one, is returned as is.
+pub(super) fn deref<'a>(node: &'a Value, root: &'a Value) -> &'a Value {
+    match node.get("$ref").and_then(Value::as_str) {
+        Some(reference) => resolve_ref(root, reference).unwrap_or(node),
+        None => node,
     }
-
-    if let Some(schema) = content.get("schema") {
-        let resolved = if let Some(r) = schema.get("$ref").and_then(|v| v.as_str()) {
-            resolve_ref(root, r).unwrap_or(schema)
-        } else {
-            schema
-        };
-
-        if let Some(example) = resolved.get("example") {
-            return Some(if example.is_string() {
-                example.as_str().unwrap_or_default().to_string()
-            } else {
-                serde_json::to_string_pretty(example).ok()?
-            });
-        }
-
-        return generate_schema_example(resolved, root, &mut HashSet::new());
-    }
-
-    None
 }
 
-/// Get example string for a parameter value
-pub(super) fn get_example_value(param: &Value, root: &Value) -> String {
-    if let Some(example) = param.get("example") {
-        if let Some(s) = example.as_str() {
-            return s.to_string();
-        }
-        return example.to_string();
-    }
-
-    if let Some(schema) = param.get("schema") {
-        let resolved = if let Some(r) = schema.get("$ref").and_then(|v| v.as_str()) {
-            resolve_ref(root, r).unwrap_or(schema)
-        } else {
-            schema
-        };
-
-        if let Some(example) = resolved.get("example") {
-            if let Some(s) = example.as_str() {
-                return s.to_string();
-            }
-            return example.to_string();
-        }
-
-        let schema_type = resolved
-            .get("type")
-            .and_then(|v| v.as_str())
-            .unwrap_or("string");
-        return match schema_type {
-            "integer" | "number" => "0".to_string(),
-            "boolean" => "true".to_string(),
-            _ => "{{value}}".to_string(),
-        };
-    }
-
-    "{{value}}".to_string()
-}
-
-/// Generate a pretty-printed JSON example string for a schema.
-///
-/// `visited` tracks `$ref` names currently being resolved on the current
-/// recursion path, so that self-referential schemas (e.g. `Node { children:
-/// Node[] }`) don't recurse forever and stack-overflow. When a `$ref`
-/// already on the path is encountered, recursion stops for that branch and a
-/// minimal placeholder is returned instead.
-fn generate_schema_example(
-    schema: &Value,
-    root: &Value,
-    visited: &mut HashSet<String>,
-) -> Option<String> {
-    let ref_name = schema
-        .get("$ref")
-        .and_then(|v| v.as_str())
-        .map(|s| s.to_string());
-    let schema = if let Some(r) = &ref_name {
-        resolve_ref(root, r).unwrap_or(schema)
-    } else {
-        schema
-    };
-
-    if let Some(r) = &ref_name
-        && !visited.insert(r.clone())
-    {
-        // Cycle detected: this $ref is already being resolved further up
-        // the recursion path. Stop here instead of recursing again.
-        return Some("{}".to_string());
-    }
-
-    let result = generate_schema_example_inner(schema, root, visited);
-
-    if let Some(r) = &ref_name {
-        visited.remove(r);
-    }
-
-    result
-}
-
-fn generate_schema_example_inner(
-    schema: &Value,
-    root: &Value,
-    visited: &mut HashSet<String>,
-) -> Option<String> {
-    // allOf: merge properties from all sub-schemas
-    if let Some(all_of) = schema.get("allOf").and_then(|v| v.as_array()) {
-        let mut merged = serde_json::Map::new();
-        for sub in all_of {
-            let resolved = if let Some(r) = sub.get("$ref").and_then(|v| v.as_str()) {
-                resolve_ref(root, r).unwrap_or(sub)
-            } else {
-                sub
-            };
-            if let Some(props) = resolved.get("properties").and_then(|v| v.as_object()) {
-                for (k, v) in props {
-                    merged.insert(k.clone(), generate_property_example(v, root, visited));
-                }
-            }
-        }
-        if !merged.is_empty() {
-            return serde_json::to_string_pretty(&Value::Object(merged)).ok();
-        }
-    }
-
-    let schema_type = schema.get("type").and_then(|v| v.as_str());
-
-    // No explicit type but has properties → treat as object
-    if schema_type.is_none() && schema.get("properties").is_some() {
-        let mut obj = serde_json::Map::new();
-        if let Some(props) = schema.get("properties").and_then(|v| v.as_object()) {
-            for (key, prop) in props {
-                obj.insert(key.clone(), generate_property_example(prop, root, visited));
-            }
-        }
-        return serde_json::to_string_pretty(&Value::Object(obj)).ok();
-    }
-
-    match schema_type? {
-        "object" => {
-            let mut obj = serde_json::Map::new();
-            if let Some(props) = schema.get("properties").and_then(|v| v.as_object()) {
-                for (key, prop) in props {
-                    obj.insert(key.clone(), generate_property_example(prop, root, visited));
-                }
-            }
-            serde_json::to_string_pretty(&Value::Object(obj)).ok()
-        }
-        "array" => {
-            if let Some(items) = schema.get("items") {
-                let item = generate_property_example(items, root, visited);
-                serde_json::to_string_pretty(&Value::Array(vec![item])).ok()
-            } else {
-                Some("[]".to_string())
-            }
-        }
-        "string" => Some("\"string\"".to_string()),
-        "integer" | "number" => Some("0".to_string()),
-        "boolean" => Some("true".to_string()),
+/// First entry of a 3.1 `examples` array, or the `value` of the first entry
+/// of an `examples` map of Example Objects.
+fn first_example(examples: &Value) -> Option<&Value> {
+    match examples {
+        Value::Array(items) => items.first(),
+        Value::Object(map) => map.values().next()?.get("value"),
         _ => None,
     }
 }
 
-/// Generate an example `Value` for a single property schema. See
-/// [`generate_schema_example`] for the cycle-detection contract of `visited`.
-fn generate_property_example(schema: &Value, root: &Value, visited: &mut HashSet<String>) -> Value {
-    let ref_name = schema
-        .get("$ref")
-        .and_then(|v| v.as_str())
-        .map(|s| s.to_string());
-    let schema = if let Some(r) = &ref_name {
-        resolve_ref(root, r).unwrap_or(schema)
-    } else {
-        schema
-    };
-
-    if let Some(r) = &ref_name
-        && !visited.insert(r.clone())
-    {
-        // Cycle detected: stop recursing for this branch.
-        return Value::Object(serde_json::Map::new());
-    }
-
-    let result = generate_property_example_inner(schema, root, visited);
-
-    if let Some(r) = &ref_name {
-        visited.remove(r);
-    }
-
-    result
+/// The value a node states outright. `const` is the only valid value, so it
+/// beats `example`.
+pub(super) fn stated_example(node: &Value) -> Option<&Value> {
+    node.get("const")
+        .or_else(|| node.get("example"))
+        .or_else(|| node.get("examples").and_then(first_example))
 }
 
-fn generate_property_example_inner(
+/// A value as request text: strings verbatim, anything else as JSON.
+pub(super) fn value_text(value: &Value) -> String {
+    match value {
+        Value::String(s) => s.clone(),
+        other => other.to_string(),
+    }
+}
+
+/// The type a schema names; a 3.1 type array yields its first non null entry.
+fn schema_type(schema: &Value) -> Option<&str> {
+    let named = match schema.get("type") {
+        Some(Value::String(t)) => Some(t.as_str()),
+        Some(Value::Array(types)) => types
+            .iter()
+            .filter_map(Value::as_str)
+            .find(|t| *t != NULL_TYPE),
+        _ => None,
+    };
+    named.or_else(|| {
+        if schema.get("properties").is_some() {
+            Some("object")
+        } else if schema.get("items").is_some() {
+            Some("array")
+        } else {
+            None
+        }
+    })
+}
+
+/// Whether a form field carries file content rather than text.
+pub(super) fn is_binary(schema: &Value) -> bool {
+    schema_type(schema) == Some(SWAGGER_FILE_TYPE)
+        || schema.get("format").and_then(Value::as_str) == Some(BINARY_FORMAT)
+}
+
+fn string_example(format: Option<&str>) -> Value {
+    let text = match format {
+        Some("email") => "user@example.com",
+        Some("uri") | Some("url") => "https://example.com",
+        Some("uuid") => "550e8400-e29b-41d4-a716-446655440000",
+        Some("date") => "2024-01-01",
+        Some("date-time") => "2024-01-01T00:00:00Z",
+        _ => "string",
+    };
+    Value::String(text.to_string())
+}
+
+fn property_example(schema: &Value, root: &Value, visited: &mut HashSet<String>) -> Value {
+    example(schema, root, visited).unwrap_or_else(|| string_example(None))
+}
+
+fn object_example(
     schema: &Value,
     root: &Value,
     visited: &mut HashSet<String>,
+) -> Map<String, Value> {
+    let mut obj = Map::new();
+    if let Some(props) = schema.get("properties").and_then(Value::as_object) {
+        for (key, prop) in props {
+            obj.insert(key.clone(), property_example(prop, root, visited));
+        }
+    }
+    obj
+}
+
+/// Own properties plus every allOf part that yields an object.
+fn all_of_example(
+    schema: &Value,
+    parts: &[Value],
+    root: &Value,
+    visited: &mut HashSet<String>,
 ) -> Value {
-    if let Some(example) = schema.get("example") {
-        return example.clone();
+    let mut merged = object_example(schema, root, visited);
+    for part in parts {
+        if let Some(Value::Object(map)) = example(part, root, visited) {
+            merged.extend(map);
+        }
+    }
+    Value::Object(merged)
+}
+
+fn example_inner(schema: &Value, root: &Value, visited: &mut HashSet<String>) -> Option<Value> {
+    if let Some(value) = stated_example(schema) {
+        return Some(value.clone());
+    }
+    if let Some(parts) = schema.get("allOf").and_then(Value::as_array) {
+        return Some(all_of_example(schema, parts, root, visited));
+    }
+    if let Some(first) = COMBINATORS
+        .iter()
+        .find_map(|key| schema.get(*key)?.as_array()?.first())
+    {
+        return example(first, root, visited);
     }
 
-    let schema_type = schema
-        .get("type")
-        .and_then(|v| v.as_str())
-        .unwrap_or("string");
-
-    match schema_type {
-        "string" => match schema.get("format").and_then(|v| v.as_str()) {
-            Some("email") => Value::String("user@example.com".to_string()),
-            Some("uri") | Some("url") => Value::String("https://example.com".to_string()),
-            Some("uuid") => Value::String("550e8400-e29b-41d4-a716-446655440000".to_string()),
-            Some("date") => Value::String("2024-01-01".to_string()),
-            Some("date-time") => Value::String("2024-01-01T00:00:00Z".to_string()),
-            _ => Value::String("string".to_string()),
-        },
-        "integer" => Value::Number(0.into()),
-        "number" => serde_json::Number::from_f64(0.0)
-            .map(Value::Number)
-            .unwrap_or(Value::Null),
+    Some(match schema_type(schema)? {
+        "object" => Value::Object(object_example(schema, root, visited)),
+        "array" => Value::Array(
+            schema
+                .get("items")
+                .map(|items| vec![property_example(items, root, visited)])
+                .unwrap_or_default(),
+        ),
+        "string" => string_example(schema.get("format").and_then(Value::as_str)),
+        "integer" => Value::from(0),
+        "number" => Value::from(0.0),
         "boolean" => Value::Bool(true),
-        "array" => {
-            if let Some(items) = schema.get("items") {
-                Value::Array(vec![generate_property_example(items, root, visited)])
-            } else {
-                Value::Array(vec![])
-            }
-        }
-        "object" => {
-            let mut obj = serde_json::Map::new();
-            if let Some(props) = schema.get("properties").and_then(|v| v.as_object()) {
-                for (key, prop) in props {
-                    obj.insert(key.clone(), generate_property_example(prop, root, visited));
-                }
-            }
-            Value::Object(obj)
-        }
-        _ => Value::Null,
+        _ => return None,
+    })
+}
+
+/// Example value for a schema, `None` when it names no usable type.
+///
+/// `visited` holds the $refs on the current recursion path, so a self
+/// referential schema (`Node { children: Node[] }`) ends in `{}` instead of
+/// overflowing the stack. Every $ref, allOf parts included, passes through here.
+fn example(schema: &Value, root: &Value, visited: &mut HashSet<String>) -> Option<Value> {
+    let Some(reference) = schema.get("$ref").and_then(Value::as_str) else {
+        return example_inner(schema, root, visited);
+    };
+    if !visited.insert(reference.to_string()) {
+        return Some(Value::Object(Map::new()));
     }
+    let value = example_inner(deref(schema, root), root, visited);
+    visited.remove(reference);
+    value
+}
+
+/// Example value for a schema, starting a fresh cycle guard.
+pub(super) fn schema_example(schema: &Value, root: &Value) -> Option<Value> {
+    example(schema, root, &mut HashSet::new())
+}
+
+/// Example value for a media type entry: its own example first, then its schema's.
+pub(super) fn content_example(content: &Value, root: &Value) -> Option<Value> {
+    stated_example(content)
+        .cloned()
+        .or_else(|| schema_example(content.get("schema")?, root))
+}
+
+/// Body text for a media type entry. A string example is sent verbatim.
+pub(super) fn get_schema_example(content: &Value, root: &Value) -> Option<String> {
+    match content_example(content, root)? {
+        Value::String(s) => Some(s),
+        other => serde_json::to_string_pretty(&other).ok(),
+    }
+}
+
+/// A parameter's literal example, from the parameter or its schema. `None`
+/// means the importer has to fall back to a placeholder.
+pub(super) fn param_example(param: &Value, root: &Value) -> Option<String> {
+    let schema = param.get("schema").map(|s| deref(s, root));
+    stated_example(param)
+        .or_else(|| stated_example(schema?))
+        .map(value_text)
+}
+
+fn collect_properties(
+    schema: &Value,
+    root: &Value,
+    visited: &mut HashSet<String>,
+    out: &mut Map<String, Value>,
+) {
+    if let Some(reference) = schema.get("$ref").and_then(Value::as_str)
+        && !visited.insert(reference.to_string())
+    {
+        return;
+    }
+    let schema = deref(schema, root);
+    if let Some(props) = schema.get("properties").and_then(Value::as_object) {
+        out.extend(props.clone());
+    }
+    for part in schema
+        .get("allOf")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+    {
+        collect_properties(part, root, visited, out);
+    }
+}
+
+/// Property schemas of an object schema, following $ref and allOf.
+pub(super) fn properties(schema: &Value, root: &Value) -> Map<String, Value> {
+    let mut out = Map::new();
+    collect_properties(schema, root, &mut HashSet::new(), &mut out);
+    out
 }
 
 #[cfg(test)]

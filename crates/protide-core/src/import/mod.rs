@@ -16,6 +16,7 @@ pub use curl::parse_curl;
 pub use openapi::parse_openapi;
 pub use postman::parse_postman;
 
+use crate::models::Environment;
 use http_parser::Request;
 use std::path::Path;
 
@@ -92,6 +93,8 @@ pub struct ImportResult {
     pub request_folders: Vec<Option<String>>,
     /// Any warnings during import
     pub warnings: Vec<String>,
+    /// Environments the source defines, such as one per OpenAPI server
+    pub environments: Vec<Environment>,
 }
 
 impl ImportResult {
@@ -101,6 +104,7 @@ impl ImportResult {
             requests: Vec::new(),
             request_folders: Vec::new(),
             warnings: Vec::new(),
+            environments: Vec::new(),
         }
     }
 

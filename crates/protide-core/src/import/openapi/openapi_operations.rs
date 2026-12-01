@@ -1,240 +1,132 @@
-use std::collections::HashMap;
-
 use http_parser::{HttpMethod, KeyValue, Request, RequestMeta};
 use serde_json::Value;
 
-use super::openapi_security::{SecuritySchemeInfo, apply_security};
-use super::schema;
-use super::schema::{get_example_value, get_schema_example};
+use super::openapi_body::{encode_pair, placeholder, request_body, swagger2_body};
+use super::openapi_security::{AuthTarget, apply_security};
+use super::openapi_servers::BASE_URL_VAR;
+use super::schema::{deref, param_example};
+use super::{Import, Spec, param_in, param_name};
 
-#[allow(clippy::too_many_arguments)]
+const ACCEPT: &str = "Accept";
+const COOKIE: &str = "Cookie";
+
+fn text(node: &Value, key: &str) -> Option<String> {
+    node.get(key).and_then(Value::as_str).map(str::to_string)
+}
+
+/// Path level params, each replaced by an operation param with the same
+/// name and location.
+fn merged_params<'a>(
+    path_params: &'a [Value],
+    operation: &'a Value,
+    root: &'a Value,
+) -> Vec<&'a Value> {
+    let mut merged: Vec<&Value> = path_params.iter().map(|p| deref(p, root)).collect();
+    let op_params = operation.get("parameters").and_then(Value::as_array);
+    for param in op_params.into_iter().flatten() {
+        let param = deref(param, root);
+        merged.retain(|m| param_name(m) != param_name(param) || param_in(m) != param_in(param));
+        merged.push(param);
+    }
+    merged
+}
+
+/// Every `{name}` in the path template becomes an environment variable,
+/// valued by its param's example when there is one.
+fn record_path_vars(path: &str, params: &[&Value], root: &Value, import: &mut Import) {
+    let names = path
+        .split('{')
+        .skip(1)
+        .filter_map(|s| s.split_once('}').map(|(name, _)| name));
+    for name in names {
+        let value = params
+            .iter()
+            .find(|p| param_in(p) == "path" && param_name(p) == name)
+            .and_then(|p| param_example(p, root))
+            .unwrap_or_default();
+        import.path_vars.entry(name.to_string()).or_insert(value);
+    }
+}
+
 pub(super) fn parse_operation(
     path: &str,
-    method_str: &str,
+    method: HttpMethod,
     operation: &Value,
-    base_url: &str,
-    root: &Value,
     path_params: &[Value],
-    security_schemes: &HashMap<String, SecuritySchemeInfo>,
-    global_consumes: &[String],
-    global_security: &[String],
-) -> Option<(Option<String>, Request)> {
-    let method = HttpMethod::from_str(method_str)?;
-
-    // Convert OpenAPI path params {id} → protide env vars {{id}}
-    let normalized_path = path.replace('{', "{{").replace('}', "}}");
-
-    let name = operation
-        .get("operationId")
-        .and_then(|v| v.as_str())
-        .map(|s| s.to_string())
-        .or_else(|| {
-            operation
-                .get("summary")
-                .and_then(|v| v.as_str())
-                .map(|s| s.to_string())
-        });
-
-    let description = operation
-        .get("description")
-        .and_then(|v| v.as_str())
-        .map(|s| s.to_string());
-
-    // First tag → folder grouping
-    let folder = operation
-        .get("tags")
-        .and_then(|v| v.as_array())
-        .and_then(|arr| arr.first())
-        .and_then(|v| v.as_str())
-        .map(|s| s.to_string());
+    spec: &Spec,
+    import: &mut Import,
+) -> (Option<String>, Request) {
+    let root = spec.root;
+    let op = format!("{} {}", method.as_str(), path);
+    let params = merged_params(path_params, operation, root);
+    record_path_vars(path, &params, root, import);
 
     let mut headers: Vec<KeyValue> = Vec::new();
-    let mut query_parts: Vec<String> = Vec::new();
-
-    // Merge path-level params with operation-level (operation overrides path-level)
-    let op_params = operation
-        .get("parameters")
-        .and_then(|v| v.as_array())
-        .cloned()
-        .unwrap_or_default();
-    let all_params: Vec<&Value> = {
-        let mut merged: Vec<&Value> = path_params.iter().collect();
-        for op_p in &op_params {
-            let op_name = op_p.get("name").and_then(|v| v.as_str()).unwrap_or("");
-            let op_in = op_p.get("in").and_then(|v| v.as_str()).unwrap_or("");
-            merged.retain(|p| {
-                !(p.get("name").and_then(|v| v.as_str()).unwrap_or("") == op_name
-                    && p.get("in").and_then(|v| v.as_str()).unwrap_or("") == op_in)
-            });
-            merged.push(op_p);
-        }
-        merged
-    };
-
-    for param in &all_params {
-        let resolved: &Value = if let Some(r) = param.get("$ref").and_then(|v| v.as_str()) {
-            schema::resolve_ref(root, r).unwrap_or(param)
-        } else {
-            param
-        };
-
-        let param_in = resolved.get("in").and_then(|v| v.as_str()).unwrap_or("");
-        let param_name = resolved.get("name").and_then(|v| v.as_str()).unwrap_or("");
-
-        match param_in {
-            "header" => headers.push(KeyValue::new(param_name, get_example_value(resolved, root))),
-            "query" => query_parts.push(format!(
-                "{}={}",
-                urlencoding::encode(param_name),
-                urlencoding::encode(&get_example_value(resolved, root))
+    let mut query: Vec<String> = Vec::new();
+    let mut cookies: Vec<String> = Vec::new();
+    for param in &params {
+        let name = param_name(param);
+        let example = param_example(param, root);
+        match param_in(param) {
+            "header" => headers.push(KeyValue::new(
+                name,
+                example.unwrap_or_else(|| placeholder(name)),
+            )),
+            "query" => query.push(encode_pair(name, example.as_deref())),
+            "cookie" => cookies.push(format!(
+                "{name}={}",
+                example.unwrap_or_else(|| placeholder(name))
             )),
             _ => {}
         }
     }
 
-    let mut body = if let Some(request_body) = operation.get("requestBody") {
-        parse_request_body(request_body, &mut headers, root)
-    } else {
-        None
+    let body = match operation.get("requestBody") {
+        Some(request) => request_body(request, &op, &mut headers, root, import),
+        None => swagger2_body(&params, operation, &op, spec, &mut headers, import),
     };
 
-    // Swagger 2.0: body parameter + consumes-driven Content-Type
-    if body.is_none()
-        && let Some(body_param) = all_params
-            .iter()
-            .find(|p| p.get("in").and_then(|v| v.as_str()) == Some("body"))
+    if let Some(first) = operation.pointer("/produces/0").and_then(Value::as_str)
+        && !headers.iter().any(|h| h.key.eq_ignore_ascii_case(ACCEPT))
     {
-        let resolved = if let Some(r) = body_param.get("$ref").and_then(|v| v.as_str()) {
-            schema::resolve_ref(root, r).unwrap_or(body_param)
-        } else {
-            body_param
-        };
-        let op_consumes: Vec<String> = operation
-            .get("consumes")
-            .and_then(|v| v.as_array())
-            .map(|arr| {
-                arr.iter()
-                    .filter_map(|v| v.as_str().map(|s| s.to_string()))
-                    .collect()
-            })
-            .unwrap_or_default();
-        let content_type = op_consumes
-            .first()
-            .or_else(|| global_consumes.first())
-            .map(|s| s.as_str())
-            .unwrap_or("application/json");
-        if !headers
-            .iter()
-            .any(|h| h.key.eq_ignore_ascii_case("Content-Type"))
-        {
-            headers.push(KeyValue::new("Content-Type", content_type));
-        }
-        if let Some(schema_val) = resolved.get("schema") {
-            let content_entry = serde_json::json!({ "schema": schema_val });
-            body = get_schema_example(&content_entry, root);
-        }
+        headers.push(KeyValue::new(ACCEPT, first));
     }
 
-    // Swagger 2.0 Accept from produces
-    if let Some(produces) = operation.get("produces").and_then(|v| v.as_array())
-        && let Some(first) = produces.first().and_then(|v| v.as_str())
-        && !headers.iter().any(|h| h.key.eq_ignore_ascii_case("Accept"))
-    {
-        headers.push(KeyValue::new("Accept", first));
-    }
-
-    // Security: operation-level then global
-    let op_security: Vec<Value> = operation
+    // An operation's own `security` replaces the root list; an empty one
+    // means the operation takes no auth.
+    let requirements = operation
         .get("security")
-        .and_then(|v| v.as_array())
-        .cloned()
-        .unwrap_or_default();
-    if !op_security.is_empty() {
-        apply_security(
-            &op_security,
-            security_schemes,
-            &mut headers,
-            &mut query_parts,
-        );
-    } else if !global_security.is_empty() {
-        let fallback: Vec<Value> = global_security
-            .iter()
-            .map(|name| serde_json::json!({ name: [] }))
-            .collect();
-        apply_security(&fallback, security_schemes, &mut headers, &mut query_parts);
+        .and_then(Value::as_array)
+        .unwrap_or(&spec.security);
+    let mut target = AuthTarget {
+        headers: &mut headers,
+        query: &mut query,
+        cookies: &mut cookies,
+    };
+    apply_security(requirements, &spec.schemes, &mut target, import);
+
+    if !cookies.is_empty() {
+        headers.push(KeyValue::new(COOKIE, cookies.join("; ")));
     }
 
-    let url = if query_parts.is_empty() {
-        format!("{}{}", base_url.trim_end_matches('/'), normalized_path)
-    } else {
-        format!(
-            "{}{}?{}",
-            base_url.trim_end_matches('/'),
-            normalized_path,
-            query_parts.join("&")
-        )
-    };
+    let template = path.replace('{', "{{").replace('}', "}}");
+    let mut url = format!("{}{template}", placeholder(BASE_URL_VAR));
+    if !query.is_empty() {
+        url.push('?');
+        url.push_str(&query.join("&"));
+    }
 
     let mut request = Request::new(method, url);
     request.headers = headers;
     request.body = body;
     request.meta = RequestMeta {
-        name,
-        description,
+        name: text(operation, "operationId").or_else(|| text(operation, "summary")),
+        description: text(operation, "description"),
         ..Default::default()
     };
-
-    Some((folder, request))
-}
-
-pub(super) fn parse_request_body(
-    body: &Value,
-    headers: &mut Vec<KeyValue>,
-    root: &Value,
-) -> Option<String> {
-    let content = body.get("content")?;
-
-    if let Some(json_content) = content.get("application/json") {
-        if !headers
-            .iter()
-            .any(|h| h.key.eq_ignore_ascii_case("Content-Type"))
-        {
-            headers.push(KeyValue::new("Content-Type", "application/json"));
-        }
-        return get_schema_example(json_content, root);
-    }
-    if let Some(form_content) = content.get("application/x-www-form-urlencoded") {
-        if !headers
-            .iter()
-            .any(|h| h.key.eq_ignore_ascii_case("Content-Type"))
-        {
-            headers.push(KeyValue::new(
-                "Content-Type",
-                "application/x-www-form-urlencoded",
-            ));
-        }
-        return get_schema_example(form_content, root);
-    }
-    if let Some(mp_content) = content.get("multipart/form-data") {
-        if !headers
-            .iter()
-            .any(|h| h.key.eq_ignore_ascii_case("Content-Type"))
-        {
-            headers.push(KeyValue::new("Content-Type", "multipart/form-data"));
-        }
-        return get_schema_example(mp_content, root);
-    }
-    if let Some(obj) = content.as_object()
-        && let Some((ct, type_content)) = obj.iter().next()
-    {
-        if !headers
-            .iter()
-            .any(|h| h.key.eq_ignore_ascii_case("Content-Type"))
-        {
-            headers.push(KeyValue::new("Content-Type", ct.clone()));
-        }
-        return get_schema_example(type_content, root);
-    }
-
-    None
+    let folder = operation
+        .pointer("/tags/0")
+        .and_then(Value::as_str)
+        .map(str::to_string);
+    (folder, request)
 }

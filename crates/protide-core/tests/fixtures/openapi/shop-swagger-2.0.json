@@ -1,0 +1,46 @@
+{
+  "swagger": "2.0",
+  "info": { "title": "Shop", "version": "1.0" },
+  "host": "shop.test",
+  "basePath": "/v1",
+  "schemes": ["https", "http"],
+  "consumes": ["application/json"],
+  "produces": ["application/json"],
+  "securityDefinitions": {
+    "basic": { "type": "basic" },
+    "key": { "type": "apiKey", "in": "query", "name": "api_key" }
+  },
+  "security": [{ "basic": [] }],
+  "definitions": {
+    "Order": {
+      "type": "object",
+      "properties": {
+        "sku": { "type": "string", "example": "SKU-1" },
+        "qty": { "type": "integer" }
+      }
+    }
+  },
+  "paths": {
+    "/orders": {
+      "post": {
+        "operationId": "createOrder",
+        "produces": ["application/json"],
+        "parameters": [
+          { "in": "body", "name": "order", "schema": { "$ref": "#/definitions/Order" } }
+        ]
+      }
+    },
+    "/orders/{orderId}/invoice": {
+      "post": {
+        "operationId": "uploadInvoice",
+        "consumes": ["multipart/form-data"],
+        "security": [{ "key": [] }],
+        "parameters": [
+          { "in": "path", "name": "orderId", "type": "string", "required": true },
+          { "in": "formData", "name": "note", "type": "string" },
+          { "in": "formData", "name": "pdf", "type": "file" }
+        ]
+      }
+    }
+  }
+}

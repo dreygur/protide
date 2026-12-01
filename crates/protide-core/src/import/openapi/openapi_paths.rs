@@ -1,44 +1,42 @@
-use std::collections::HashMap;
-
+use http_parser::HttpMethod;
 use serde_json::Value;
 
-use super::ImportResult;
 use super::openapi_operations::parse_operation;
-use super::openapi_security::SecuritySchemeInfo;
+use super::schema::deref;
+use super::{Import, Spec};
 
-#[allow(clippy::too_many_arguments)]
-pub(super) fn parse_path_item(
-    path: &str,
-    item: &Value,
-    base_url: &str,
-    root: &Value,
-    security_schemes: &HashMap<String, SecuritySchemeInfo>,
-    global_consumes: &[String],
-    global_security: &[String],
-    result: &mut ImportResult,
-) {
-    let methods = ["get", "post", "put", "patch", "delete", "head", "options"];
+const METHODS: [&str; 8] = [
+    "get", "post", "put", "patch", "delete", "head", "options", "trace",
+];
+/// Path item keys that are not operations
+const PATH_ITEM_FIELDS: [&str; 5] = ["$ref", "summary", "description", "servers", "parameters"];
+const EXTENSION_PREFIX: &str = "x-";
+
+fn warn_unknown_methods(path: &str, item: &Value, import: &mut Import) {
+    let Some(fields) = item.as_object() else {
+        return;
+    };
+    for key in fields.keys() {
+        let known = METHODS.contains(&key.as_str()) || PATH_ITEM_FIELDS.contains(&key.as_str());
+        if !known && !key.starts_with(EXTENSION_PREFIX) {
+            import.warn(format!("{path}: unknown method '{key}' is not imported"));
+        }
+    }
+}
+
+pub(super) fn parse_path_item(path: &str, item: &Value, spec: &Spec, import: &mut Import) {
+    let item = deref(item, spec.root);
+    warn_unknown_methods(path, item, import);
     let path_params = item
         .get("parameters")
-        .and_then(|v| v.as_array())
-        .cloned()
-        .unwrap_or_default();
+        .and_then(Value::as_array)
+        .map_or(&[][..], Vec::as_slice);
 
-    for method_str in methods {
-        if let Some(operation) = item.get(method_str)
-            && let Some((folder, req)) = parse_operation(
-                path,
-                method_str,
-                operation,
-                base_url,
-                root,
-                &path_params,
-                security_schemes,
-                global_consumes,
-                global_security,
-            )
-        {
-            result.add_request_in_folder(req, folder);
-        }
+    for key in METHODS {
+        let (Some(operation), Some(method)) = (item.get(key), HttpMethod::from_str(key)) else {
+            continue;
+        };
+        let (folder, request) = parse_operation(path, method, operation, path_params, spec, import);
+        import.result.add_request_in_folder(request, folder);
     }
 }

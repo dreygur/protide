@@ -1,18 +1,99 @@
 //! OpenAPI/Swagger specification parser
 //!
-//! Parses OpenAPI 3.x and Swagger 2.0 specifications into HTTP requests.
+//! Parses OpenAPI 3.x and Swagger 2.0 specifications into HTTP requests,
+//! plus one environment per server holding `baseUrl` and the path params.
 
+mod openapi_body;
 mod openapi_operations;
 mod openapi_paths;
 mod openapi_security;
+mod openapi_servers;
 mod schema;
 
-use serde::Deserialize;
+use std::collections::HashMap;
+
+use indexmap::IndexMap;
 use serde_json::Value;
 
 use super::ImportResult;
 use openapi_paths::parse_path_item;
-use openapi_security::extract_security_schemes;
+use openapi_security::{SecuritySchemeInfo, extract_security_schemes};
+use openapi_servers::server_environments;
+
+/// What every operation reads from the document root.
+struct Spec<'a> {
+    root: &'a Value,
+    schemes: HashMap<String, SecuritySchemeInfo>,
+    /// Swagger 2 `consumes`, the fallback for operations that name none
+    consumes: Vec<String>,
+    /// Root `security`, applied to operations without their own
+    security: Vec<Value>,
+}
+
+/// The import being built, plus path params gathered for the environments.
+struct Import {
+    result: ImportResult,
+    /// Path param name to its example, first seen wins
+    path_vars: IndexMap<String, String>,
+}
+
+impl Import {
+    /// Record a dropped item once; the same gap tends to repeat per operation.
+    fn warn(&mut self, warning: String) {
+        if !self.result.warnings.contains(&warning) {
+            self.result.add_warning(warning);
+        }
+    }
+}
+
+/// Where a parameter goes: path, query, header, cookie, body or formData.
+fn param_in(param: &Value) -> &str {
+    param.get("in").and_then(Value::as_str).unwrap_or("")
+}
+
+fn param_name(param: &Value) -> &str {
+    param.get("name").and_then(Value::as_str).unwrap_or("")
+}
+
+fn string_list(node: Option<&Value>) -> Vec<String> {
+    node.and_then(Value::as_array)
+        .map(|arr| {
+            arr.iter()
+                .filter_map(|v| v.as_str().map(str::to_string))
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+/// Every $ref that points outside this document, which the importer cannot follow.
+fn collect_external_refs(node: &Value, out: &mut Vec<String>) {
+    match node {
+        Value::Object(map) => {
+            if let Some(reference) = map.get("$ref").and_then(Value::as_str)
+                && !reference.starts_with('#')
+                && !out.iter().any(|r| r == reference)
+            {
+                out.push(reference.to_string());
+            }
+            map.values().for_each(|v| collect_external_refs(v, out));
+        }
+        Value::Array(items) => items.iter().for_each(|v| collect_external_refs(v, out)),
+        _ => {}
+    }
+}
+
+fn warn_unsupported(root: &Value, import: &mut Import) {
+    let mut external = Vec::new();
+    collect_external_refs(root, &mut external);
+    for reference in external {
+        import.warn(format!("external $ref '{reference}' is not resolved"));
+    }
+    if let Some(webhooks) = root.get("webhooks").and_then(Value::as_object) {
+        for name in webhooks.keys() {
+            import.warn(format!("webhook '{name}' is not imported"));
+        }
+    }
+}
 
 /// Parse an OpenAPI/Swagger specification
 pub fn parse_openapi(input: &str) -> Result<ImportResult, String> {
@@ -21,97 +102,53 @@ pub fn parse_openapi(input: &str) -> Result<ImportResult, String> {
     } else {
         serde_yaml::from_str(input).map_err(|e| format!("Failed to parse OpenAPI YAML: {}", e))?
     };
-
-    let spec: OpenApiSpec = serde_json::from_value(root.clone())
-        .map_err(|e| format!("Failed to interpret OpenAPI spec: {}", e))?;
-
-    let mut result = ImportResult::new();
-
-    if let Some(info) = &spec.info {
-        result.name = info.title.clone();
+    if !root.is_object() {
+        return Err("Failed to interpret OpenAPI spec: not an object".to_string());
     }
 
-    let base_url = get_base_url(&spec);
-    let security_schemes = extract_security_schemes(&root);
-    let global_consumes: Vec<String> = root
-        .get("consumes")
-        .and_then(|v| v.as_array())
-        .map(|arr| {
-            arr.iter()
-                .filter_map(|v| v.as_str().map(|s| s.to_string()))
-                .collect()
-        })
-        .unwrap_or_default();
-    let global_security = root
-        .get("security")
-        .and_then(|v| v.as_array())
-        .map(|arr| {
-            arr.iter()
-                .filter_map(|s| s.as_object())
-                .filter_map(|obj| obj.keys().next().cloned())
-                .collect::<Vec<_>>()
-        })
-        .unwrap_or_default();
+    let mut import = Import {
+        result: ImportResult::new(),
+        path_vars: IndexMap::new(),
+    };
+    import.result.name = root
+        .pointer("/info/title")
+        .and_then(Value::as_str)
+        .map(str::to_string);
+    warn_unsupported(&root, &mut import);
 
-    if let Some(paths) = &spec.paths {
-        for (path, path_item) in paths {
-            parse_path_item(
-                path,
-                path_item,
-                &base_url,
-                &root,
-                &security_schemes,
-                &global_consumes,
-                &global_security,
-                &mut result,
-            );
+    let spec = Spec {
+        root: &root,
+        schemes: extract_security_schemes(&root, &mut import),
+        consumes: string_list(root.get("consumes")),
+        security: root
+            .get("security")
+            .and_then(Value::as_array)
+            .cloned()
+            .unwrap_or_default(),
+    };
+    let mut environments = server_environments(&root, &mut import);
+
+    if let Some(paths) = root.get("paths").and_then(Value::as_object) {
+        for (path, item) in paths {
+            parse_path_item(path, item, &spec, &mut import);
         }
     }
 
-    Ok(result)
-}
-
-fn get_base_url(spec: &OpenApiSpec) -> String {
-    if let Some(servers) = &spec.servers
-        && let Some(first) = servers.first()
-        && let Some(url) = &first.url
-    {
-        return url.clone();
+    for env in &mut environments {
+        for (name, value) in &import.path_vars {
+            if env.get(name).is_none() {
+                env.set(name.clone(), value.clone());
+            }
+        }
     }
-
-    let scheme = spec
-        .schemes
-        .as_ref()
-        .and_then(|s| s.first())
-        .cloned()
-        .unwrap_or_else(|| "https".to_string());
-
-    let host = spec.host.clone().unwrap_or_else(|| "localhost".to_string());
-    let base_path = spec.base_path.clone().unwrap_or_default();
-
-    format!("{}://{}{}", scheme, host, base_path)
+    import.result.environments = environments;
+    Ok(import.result)
 }
 
-#[derive(Debug, Deserialize)]
-struct OpenApiSpec {
-    info: Option<OpenApiInfo>,
-    servers: Option<Vec<OpenApiServer>>,
-    host: Option<String>,
-    #[serde(rename = "basePath")]
-    base_path: Option<String>,
-    schemes: Option<Vec<String>>,
-    paths: Option<serde_json::Map<String, Value>>,
-}
-
-#[derive(Debug, Deserialize)]
-struct OpenApiInfo {
-    title: Option<String>,
-}
-
-#[derive(Debug, Deserialize)]
-struct OpenApiServer {
-    url: Option<String>,
-}
+#[cfg(test)]
+mod fixture_tests;
+#[cfg(test)]
+mod regression_tests;
 
 #[cfg(test)]
 mod tests {
@@ -138,8 +175,12 @@ mod tests {
         assert_eq!(result.name, Some("Test API".to_string()));
         assert_eq!(result.requests.len(), 1);
         assert_eq!(result.requests[0].method, HttpMethod::Get);
-        assert_eq!(result.requests[0].url, "https://api.example.com/users");
+        assert_eq!(result.requests[0].url, "{{baseUrl}}/users");
         assert_eq!(result.requests[0].meta.name, Some("getUsers".to_string()));
+        assert_eq!(
+            result.environments[0].get("baseUrl").map(String::as_str),
+            Some("https://api.example.com")
+        );
     }
 
     #[test]
@@ -162,7 +203,11 @@ mod tests {
         let result = parse_openapi(json).unwrap();
         assert_eq!(result.requests.len(), 1);
         assert_eq!(result.requests[0].method, HttpMethod::Post);
-        assert_eq!(result.requests[0].url, "https://api.example.com/v1/users");
+        assert_eq!(result.requests[0].url, "{{baseUrl}}/users");
+        assert_eq!(
+            result.environments[0].get("baseUrl").map(String::as_str),
+            Some("https://api.example.com/v1")
+        );
     }
 
     #[test]
@@ -233,7 +278,7 @@ mod tests {
         let result = parse_openapi(json).unwrap();
         assert_eq!(
             result.requests[0].url,
-            "https://api.example.com/users/{{id}}/posts/{{postId}}"
+            "{{baseUrl}}/users/{{id}}/posts/{{postId}}"
         );
     }
 
@@ -258,8 +303,7 @@ mod tests {
 
         let result = parse_openapi(json).unwrap();
         let url = &result.requests[0].url;
-        assert!(url.contains("page=0"), "page param missing: {}", url);
-        assert!(url.contains("limit=0"), "limit param missing: {}", url);
+        assert_eq!(url, "{{baseUrl}}/users?page={{page}}&limit={{limit}}");
     }
 
     #[test]

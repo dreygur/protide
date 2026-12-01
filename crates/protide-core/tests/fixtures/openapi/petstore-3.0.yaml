@@ -1,0 +1,115 @@
+openapi: 3.0.3
+info:
+  title: Petstore
+  version: 1.0.0
+servers:
+  - url: https://{region}.petstore.test/{version}
+    description: Production
+    variables:
+      region:
+        default: eu
+        enum: [eu, us]
+      version:
+        default: v1
+  - url: http://localhost:8080/
+security:
+  - bearerAuth: []
+  - apiKey: []
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+    apiKey:
+      type: apiKey
+      in: header
+      name: X-Api-Key
+    digestAuth:
+      type: http
+      scheme: digest
+  parameters:
+    PetId:
+      name: petId
+      in: path
+      required: true
+      schema:
+        type: integer
+        example: 42
+  schemas:
+    Pet:
+      type: object
+      required: [name]
+      properties:
+        id:
+          type: integer
+        name:
+          type: string
+          example: Rex
+        owner:
+          $ref: "./common.yaml#/components/schemas/Owner"
+paths:
+  /pets:
+    get:
+      operationId: listPets
+      tags: [pets]
+      parameters:
+        - name: limit
+          in: query
+          schema:
+            type: integer
+            example: 20
+        - name: tag
+          in: query
+          schema:
+            type: string
+        - name: X-Request-Id
+          in: header
+          schema:
+            type: string
+    post:
+      operationId: createPet
+      tags: [pets]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/Pet"
+  /pets/{petId}:
+    parameters:
+      - $ref: "#/components/parameters/PetId"
+    get:
+      operationId: getPet
+      tags: [pets]
+      parameters:
+        - name: session
+          in: cookie
+          schema:
+            type: string
+    delete:
+      operationId: deletePet
+      tags: [pets]
+      security: []
+  /pets/{petId}/photo:
+    parameters:
+      - $ref: "#/components/parameters/PetId"
+    post:
+      operationId: uploadPhoto
+      tags: [pets]
+      requestBody:
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              properties:
+                caption:
+                  type: string
+                  example: On the beach
+                photo:
+                  type: string
+                  format: binary
+  /diag:
+    trace:
+      operationId: traceDiag
+    query:
+      operationId: queryDiag

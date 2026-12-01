@@ -1,6 +1,8 @@
+use super::import_write::{merge_environments, write_requests};
 use super::util::sanitize_filename;
 use super::*;
 use gpui::Context;
+use std::path::Path;
 
 impl ExplorerPanel {
     pub fn import_collection(&mut self, cx: &mut Context<Self>) {
@@ -26,75 +28,82 @@ impl ExplorerPanel {
             |this, file_path, cx| {
                 last_paths::save_last_dir("import_collection", &file_path);
                 if let Ok(content) = fs::read_to_string(&file_path) {
-                    match protide_core::import::import(&content) {
-                        Ok(result) => {
-                            let output_dir = this
-                                .workspace_path
-                                .clone()
-                                .or_else(|| file_path.parent().map(|p| p.to_path_buf()))
-                                .unwrap_or_else(|| PathBuf::from("."));
-                            let collection_dir = if let Some(name) = &result.name {
-                                let dir = output_dir.join(sanitize_filename(name));
-                                let _ = fs::create_dir_all(&dir);
-                                dir
-                            } else {
-                                output_dir.clone()
-                            };
-                            let mut created = 0;
-                            for (i, request) in result.requests.iter().enumerate() {
-                                let filename = request
-                                    .meta
-                                    .name
-                                    .as_ref()
-                                    .map(|n| sanitize_filename(n))
-                                    .unwrap_or_else(|| format!("request-{}", created + 1));
-                                let parent =
-                                    if let Some(Some(folder)) = result.request_folders.get(i) {
-                                        let sub = collection_dir.join(sanitize_filename(folder));
-                                        let _ = fs::create_dir_all(&sub);
-                                        sub
-                                    } else {
-                                        collection_dir.clone()
-                                    };
-                                let filepath = parent.join(format!("{}.http", filename));
-                                match fs::write(&filepath, request.to_http()) {
-                                    Ok(_) => created += 1,
-                                    Err(e) => {
-                                        warn!("Failed to write {}: {}", filepath.display(), e)
-                                    }
-                                }
-                            }
-                            if this.workspace_path.is_some() {
-                                this.collection_items = this.scan_directory(&output_dir);
-                            } else {
-                                this.load_collection_from_path(collection_dir, cx);
-                            }
-                            info!("Imported {} request(s)", created);
-                            let mut msg = format!("Imported {} request(s).", created);
-                            if !result.warnings.is_empty() {
-                                msg.push_str(&format!(
-                                    "\n\n{} warning(s):\n{}",
-                                    result.warnings.len(),
-                                    result.warnings.join("\n")
-                                ));
-                            }
-                            if let Some(win) = this.main_window.upgrade() {
-                                win.update(cx, |win, cx| {
-                                    win.show_modal("Import Complete", &msg, cx)
-                                });
-                            }
-                        }
+                    let (title, msg) = match this.apply_import(&content, &file_path, cx) {
+                        Ok(msg) => ("Import Complete", msg),
                         Err(e) => {
                             error!("Import failed: {}", e);
-                            if let Some(win) = this.main_window.upgrade() {
-                                win.update(cx, |win, cx| win.show_modal("Import Failed", e, cx));
-                            }
+                            ("Import Failed", e)
                         }
+                    };
+                    if let Some(win) = this.main_window.upgrade() {
+                        win.update(cx, |win, cx| win.show_modal(title, &msg, cx));
                     }
                 }
                 cx.notify();
             },
         );
+    }
+
+    /// Import `content` next to `file_path`, or into the open workspace, and
+    /// return the summary to show.
+    fn apply_import(
+        &mut self,
+        content: &str,
+        file_path: &Path,
+        cx: &mut Context<Self>,
+    ) -> Result<String, String> {
+        let result = protide_core::import::import(content)?;
+        let output_dir = self
+            .workspace_path
+            .clone()
+            .or_else(|| file_path.parent().map(|p| p.to_path_buf()))
+            .unwrap_or_else(|| PathBuf::from("."));
+        let collection_dir = match &result.name {
+            Some(name) => output_dir.join(sanitize_filename(name)),
+            None => output_dir.clone(),
+        };
+        let created = write_requests(&result, &collection_dir)?;
+
+        // Environments live with the workspace the import ends up in.
+        let env_root = self
+            .workspace_path
+            .clone()
+            .unwrap_or_else(|| collection_dir.clone());
+        let mut envs = match self.workspace_path {
+            Some(_) => self.env_state.clone(),
+            None => EnvironmentState::load(&env_root),
+        };
+        merge_environments(&mut envs, &result.environments);
+        envs.save(&env_root).map_err(|e| {
+            format!(
+                "Failed to save environments for {}: {}",
+                env_root.display(),
+                e
+            )
+        })?;
+
+        if self.workspace_path.is_some() {
+            self.env_state = envs;
+            self.collection_items = self.scan_directory(&output_dir);
+        } else {
+            self.load_collection_from_path(collection_dir, cx);
+        }
+        info!("Imported {} request(s)", created);
+        let mut msg = format!("Imported {} request(s).", created);
+        if !result.environments.is_empty() {
+            msg.push_str(&format!(
+                " Added {} environment(s).",
+                result.environments.len()
+            ));
+        }
+        if !result.warnings.is_empty() {
+            msg.push_str(&format!(
+                "\n\n{} warning(s):\n{}",
+                result.warnings.len(),
+                result.warnings.join("\n")
+            ));
+        }
+        Ok(msg)
     }
 
     pub(super) fn run_collection_folder(&mut self, path: PathBuf, cx: &mut Context<Self>) {

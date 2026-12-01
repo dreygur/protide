@@ -1,0 +1,80 @@
+openapi: 3.1.0
+info:
+  title: Notes
+  version: 2.0.0
+servers:
+  - url: /api/v2
+    description: Same origin
+components:
+  securitySchemes:
+    oidc:
+      type: openIdConnect
+      openIdConnectUrl: https://id.notes.test/.well-known/openid-configuration
+    sessionCookie:
+      type: apiKey
+      in: cookie
+      name: sid
+    mtls:
+      type: mutualTLS
+  schemas:
+    Note:
+      type: object
+      properties:
+        kind:
+          type: string
+          const: note
+        title:
+          type: string
+          examples: [Groceries, Errands]
+        pinned:
+          type: [boolean, "null"]
+        body:
+          oneOf:
+            - type: string
+              example: milk, eggs
+            - type: object
+paths:
+  /notes:
+    post:
+      operationId: createNote
+      security:
+        - oidc: []
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/Note"
+  /notes/{noteId}/share:
+    post:
+      operationId: shareNote
+      security:
+        - sessionCookie: []
+      parameters:
+        - name: noteId
+          in: path
+          required: true
+          schema:
+            type: string
+          examples:
+            sample:
+              value: n_1
+      requestBody:
+        content:
+          application/x-www-form-urlencoded:
+            schema:
+              type: object
+              properties:
+                email:
+                  type: string
+                  format: email
+                note:
+                  type: string
+                  examples: [have a look]
+webhooks:
+  noteCreated:
+    post:
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/Note"
