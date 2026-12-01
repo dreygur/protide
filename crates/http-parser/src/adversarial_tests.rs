@@ -633,6 +633,15 @@ fn a_body_that_is_only_a_variable_stays_a_body() {
     assert_eq!(requests[0].body.as_deref(), Some("{{payload}}"));
 }
 
+/// FIXED: a form body line carrying a variable lexed as a URL, so a saved
+/// `note={{note}}` body came back as a parse error.
+#[test]
+fn a_form_body_with_a_variable_stays_a_body() {
+    let body = "note={{note}}&id={{id}}";
+    let requests = ok(&format!("POST https://api.test/x\n\n{body}\n"));
+    assert_eq!(requests[0].body.as_deref(), Some(body));
+}
+
 // ---------------------------------------------------------------------------
 // Script blocks
 // ---------------------------------------------------------------------------

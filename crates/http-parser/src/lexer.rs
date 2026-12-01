@@ -211,14 +211,11 @@ impl<'a> Lexer<'a> {
             }
         }
 
-        // A line carrying `{{var}}` is a URL. `{`/`[` normally disqualify it to
-        // keep JSON bodies out, but in URL position a `{{`-prefixed line is a
-        // URL - that is the only spelling of one. The guard must stay positional:
-        // a body is never in URL position, so a body of just `{{payload}}` stays
-        // a body.
-        if trimmed.contains("{{")
-            && (!trimmed.starts_with(['{', '[']) || (expect_url && trimmed.starts_with("{{")))
-        {
+        // A line carrying `{{var}}` is a URL only in URL position, the one place
+        // the parser accepts a URL token. Outside it the line is a body: a body
+        // is never in URL position, so `{{payload}}`, JSON and `note={{note}}`
+        // form bodies all stay bodies.
+        if expect_url && trimmed.contains("{{") {
             return span(Token::Url(trimmed.to_string()));
         }
 
