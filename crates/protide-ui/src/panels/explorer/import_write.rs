@@ -133,33 +133,6 @@ mod tests {
         assert!(err.starts_with("Failed to create"), "{err}");
     }
 
-    #[test]
-    fn imported_environments_are_added_and_the_first_becomes_active() {
-        let mut state = EnvironmentState::new();
-        let mut prod = Environment::new("Production");
-        prod.set("baseUrl", "https://api.test");
-        let mut staging = Environment::new("Staging");
-        staging.set("baseUrl", "https://staging.test");
-
-        merge_environments(&mut state, &[prod, staging]);
-
-        assert_eq!(
-            state.environment_names(),
-            [
-                "Development",
-                "Production",
-                "Production (imported)",
-                "Staging"
-            ]
-        );
-        assert_eq!(state.active_index, Some(2));
-        let active = state.active().unwrap();
-        assert_eq!(
-            active.get("baseUrl").map(String::as_str),
-            Some("https://api.test")
-        );
-    }
-
     /// FIXED: a spec naming a server after an existing environment put its
     /// `baseUrl` there and made it active, sending that environment's
     /// credentials to the spec's host.

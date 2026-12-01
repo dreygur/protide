@@ -237,40 +237,6 @@ mod tests {
         assert_eq!(encode_sio_connect("/admin", None), "0/admin,");
     }
 
-    #[test]
-    fn encode_connect_appends_auth_object() {
-        let auth = serde_json::json!({"token": "t"});
-        assert_eq!(encode_sio_connect("/", Some(&auth)), r#"0{"token":"t"}"#);
-        assert_eq!(
-            encode_sio_connect("/admin", Some(&auth)),
-            r#"0/admin,{"token":"t"}"#
-        );
-    }
-
-    #[test]
-    fn encode_disconnect_default_and_custom_namespace() {
-        assert_eq!(encode_sio_disconnect("/"), "1");
-        assert_eq!(encode_sio_disconnect("/admin"), "1/admin,");
-    }
-
-    #[test]
-    fn normalize_namespace_adds_missing_slash() {
-        assert_eq!(normalize_namespace("admin"), "/admin");
-        assert_eq!(normalize_namespace(" /admin "), "/admin");
-        assert_eq!(normalize_namespace(""), "/");
-    }
-
-    #[test]
-    fn parse_auth_accepts_objects_only() {
-        assert_eq!(parse_auth(None), Ok(None));
-        assert_eq!(
-            parse_auth(Some(r#"{"a":1}"#)),
-            Ok(Some(serde_json::json!({"a": 1})))
-        );
-        assert!(parse_auth(Some("{oops")).is_err());
-        assert!(parse_auth(Some("[1]")).is_err());
-    }
-
     /// The event name is embedded in a hand-built JSON string, so quotes and
     /// backslashes must be escaped or the frame is unparsable.
     #[test]

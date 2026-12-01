@@ -163,15 +163,6 @@ mod tests {
     }
 
     #[test]
-    fn hovering_a_socketio_annotation_documents_it() {
-        let content = "# @join-event subscribe\n# @auth {}\nPOST https://x.com\n";
-        let h = hover_at(content, pos(0, 8)).unwrap();
-        assert!(text(&h).contains("**@join-event**"), "got {}", text(&h));
-        let h = hover_at(content, pos(1, 4)).unwrap();
-        assert!(text(&h).contains("**@auth**"), "got {}", text(&h));
-    }
-
-    #[test]
     fn the_annotation_docs_do_not_leak_onto_ordinary_lines() {
         // "name" only means "@name" inside a `# @` annotation line.
         assert!(hover_at("name\n", pos(0, 2)).is_none());

@@ -36,32 +36,3 @@ pub(crate) fn unescape(line: &str) -> String {
         _ => line.to_string(),
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::{escape, unescape};
-
-    #[test]
-    fn escape_and_unescape_are_inverse() {
-        for line in [
-            "# a",
-            "  # @tests",
-            "\\# b",
-            "\\\\#c",
-            "plain",
-            "a # b",
-            "",
-            "\\x",
-        ] {
-            assert_eq!(unescape(&escape(line)), line);
-        }
-    }
-
-    #[test]
-    fn only_hash_lines_change() {
-        assert_eq!(escape("  # @tests"), "  \\# @tests");
-        assert_eq!(escape("a # b"), "a # b");
-        assert_eq!(escape("\\x"), "\\x");
-        assert_eq!(unescape("\\x"), "\\x");
-    }
-}

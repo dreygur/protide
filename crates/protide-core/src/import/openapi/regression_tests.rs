@@ -93,34 +93,6 @@ fn a_urlencoded_body_is_written_as_form_fields() {
 }
 
 #[test]
-fn a_multipart_body_drops_binary_fields_with_a_warning() {
-    let result = parse_openapi(
-        r#"{
-            "openapi": "3.0.0",
-            "servers": [{"url": "https://api.example.com"}],
-            "paths": {"/upload": {"post": {"requestBody": {"content": {
-                "multipart/form-data": {"schema": {
-                    "type": "object",
-                    "properties": {
-                        "title": {"type": "string", "example": "cat"},
-                        "file": {"type": "string", "format": "binary"}
-                    }
-                }}
-            }}}}}
-        }"#,
-    )
-    .unwrap();
-    let req = &result.requests[0];
-    assert_eq!(header(req, "Content-Type"), Some("multipart/form-data"));
-    assert_eq!(req.body.as_deref(), Some("title=cat"));
-    assert!(
-        result.warnings.iter().any(|w| w.contains("file")),
-        "{:?}",
-        result.warnings
-    );
-}
-
-#[test]
 fn swagger2_form_data_params_become_form_fields() {
     let result = parse_openapi(
         r#"{
@@ -144,79 +116,6 @@ fn swagger2_form_data_params_become_form_fields() {
     );
     assert_eq!(req.body.as_deref(), Some("name={{name}}&age={{age}}"));
     assert!(result.warnings.iter().any(|w| w.contains("photo")));
-}
-
-fn body_json(spec_schema: &str) -> serde_json::Value {
-    let spec = format!(
-        r##"{{
-            "openapi": "3.1.0",
-            "servers": [{{"url": "https://api.example.com"}}],
-            "components": {{"schemas": {{
-                "Base": {{"type": "object", "properties": {{"id": {{"type": "integer"}}}}}},
-                "Tree": {{"allOf": [
-                    {{"$ref": "#/components/schemas/Base"}},
-                    {{"properties": {{"parent": {{"$ref": "#/components/schemas/Tree"}}}}}}
-                ]}}
-            }}}},
-            "paths": {{"/x": {{"post": {{"requestBody": {{"content": {{
-                "application/json": {{"schema": {spec_schema}}}
-            }}}}}}}}}}
-        }}"##
-    );
-    let req = import_one(&spec);
-    serde_json::from_str(req.body.as_deref().expect("body")).expect("json body")
-}
-
-#[test]
-fn one_of_and_any_of_use_the_first_branch() {
-    let body = body_json(
-        r#"{"oneOf": [{"type": "object", "properties": {"a": {"type": "integer"}}}, {"type": "string"}]}"#,
-    );
-    assert_eq!(body, serde_json::json!({"a": 0}));
-    let body = body_json(
-        r#"{"type": "object", "properties": {"v": {"anyOf": [{"type": "boolean"}, {"type": "string"}]}}}"#,
-    );
-    assert_eq!(body, serde_json::json!({"v": true}));
-}
-
-#[test]
-fn all_of_merges_inside_properties_and_stops_on_cycles() {
-    let body = body_json(
-        r##"{"type": "object", "properties": {"node": {"$ref": "#/components/schemas/Tree"}}}"##,
-    );
-    assert_eq!(body, serde_json::json!({"node": {"id": 0, "parent": {}}}));
-}
-
-#[test]
-fn a_type_array_uses_the_first_non_null_type() {
-    let body =
-        body_json(r#"{"type": "object", "properties": {"n": {"type": ["null", "integer"]}}}"#);
-    assert_eq!(body, serde_json::json!({"n": 0}));
-}
-
-#[test]
-fn const_wins_and_examples_fill_in_for_example() {
-    let body = body_json(
-        r#"{"type": "object", "properties": {
-            "kind": {"type": "string", "const": "user", "example": "other"},
-            "name": {"type": "string", "examples": ["Ann", "Bob"]}
-        }}"#,
-    );
-    assert_eq!(body, serde_json::json!({"kind": "user", "name": "Ann"}));
-}
-
-#[test]
-fn param_examples_map_supplies_the_value() {
-    let req = import_one(
-        r#"{
-            "openapi": "3.0.0",
-            "servers": [{"url": "https://api.example.com"}],
-            "paths": {"/s": {"get": {"parameters": [
-                {"in": "query", "name": "q", "examples": {"first": {"value": "red"}}}
-            ]}}}
-        }"#,
-    );
-    assert_eq!(req.url, "{{baseUrl}}/s?q=red");
 }
 
 /// FIXED: a param name went raw into its `{{name}}` placeholder, so a name

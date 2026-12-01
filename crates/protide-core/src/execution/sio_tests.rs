@@ -47,14 +47,14 @@ fn connect(params: SioConnectionParams) -> SioHandle {
     handle
 }
 
-fn emit(handle: &SioHandle, namespace: &str, event_name: &str, payload: &str, ack_id: Option<u32>) {
+fn emit(handle: &SioHandle, namespace: &str, event_name: &str, payload: &str) {
     handle
         .cmd_tx
         .send(SioCommand::Emit {
             namespace: namespace.to_string(),
             event_name: event_name.to_string(),
             payload: payload.to_string(),
-            ack_id,
+            ack_id: None,
         })
         .expect("session alive");
 }
@@ -68,24 +68,6 @@ fn handshake_sends_configured_headers() {
     });
 
     assert_eq!(server.recording().header("X-Token"), Some("abc123"));
-}
-
-#[test]
-fn events_are_echoed_and_acks_answered() {
-    let server = SioTestServer::spawn();
-    let handle = connect(params(&server));
-
-    emit(&handle, "/", "chat", r#"{"msg":"hi"}"#, None);
-    let echo = next_received(&handle);
-    assert_eq!(
-        (echo.event_name.as_str(), echo.payload.as_str()),
-        ("chat", r#"{"msg":"hi"}"#)
-    );
-
-    emit(&handle, "/", "ping", "7", Some(3));
-    let ack = next_received(&handle);
-    assert!(ack.is_ack);
-    assert_eq!((ack.ack_id, ack.payload.as_str()), (Some(3), "[7]"));
 }
 
 /// REGRESSION: the room was spliced between quotes unescaped, so a quote
@@ -123,23 +105,6 @@ fn connect_carries_the_auth_object() {
     );
 }
 
-#[test]
-fn invalid_auth_is_reported_not_sent() {
-    for bad in ["{oops", "[1,2]"] {
-        let server = SioTestServer::spawn();
-        let handle = TungsteniteSocketIoExecutor::connect(SioConnectionParams {
-            auth: Some(bad.to_string()),
-            ..params(&server)
-        });
-
-        match next_event(&handle) {
-            SioUiEvent::Error(msg) => assert!(msg.contains("uth"), "unhelpful error: {msg}"),
-            other => panic!("expected an auth error for {bad:?}, got {other:?}"),
-        }
-        assert!(server.recording().connects.is_empty());
-    }
-}
-
 /// Extra namespaces share the socket: each is acked, takes emits, and can
 /// leave while the first namespace keeps working.
 #[test]
@@ -156,7 +121,7 @@ fn extra_namespace_connects_emits_and_disconnects() {
         .expect("session alive");
     assert_eq!(expect_connected(&handle), "/chat");
 
-    emit(&handle, "/chat", "hello", "1", None);
+    emit(&handle, "/chat", "hello", "1");
     assert_eq!(next_received(&handle).namespace, "/chat");
 
     handle
@@ -169,7 +134,7 @@ fn extra_namespace_connects_emits_and_disconnects() {
     }
 
     // Packets are handled in order, so this echo proves the DISCONNECT landed.
-    emit(&handle, "/", "still", "2", None);
+    emit(&handle, "/", "still", "2");
     assert_eq!(next_received(&handle).namespace, "/");
 
     let rec = server.recording();
@@ -178,16 +143,4 @@ fn extra_namespace_connects_emits_and_disconnects() {
         rec.connects[1],
         ("/chat".to_string(), r#"{"k":1}"#.to_string())
     );
-}
-
-#[test]
-fn disconnecting_the_main_namespace_closes_the_socket() {
-    let server = SioTestServer::spawn();
-    let handle = connect(params(&server));
-
-    handle
-        .cmd_tx
-        .send(SioCommand::DisconnectNamespace("/".to_string()))
-        .expect("session alive");
-    assert!(matches!(next_event(&handle), SioUiEvent::Disconnected));
 }

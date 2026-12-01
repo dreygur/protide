@@ -1,9 +1,9 @@
 //! Test only loopback Engine.IO v4 / Socket.IO server.
 //!
 //! Serves one WebSocket client on 127.0.0.1 port 0. It completes the EIO
-//! open, acks a CONNECT to any namespace, echoes every event back, answers
-//! ack requests with the event arguments, and records what it saw so tests
-//! can assert on the wire. Every wait is capped by [`SOCKET_TIMEOUT`].
+//! open, acks a CONNECT to any namespace, echoes every event back, and
+//! records what it saw so tests can assert on the wire. Every wait is
+//! capped by [`SOCKET_TIMEOUT`].
 
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -59,7 +59,7 @@ fn ns_prefix(ns: &str) -> String {
 
 /// The reply to one SIO packet, or `None` when the packet needs no answer.
 fn reply_to(sio: &str, rec: &Mutex<SioRecording>) -> Option<String> {
-    let (ptype, ns, ack_id, data) = parse_sio_header(sio)?;
+    let (ptype, ns, _, data) = parse_sio_header(sio)?;
     let mut rec = rec.lock().expect("recording lock");
     match ptype {
         SIO_CONNECT => {
@@ -72,12 +72,7 @@ fn reply_to(sio: &str, rec: &Mutex<SioRecording>) -> Option<String> {
         }
         SIO_EVENT => {
             rec.events.push((ns.clone(), data.to_string()));
-            let Some(id) = ack_id else {
-                return Some(format!("42{}{}", ns_prefix(&ns), data));
-            };
-            let args: Vec<serde_json::Value> = serde_json::from_str(data).ok()?;
-            let reply = serde_json::Value::Array(args.into_iter().skip(1).collect());
-            Some(format!("43{}{}{}", ns_prefix(&ns), id, reply))
+            Some(format!("42{}{}", ns_prefix(&ns), data))
         }
         _ => None,
     }

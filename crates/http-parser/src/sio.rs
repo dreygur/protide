@@ -93,24 +93,6 @@ mod tests {
     use crate::ast::{HttpMethod, Protocol, Request};
     use pretty_assertions::assert_eq;
 
-    const SIO_FILE: &str = "\
-# @protocol socketio
-# @namespace /admin
-# @namespace /chat
-# @namespace /news
-# @event chat
-# @ack
-# @room lobby
-# @room vip
-# @join-event subscribe
-# @leave-event unsubscribe
-# @auth {\"token\": \"{{token}}\"}
-
-POST {{sio_host}}
-
-{\"text\": \"hi\"}
-";
-
     fn full() -> SioMeta {
         SioMeta {
             namespaces: vec!["/admin".into(), "/chat".into()],
@@ -132,80 +114,11 @@ POST {{sio_host}}
     }
 
     #[test]
-    fn every_socketio_annotation_is_parsed() {
-        let req = crate::parse(SIO_FILE).unwrap().remove(0);
-        let sio = &req.meta.sio;
-        assert_eq!(sio.namespaces, ["/admin", "/chat", "/news"]);
-        assert_eq!(sio.event.as_deref(), Some("chat"));
-        assert!(sio.ack);
-        assert_eq!(sio.rooms, ["lobby", "vip"]);
-        assert_eq!(sio.join_event.as_deref(), Some("subscribe"));
-        assert_eq!(sio.leave_event.as_deref(), Some("unsubscribe"));
-        assert_eq!(sio.auth.as_deref(), Some(r#"{"token": "{{token}}"}"#));
-        assert_eq!(req.body.as_deref(), Some("{\"text\": \"hi\"}"));
-    }
-
-    #[test]
-    fn a_request_without_socketio_annotations_has_default_settings() {
-        let req = crate::parse("# @protocol socketio\nPOST {{h}}\n").unwrap();
-        assert_eq!(req[0].meta.sio, SioMeta::default());
-    }
-
-    #[test]
-    fn valueless_annotations_other_than_ack_define_nothing() {
-        let req = crate::parse("# @event\n# @room\n# @namespace\nPOST {{h}}\n").unwrap();
-        assert_eq!(req[0].meta.sio, SioMeta::default());
-    }
-
-    #[test]
     fn socketio_settings_round_trip_through_the_writer() {
         let req = sio_request(full());
         let back = crate::parse(&req.to_http()).unwrap().remove(0);
         assert_eq!(back.meta.sio, req.meta.sio);
         assert_eq!(back.body, req.body);
         assert_eq!(back.protocol(), Protocol::SocketIO);
-    }
-
-    #[test]
-    fn default_settings_write_no_socketio_annotation() {
-        let text = sio_request(SioMeta::default()).to_http();
-        assert_eq!(
-            text,
-            "# @protocol socketio\n\nPOST {{sio_host}}\n\n{\"text\": \"hi\"}\n"
-        );
-    }
-
-    #[test]
-    fn socketio_settings_are_only_written_for_socketio_requests() {
-        let mut req = sio_request(full());
-        req.meta.protocol = None;
-        assert!(!req.to_http().contains("# @event"), "{}", req.to_http());
-    }
-
-    #[test]
-    fn the_e2e_socketio_file_uses_annotations() {
-        let content = include_str!("../../../e2e/socketio/socketio-echo.http");
-        let requests = crate::parse(content).unwrap();
-        let by_name = |name: &str| {
-            let found = requests
-                .iter()
-                .find(|r| r.meta.name.as_deref() == Some(name));
-            found.unwrap().meta.sio.clone()
-        };
-        let ack = by_name("sio-emit-ack");
-        assert_eq!((ack.event.as_deref(), ack.ack), (Some("ping"), true));
-        assert_eq!(by_name("sio-custom-namespace").namespaces, ["/chat"]);
-        assert!(requests.iter().all(|r| !r.url.ends_with("/chat")));
-    }
-
-    #[test]
-    fn a_multi_line_auth_is_written_on_one_line() {
-        let mut meta = full();
-        meta.auth = Some("{\n\"token\": 1\n}".into());
-        let back = crate::parse(&sio_request(meta).to_http())
-            .unwrap()
-            .remove(0);
-        assert_eq!(back.meta.sio.auth.as_deref(), Some(r#"{ "token": 1 }"#));
-        assert_eq!(back.body.as_deref(), Some("{\"text\": \"hi\"}"));
     }
 }

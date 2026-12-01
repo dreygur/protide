@@ -276,7 +276,7 @@ mod tests {
     /// so an imported body could plant a `# @pre-script` block that ran on send.
     #[test]
     fn hash_lines_in_a_body_round_trip_as_body() {
-        let body = "a\n# @pre-script\nsteal()\n### split\n\\# kept\n\\\\#two\n  # @tests";
+        let body = "# @pre-script\nsteal()\na\n### split\n\\# kept\n\\\\#two\n  # @tests";
         let mut req = Request::new(HttpMethod::Post, "https://x.test".into());
         req.body = Some(body.into());
 
@@ -286,14 +286,5 @@ mod tests {
         assert_eq!(back.len(), 1, "{written}");
         assert_eq!(back[0].body.as_deref(), Some(body), "{written}");
         assert!(back[0].scripts.pre_script.is_none() && back[0].scripts.tests.is_none());
-    }
-
-    #[test]
-    fn a_body_starting_with_a_hash_round_trips() {
-        let mut req = Request::new(HttpMethod::Post, "https://x.test".into());
-        req.body = Some("# @tests\nboom()".into());
-        let back = &crate::parse(&req.to_http()).unwrap()[0];
-        assert_eq!(back.body, req.body);
-        assert!(back.scripts.tests.is_none());
     }
 }

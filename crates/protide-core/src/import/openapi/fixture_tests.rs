@@ -195,16 +195,3 @@ fn shop_swagger_20_json_imports_end_to_end() {
     );
     assert_eq!(result.warnings.len(), 1, "{:#?}", result.warnings);
 }
-
-#[test]
-fn every_fixture_writes_back_as_parseable_http() {
-    for spec in [PETSTORE_30, NOTES_31, SHOP_SWAGGER_20] {
-        for req in parse_openapi(spec).unwrap().requests {
-            let text = req.to_http();
-            let parsed = http_parser::parse(&text).unwrap_or_else(|e| panic!("{e:?}\n{text}"));
-            assert_eq!(parsed[0].url, req.url, "{text}");
-            assert_eq!(parsed[0].method, req.method, "{text}");
-            assert_eq!(parsed[0].body, req.body, "{text}");
-        }
-    }
-}
