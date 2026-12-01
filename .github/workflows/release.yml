@@ -13,37 +13,14 @@ permissions:
   contents: write
 
 jobs:
-  # Gate: no artifact is built or published unless the full local gate passes on
-  # both platforms first. `make verify` is the same command developers run, so
-  # there is one definition of "verified" rather than a CI-only variant.
-  test:
-    name: Verify (${{ matrix.os }})
-    runs-on: ${{ matrix.os }}
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [ubuntu-latest, macos-latest]
-    steps:
-      - uses: actions/checkout@v7
-
-      - uses: ./.github/actions/linux-deps
-        if: runner.os == 'Linux'
-
-      - uses: dtolnay/rust-toolchain@stable
-
-      - uses: Swatinem/rust-cache@v2
-        with:
-          cache-on-failure: true
-
-      # fmt-check -> clippy (-D warnings) -> tests -> audit. cargo-audit is not
-      # installed on the runner, so that final step reports a skip rather than
-      # failing; advisories are tracked locally against .cargo/audit.toml.
-      - name: make verify
-        run: make verify
-
-  build-linux:
-    name: Build Linux
-    needs: test
+  # Each platform verifies and builds on one runner, so dependencies are
+  # fetched once and the cache is shared. `make verify` is the same command
+  # developers run, so there is one definition of "verified".
+  #
+  # The cache key is shared by name rather than left to the job id, which is
+  # what keeps a rerun from starting cold.
+  linux:
+    name: Verify and build Linux
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
@@ -51,9 +28,7 @@ jobs:
       - uses: ./.github/actions/linux-deps
 
       - name: Install packaging dependencies
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y ruby-dev rpm
+        run: sudo apt-get install -y ruby-dev rpm
 
       - uses: dtolnay/rust-toolchain@stable
         with:
@@ -61,7 +36,14 @@ jobs:
 
       - uses: Swatinem/rust-cache@v2
         with:
+          shared-key: release-linux
           cache-on-failure: true
+
+      # fmt-check -> clippy (-D warnings) -> tests -> audit. cargo-audit is not
+      # installed on the runner, so that final step reports a skip rather than
+      # failing; advisories are tracked locally against .cargo/audit.toml.
+      - name: make verify
+        run: make verify
 
       - name: Build release binary
         run: cargo build --release --locked
@@ -110,18 +92,17 @@ jobs:
             packaging/protide.desktop=/usr/share/applications/protide.desktop \
             crates/protide/assets/protide-logo.png=/usr/share/icons/hicolor/256x256/apps/protide.png
 
-      - uses: softprops/action-gh-release@v3
-        if: startsWith(github.ref, 'refs/tags/')
+      - uses: actions/upload-artifact@v7
         with:
-          files: |
+          name: linux
+          path: |
             protide-*.tar.gz
             protide-*.deb
             protide-*.rpm
-          generate_release_notes: true
+          if-no-files-found: error
 
-  build-macos:
-    name: Build macOS
-    needs: test
+  macos:
+    name: Verify and build macOS
     runs-on: macos-latest
     steps:
       - uses: actions/checkout@v7
@@ -132,7 +113,11 @@ jobs:
 
       - uses: Swatinem/rust-cache@v2
         with:
+          shared-key: release-macos
           cache-on-failure: true
+
+      - name: make verify
+        run: make verify
 
       - name: Build release binary
         run: cargo build --release --locked
@@ -159,8 +144,25 @@ jobs:
             -ov -format UDZO \
             "protide-${VERSION}-macos-arm64.dmg"
 
-      - uses: softprops/action-gh-release@v3
-        if: startsWith(github.ref, 'refs/tags/')
+      - uses: actions/upload-artifact@v7
         with:
-          files: protide-*.dmg
-          generate_release_notes: false
+          name: macos
+          path: protide-*.dmg
+          if-no-files-found: error
+
+  # Gate: nothing is published unless both platforms verified and built.
+  publish:
+    name: Publish release
+    needs: [linux, macos]
+    if: startsWith(github.ref, 'refs/tags/')
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          path: dist
+          merge-multiple: true
+
+      - uses: softprops/action-gh-release@v3
+        with:
+          files: dist/protide-*
+          generate_release_notes: true
