@@ -15,12 +15,47 @@ pub(super) fn build_ws_url(base_url: &str) -> String {
     }
 }
 
-/// Encode a Socket.IO CONNECT packet for a namespace.
-pub(super) fn encode_sio_connect(namespace: &str) -> String {
-    if namespace == "/" {
-        "0".to_string()
+/// `namespace` with the leading slash a CONNECT needs; blank means the
+/// default namespace.
+pub(super) fn normalize_namespace(namespace: &str) -> String {
+    let ns = namespace.trim();
+    if ns.starts_with('/') {
+        ns.to_string()
     } else {
-        format!("0{},", namespace)
+        format!("/{ns}")
+    }
+}
+
+/// Parse the CONNECT auth text. Socket.IO servers reject any auth payload
+/// that is not an object, so that is checked here rather than on the wire.
+pub(super) fn parse_auth(raw: Option<&str>) -> Result<Option<serde_json::Value>, String> {
+    let Some(raw) = raw else {
+        return Ok(None);
+    };
+    let value: serde_json::Value =
+        serde_json::from_str(raw).map_err(|e| format!("Invalid auth JSON: {e}"))?;
+    if !value.is_object() {
+        return Err("Auth must be a JSON object".to_string());
+    }
+    Ok(Some(value))
+}
+
+/// Encode a Socket.IO CONNECT packet for a namespace, with its auth object.
+pub(super) fn encode_sio_connect(namespace: &str, auth: Option<&serde_json::Value>) -> String {
+    let auth = auth.map(|a| a.to_string()).unwrap_or_default();
+    if namespace == "/" {
+        format!("0{auth}")
+    } else {
+        format!("0{namespace},{auth}")
+    }
+}
+
+/// Encode a Socket.IO DISCONNECT packet for a namespace.
+pub(super) fn encode_sio_disconnect(namespace: &str) -> String {
+    if namespace == "/" {
+        "1".to_string()
+    } else {
+        format!("1{namespace},")
     }
 }
 
@@ -156,7 +191,10 @@ mod tests {
             let _ = parse_event_array(raw);
             let _ = build_ws_url(raw);
             let _ = encode_sio_event(raw, raw, raw, Some(7));
-            let _ = encode_sio_connect(raw);
+            let _ = encode_sio_connect(raw, None);
+            let _ = encode_sio_disconnect(raw);
+            let _ = normalize_namespace(raw);
+            let _ = parse_auth(Some(raw));
         }
     }
 
@@ -195,8 +233,42 @@ mod tests {
 
     #[test]
     fn encode_connect_default_and_custom_namespace() {
-        assert_eq!(encode_sio_connect("/"), "0");
-        assert_eq!(encode_sio_connect("/admin"), "0/admin,");
+        assert_eq!(encode_sio_connect("/", None), "0");
+        assert_eq!(encode_sio_connect("/admin", None), "0/admin,");
+    }
+
+    #[test]
+    fn encode_connect_appends_auth_object() {
+        let auth = serde_json::json!({"token": "t"});
+        assert_eq!(encode_sio_connect("/", Some(&auth)), r#"0{"token":"t"}"#);
+        assert_eq!(
+            encode_sio_connect("/admin", Some(&auth)),
+            r#"0/admin,{"token":"t"}"#
+        );
+    }
+
+    #[test]
+    fn encode_disconnect_default_and_custom_namespace() {
+        assert_eq!(encode_sio_disconnect("/"), "1");
+        assert_eq!(encode_sio_disconnect("/admin"), "1/admin,");
+    }
+
+    #[test]
+    fn normalize_namespace_adds_missing_slash() {
+        assert_eq!(normalize_namespace("admin"), "/admin");
+        assert_eq!(normalize_namespace(" /admin "), "/admin");
+        assert_eq!(normalize_namespace(""), "/");
+    }
+
+    #[test]
+    fn parse_auth_accepts_objects_only() {
+        assert_eq!(parse_auth(None), Ok(None));
+        assert_eq!(
+            parse_auth(Some(r#"{"a":1}"#)),
+            Ok(Some(serde_json::json!({"a": 1})))
+        );
+        assert!(parse_auth(Some("{oops")).is_err());
+        assert!(parse_auth(Some("[1]")).is_err());
     }
 
     /// The event name is embedded in a hand-built JSON string, so quotes and

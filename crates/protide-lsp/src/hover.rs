@@ -45,6 +45,27 @@ pub fn hover_at(content: &str, pos: Position) -> Option<Hover> {
         "@PROTO" | "PROTO" if line.trim_start().starts_with("# @") => {
             "**@proto** - Path to the .proto file for gRPC requests."
         }
+        "@NAMESPACE" | "NAMESPACE" if line.trim_start().starts_with("# @") => {
+            "**@namespace** - Socket.IO namespace. Repeatable: the first is the connection's own, later ones are connected right after it."
+        }
+        "@EVENT" | "EVENT" if line.trim_start().starts_with("# @") => {
+            "**@event** - Socket.IO event Emit sends. The request body is its payload."
+        }
+        "@ACK" | "ACK" if line.trim_start().starts_with("# @") => {
+            "**@ack** - Socket.IO: ask the server to acknowledge each emit."
+        }
+        "@ROOM" | "ROOM" if line.trim_start().starts_with("# @") => {
+            "**@room** - Socket.IO room joined right after connecting. Repeatable."
+        }
+        "@JOIN-EVENT" | "JOIN-EVENT" if line.trim_start().starts_with("# @") => {
+            "**@join-event** - Socket.IO event that joins a room. Default: `join`."
+        }
+        "@LEAVE-EVENT" | "LEAVE-EVENT" if line.trim_start().starts_with("# @") => {
+            "**@leave-event** - Socket.IO event that leaves a room. Default: `leave`."
+        }
+        "@AUTH" | "AUTH" if line.trim_start().starts_with("# @") => {
+            "**@auth** - Socket.IO CONNECT auth, a JSON object on one line."
+        }
         _ => return None,
     };
 
@@ -75,8 +96,9 @@ fn find_set_expr<'a>(content: &'a str, var_name: &str) -> Option<&'a str> {
 /// the wrong word whenever an astral-plane character (most emoji, 2 UTF-16
 /// units but 1 `char`) preceded the cursor on the same line.
 pub fn word_at(line: &str, utf16_cursor: usize) -> &str {
+    // `-` keeps annotations such as `@join-event` whole.
     fn is_word(c: char) -> bool {
-        c.is_alphanumeric() || c == '_' || c == '@'
+        c.is_alphanumeric() || c == '_' || c == '@' || c == '-'
     }
     let cursor = utf16_offset_to_byte_offset(line, utf16_cursor);
     let start = line[..cursor]
@@ -138,6 +160,15 @@ mod tests {
     fn hovering_an_annotation_documents_it() {
         let h = hover_at("# @depends Login\nGET https://x.com\n", pos(0, 5)).unwrap();
         assert!(text(&h).contains("**@depends**"));
+    }
+
+    #[test]
+    fn hovering_a_socketio_annotation_documents_it() {
+        let content = "# @join-event subscribe\n# @auth {}\nPOST https://x.com\n";
+        let h = hover_at(content, pos(0, 8)).unwrap();
+        assert!(text(&h).contains("**@join-event**"), "got {}", text(&h));
+        let h = hover_at(content, pos(1, 4)).unwrap();
+        assert!(text(&h).contains("**@auth**"), "got {}", text(&h));
     }
 
     #[test]

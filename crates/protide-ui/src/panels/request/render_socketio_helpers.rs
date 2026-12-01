@@ -8,6 +8,77 @@ use crate::components::icons::{
 };
 use protide_core::execution::sio::{SioDirection, SioEvent};
 
+pub(super) fn sio_section_label(theme: &crate::theme::Theme, text: &'static str) -> gpui::Div {
+    div()
+        .text_size(px(10.0))
+        .font_weight(gpui::FontWeight::SEMIBOLD)
+        .text_color(theme.colors.text_muted)
+        .child(text)
+}
+
+/// Small action button next to an input; muted and inert looking when disabled.
+pub(super) fn sio_action_button(
+    theme: &crate::theme::Theme,
+    id: &'static str,
+    label: &'static str,
+    enabled: bool,
+) -> gpui::Stateful<gpui::Div> {
+    div()
+        .id(id)
+        .px(px(10.0))
+        .py(px(5.0))
+        .text_size(px(11.0))
+        .font_weight(gpui::FontWeight::MEDIUM)
+        .cursor_pointer()
+        .when(enabled, |el| {
+            el.bg(theme.colors.accent.opacity(0.15))
+                .text_color(theme.colors.accent)
+                .hover(|s| s.bg(theme.colors.accent.opacity(0.25)))
+        })
+        .when(!enabled, |el| {
+            el.bg(theme.colors.text_muted.opacity(0.1))
+                .text_color(theme.colors.text_muted)
+                .cursor(gpui::CursorStyle::Arrow)
+        })
+        .child(label)
+}
+
+/// A room or namespace chip; `active` marks the selected one.
+pub(super) fn sio_chip(
+    theme: &crate::theme::Theme,
+    id: SharedString,
+    label: &str,
+    active: bool,
+) -> gpui::Stateful<gpui::Div> {
+    div()
+        .id(id)
+        .flex()
+        .items_center()
+        .gap(px(4.0))
+        .px(px(8.0))
+        .py(px(2.0))
+        .bg(theme.colors.accent.opacity(if active { 0.3 } else { 0.1 }))
+        .child(
+            div()
+                .text_size(px(11.0))
+                .text_color(theme.colors.accent)
+                .child(label.to_string()),
+        )
+}
+
+pub(super) fn sio_chip_remove(
+    theme: &crate::theme::Theme,
+    id: SharedString,
+) -> gpui::Stateful<gpui::Div> {
+    div()
+        .id(id)
+        .text_size(px(10.0))
+        .text_color(theme.colors.text_muted)
+        .cursor_pointer()
+        .hover(|s| s.text_color(theme.colors.error))
+        .child("✕")
+}
+
 pub(super) fn render_sio_status_bar(
     theme: &crate::theme::Theme,
     sio_state: SioConnectionState,

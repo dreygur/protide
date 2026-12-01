@@ -105,6 +105,9 @@ pub struct RequestMeta {
     pub depends: Vec<String>,
     /// Variables to set from response (@set)
     pub variable_extractions: Vec<VariableExtraction>,
+    /// Socket.IO settings (@namespace, @event, @room and the rest)
+    #[serde(default)]
+    pub sio: crate::sio::SioMeta,
 }
 
 /// Variable extraction from response

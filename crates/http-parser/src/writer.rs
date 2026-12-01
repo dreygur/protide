@@ -69,6 +69,9 @@ impl Request {
                 single_line(&meta.depends.join(", "))
             ));
         }
+        if self.protocol() == Protocol::SocketIO {
+            meta.sio.write(&mut out);
+        }
         if !out.is_empty() {
             out.push('\n');
         }

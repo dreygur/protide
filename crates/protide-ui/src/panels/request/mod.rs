@@ -22,8 +22,11 @@ mod render_kv_input;
 mod render_scripts;
 mod render_settings;
 mod render_socketio;
+mod render_socketio_auth;
 mod render_socketio_compose;
 mod render_socketio_helpers;
+mod render_socketio_namespaces;
+mod render_socketio_rooms;
 mod render_tab_router;
 mod render_trpc_pg_group;
 mod render_trpc_pg_io;
@@ -60,6 +63,8 @@ mod import;
 mod init;
 mod save;
 mod script_trust;
+mod sio_options;
+mod sio_persist;
 mod state;
 mod url_metrics;
 mod url_sync;
@@ -70,6 +75,8 @@ mod tests;
 mod tests_gpui;
 #[cfg(test)]
 mod tests_save;
+#[cfg(test)]
+mod tests_sio;
 #[cfg(test)]
 mod tests_trust;
 
@@ -268,6 +275,7 @@ pub struct RequestPanel<E: WebSocketExecutor = TungsteniteExecutor> {
     /// Bumped on every `connect_socketio` call; lets the spawned event loop
     /// detect it belongs to a stale (superseded) connection and no-op.
     pub(super) sio_generation: u64,
+    sio: sio_options::SioOptions,
     pub(super) kv_col_key_w: f32,
     pub(super) kv_col_drag: Option<(f32, f32)>,
     pub(super) script_pre_open: bool,

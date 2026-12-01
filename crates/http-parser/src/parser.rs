@@ -269,7 +269,8 @@ impl<'a> Parser<'a> {
                         .extend(v.split(',').map(|s| s.trim().to_string()));
                 }
             }
-            _ => {} // Ignore unknown annotations
+            // Socket.IO settings; any other annotation is ignored.
+            _ => meta.sio.apply(&key, value),
         }
         Ok(())
     }

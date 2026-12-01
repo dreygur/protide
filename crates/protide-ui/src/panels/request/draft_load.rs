@@ -27,6 +27,7 @@ impl<E: WebSocketExecutor> RequestPanel<E> {
         self.queue_editor(PendingEditor::GrpcMessage, EMPTY_JSON.to_string());
         self.queue_editor(PendingEditor::TrpcParams, EMPTY_JSON.to_string());
         self.trpc_procedure.clear();
+        self.reset_sio_settings();
     }
 
     /// Load request data from a history entry
@@ -167,6 +168,7 @@ impl<E: WebSocketExecutor> RequestPanel<E> {
                 self.url = req.url.clone();
                 let len = self.url.chars().count();
                 self.url_selection = len..len;
+                self.load_sio(req);
             }
         }
 

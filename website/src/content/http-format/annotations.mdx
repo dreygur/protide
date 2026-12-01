@@ -19,6 +19,13 @@ Annotations are comment lines that begin with `@`. They must appear on their own
 | `# @pre-script` | *(block)* | Starts a JavaScript block that runs before the request is sent. |
 | `# @post-script` | *(block)* | Starts a JavaScript block that runs after the response arrives. |
 | `# @tests` | *(block)* | Starts a JavaScript block of `expect()` assertions. |
+| `# @namespace` | path | Socket.IO namespace. Repeatable: the first is the connection's own, later ones connect right after it. |
+| `# @event` | name | Socket.IO event that Emit sends. Default `message`. |
+| `# @ack` | *(flag)* | Socket.IO: asks the server to acknowledge each emit. |
+| `# @room` | name | Socket.IO room joined right after connecting. Repeatable. |
+| `# @join-event` | name | Socket.IO event that joins a room. Default `join`. |
+| `# @leave-event` | name | Socket.IO event that leaves a room. Default `leave`. |
+| `# @auth` | JSON object | Socket.IO CONNECT auth, on one line. |
 
 Unrecognised annotations are ignored, so you can keep your own metadata in the file.
 
@@ -84,6 +91,25 @@ expression against the response body and stores the result in the active environ
 
 Extraction requires a JSON response; a non-JSON body fails every extraction on that request with an
 explanatory error. Details in [Request chaining](/docs/scripting/chaining).
+
+## Socket.IO annotations
+
+A `socketio` request keeps its settings as annotations, and its body is the emit payload. Protide
+writes only the settings that differ from the defaults. Details in
+[Socket.IO](/docs/protocols/socketio#saved-settings).
+
+```http
+### Chat
+# @protocol socketio
+# @namespace /chat
+# @event message
+# @room lobby
+# @auth {"token":"{{token}}"}
+
+POST {{sio_host}}
+
+{"text": "hi"}
+```
 
 ## `@proto`
 

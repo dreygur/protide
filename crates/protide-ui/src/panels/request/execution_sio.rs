@@ -16,6 +16,17 @@ impl<E: WebSocketExecutor> RequestPanel<E> {
         dist_from_bottom <= gpui::px(SIO_AUTOSCROLL_THRESHOLD)
     }
 
+    /// A namespace was acked. The first is the main CONNECT, after which the
+    /// saved extra namespaces and rooms are restored.
+    pub(super) fn sio_connected(&mut self, namespace: String) {
+        let main = self.sio.namespaces.is_empty();
+        self.sio_state = SioConnectionState::Connected;
+        self.sio.namespace_connected(namespace);
+        if main {
+            self.restore_sio_extras();
+        }
+    }
+
     pub(super) fn connect_socketio(&mut self, cx: &mut Context<Self>) {
         if self.sio_state != SioConnectionState::Disconnected {
             return;
@@ -26,6 +37,8 @@ impl<E: WebSocketExecutor> RequestPanel<E> {
 
         self.sio_state = SioConnectionState::Connecting;
         self.sio_messages.clear();
+        self.sio.remember_live(&self.sio_active_rooms);
+        self.sio.reset_namespaces();
         cx.notify();
 
         let env_state = self
@@ -45,12 +58,15 @@ impl<E: WebSocketExecutor> RequestPanel<E> {
             .map(|h| (substitute(&h.key), substitute(&h.value)))
             .collect();
 
+        let auth = (!self.sio.auth.trim().is_empty()).then(|| substitute(&self.sio.auth));
+
         let sio_url = substitute(&self.url);
         log::info!("SIO connecting: {}", sio_url);
         let handle = TungsteniteSocketIoExecutor::connect(SioConnectionParams {
             url: sio_url,
             namespace: self.sio_namespace.clone(),
             headers,
+            auth,
         });
         self.sio_send_tx = Some(handle.cmd_tx);
 
@@ -67,13 +83,24 @@ impl<E: WebSocketExecutor> RequestPanel<E> {
             async move |this: gpui::WeakEntity<Self>, cx: &mut gpui::AsyncApp| {
                 while let Ok(event) = fwd_rx.recv().await {
                     match event {
-                        SioUiEvent::Connected { .. } => {
+                        SioUiEvent::Connected { namespace } => {
                             cx.update(|cx| {
                                 let _ = this.update(cx, |this, cx| {
                                     if this.sio_generation != my_generation {
                                         return;
                                     }
-                                    this.sio_state = SioConnectionState::Connected;
+                                    this.sio_connected(namespace);
+                                    cx.notify();
+                                });
+                            });
+                        }
+                        SioUiEvent::NamespaceDisconnected { namespace } => {
+                            cx.update(|cx| {
+                                let _ = this.update(cx, |this, cx| {
+                                    if this.sio_generation != my_generation {
+                                        return;
+                                    }
+                                    this.sio.namespace_disconnected(&namespace);
                                     cx.notify();
                                 });
                             });
@@ -118,9 +145,9 @@ impl<E: WebSocketExecutor> RequestPanel<E> {
                                     let was_near_bottom = this.sio_near_bottom();
                                     this.sio_messages.push(protide_core::execution::sio::SioEvent {
                                     direction: protide_core::execution::sio::SioDirection::Received,
-                                    namespace: "/".into(),
+                                    namespace: this.sio_namespace.clone(),
                                     event_name: "error".into(),
-                                    payload: format!("\"{}\"", e),
+                                    payload: serde_json::Value::String(e).to_string(),
                                     ack_id: None,
                                     is_ack: false,
                                     timestamp: chrono::Local::now(),
@@ -157,8 +184,30 @@ impl<E: WebSocketExecutor> RequestPanel<E> {
             let _ = tx.send(SioCommand::Disconnect);
         }
         self.sio_state = SioConnectionState::Disconnected;
+        self.sio.remember_live(&self.sio_active_rooms);
         self.sio_active_rooms.clear();
+        self.sio.reset_namespaces();
         cx.notify();
+    }
+
+    /// The namespace the connection opened with, which rooms belong to.
+    fn sio_main_namespace(&self) -> String {
+        self.sio
+            .namespaces
+            .first()
+            .cloned()
+            .unwrap_or_else(|| self.sio_namespace.clone())
+    }
+
+    pub(super) fn sio_join(&mut self, room: String) {
+        let Some(tx) = &self.sio_send_tx else {
+            return;
+        };
+        let ns = self.sio_main_namespace();
+        let _ = tx.send(SioCommand::room(&ns, &self.sio.join_event, &room));
+        if !self.sio_active_rooms.contains(&room) {
+            self.sio_active_rooms.push(room);
+        }
     }
 
     pub(super) fn join_socketio_room(&mut self, cx: &mut Context<Self>) {
@@ -169,18 +218,8 @@ impl<E: WebSocketExecutor> RequestPanel<E> {
         if room.is_empty() {
             return;
         }
-        if let Some(tx) = &self.sio_send_tx {
-            let _ = tx.send(SioCommand::Emit {
-                namespace: self.sio_namespace.clone(),
-                event_name: "join".to_string(),
-                payload: format!("\"{}\"", room),
-                ack_id: None,
-            });
-            if !self.sio_active_rooms.contains(&room) {
-                self.sio_active_rooms.push(room);
-            }
-            cx.notify();
-        }
+        self.sio_join(room);
+        cx.notify();
     }
 
     pub(super) fn leave_socketio_room(&mut self, room: String, cx: &mut Context<Self>) {
@@ -188,13 +227,28 @@ impl<E: WebSocketExecutor> RequestPanel<E> {
             return;
         }
         if let Some(tx) = &self.sio_send_tx {
-            let _ = tx.send(SioCommand::Emit {
-                namespace: self.sio_namespace.clone(),
-                event_name: "leave".to_string(),
-                payload: format!("\"{}\"", room),
-                ack_id: None,
-            });
+            let ns = self.sio_main_namespace();
+            let _ = tx.send(SioCommand::room(&ns, &self.sio.leave_event, &room));
             self.sio_active_rooms.retain(|r| r != &room);
+            cx.notify();
+        }
+    }
+
+    pub(super) fn connect_socketio_namespace(&mut self, cx: &mut Context<Self>) {
+        let ns = self.sio.namespace_input.trim().to_string();
+        if self.sio_state != SioConnectionState::Connected || ns.is_empty() {
+            return;
+        }
+        if let Some(tx) = &self.sio_send_tx {
+            let _ = tx.send(SioCommand::ConnectNamespace(ns));
+            self.sio.namespace_input.clear();
+            cx.notify();
+        }
+    }
+
+    pub(super) fn disconnect_socketio_namespace(&mut self, ns: String, cx: &mut Context<Self>) {
+        if let Some(tx) = &self.sio_send_tx {
+            let _ = tx.send(SioCommand::DisconnectNamespace(ns));
             cx.notify();
         }
     }
@@ -212,8 +266,13 @@ impl<E: WebSocketExecutor> RequestPanel<E> {
             None
         };
         if let Some(tx) = &self.sio_send_tx {
+            let namespace = if self.sio.emit_namespace.is_empty() {
+                self.sio_main_namespace()
+            } else {
+                self.sio.emit_namespace.clone()
+            };
             let _ = tx.send(SioCommand::Emit {
-                namespace: self.sio_namespace.clone(),
+                namespace,
                 event_name: self.sio_event_name.clone(),
                 payload,
                 ack_id,

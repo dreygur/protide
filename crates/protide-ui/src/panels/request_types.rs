@@ -69,6 +69,11 @@ pub enum EditTarget {
     SioNamespace,
     SioEventName,
     SioRoomName,
+    SioAuth,
+    SioJoinEvent,
+    SioLeaveEvent,
+    SioNamespaceInput,
+    SioFilter,
 }
 
 /// Authentication type
@@ -182,7 +187,7 @@ impl RequestMode {
         match self {
             RequestMode::GraphQL => &["Query", "Variables", "Headers", "Auth", "Schema"],
             RequestMode::WebSocket => &["Messages", "Headers"],
-            RequestMode::SocketIo => &["Events", "Headers"],
+            RequestMode::SocketIo => &["Events", "Headers", "Auth"],
             RequestMode::Grpc => &["Message", "Metadata", "Proto"],
             RequestMode::Trpc => &["Playground", "Headers", "Auth"],
             RequestMode::Http => &[

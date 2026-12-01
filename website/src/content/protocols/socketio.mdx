@@ -11,57 +11,66 @@ shown as the event history.
 
 ## Connecting
 
-The URL is the server origin; a path segment selects a namespace. In a `.http` file the request is a
-`POST` with `# @protocol socketio`:
+The URL is the server origin. In a `.http` file the request is a `POST` with
+`# @protocol socketio`; `# @namespace` picks a namespace other than `/`:
 
 ```http filename="socketio-echo.http"
-### Socket.IO — Connect to Default Namespace
+### Socket.IO: Connect to Default Namespace
 # @name sio-connect-default
 # @protocol socketio
 
 POST {{sio_host}}
 
-### Socket.IO — Custom Namespace
+### Socket.IO: Custom Namespace
 # @name sio-custom-namespace
 # @protocol socketio
+# @namespace /chat
+# @event join
 
-POST {{sio_host}}/chat
+POST {{sio_host}}
 
-{"event": "join", "payload": {"room": "general"}}
+{"room": "general"}
 ```
 
-The server must define the namespace — `io.of('/chat').on('connection', …)` for the example above.
+The server must define the namespace: `io.of('/chat').on('connection', ...)` for the example above.
 
 ## Emitting events
 
-The body describes the emit: the event name, its payload, and whether to wait for an
-acknowledgement.
+`# @event` names the event, the body is its JSON payload, and `# @ack` asks the server to
+acknowledge it. The acknowledgement arrives as an ACK entry in the history.
 
 ```http
-### Socket.IO — Emit Chat Message
-# @name sio-emit-chat
-# @protocol socketio
-
-POST {{sio_host}}
-
-{"event": "chat", "payload": {"text": "Hello from Protide!", "user": "e2e-test"}}
-```
-
-| Field | Meaning |
-| --- | --- |
-| `event` | Event name to emit. |
-| `payload` | JSON value sent as the event argument. |
-| `ack` | When `true`, requests an acknowledgement; the server's callback arrives as an ACK entry in the history. |
-
-```http
-### Socket.IO — Emit with Acknowledgement
+### Socket.IO: Emit with Acknowledgement
 # @name sio-emit-ack
 # @protocol socketio
+# @event ping
+# @ack
 
 POST {{sio_host}}
 
-{"event": "ping", "payload": {"seq": 1}, "ack": true}
+{"seq": 1}
 ```
+
+## Saved settings
+
+Saving a Socket.IO request writes every setting that differs from its default:
+
+| Annotation | Setting | Default |
+| --- | --- | --- |
+| `# @namespace` | The connection's namespace. Repeat it for extra namespaces, which connect right after the first. | `/` |
+| `# @event` | Event that Emit sends. | `message` |
+| `# @ack` | Ask for an acknowledgement on each emit. | off |
+| `# @room` | Room joined right after connecting. Repeatable. | none |
+| `# @join-event` | Event that joins a room. | `join` |
+| `# @leave-event` | Event that leaves a room. | `leave` |
+| `# @auth` | JSON object sent with every CONNECT, on one line. | none |
+
+Opening the request restores all of them. Extra namespaces and rooms are opened as soon as the
+main CONNECT succeeds.
+
+Older files described the emit in the body as `{"event": "chat", "payload": {...}, "ack": true}`.
+Protide still reads that form when a request has no `# @event`, and saving rewrites it to the
+annotations above.
 
 ## A local echo server for testing
 

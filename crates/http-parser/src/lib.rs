@@ -36,6 +36,7 @@ mod blocks;
 mod error;
 mod lexer;
 mod parser;
+mod sio;
 mod writer;
 pub use writer::single_line;
 
@@ -47,6 +48,7 @@ pub use blocks::{RequestBlock, parse_blocks, replace_request};
 pub use error::ParseError;
 pub use lexer::Lexer;
 pub use parser::Parser;
+pub use sio::SioMeta;
 
 /// Parse a .http file content into a list of requests
 pub fn parse(content: &str) -> Result<Vec<Request>, ParseError> {

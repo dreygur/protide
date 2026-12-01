@@ -1,8 +1,7 @@
 use std::collections::VecDeque;
 use std::sync::mpsc;
 
-use super::sio_codec::*;
-use super::sio_handshake::await_sio_connect_ack;
+use super::sio_session::run_connection;
 
 // ── Public types ──────────────────────────────────────────────────────────────
 
@@ -25,10 +24,28 @@ pub struct SioEvent {
     pub timestamp: chrono::DateTime<chrono::Local>,
 }
 
+impl SioEvent {
+    /// Whether the event log filter `filter` shows this event: a case
+    /// insensitive substring of the event name or namespace. Blank shows all.
+    pub fn matches(&self, filter: &str) -> bool {
+        let needle = filter.trim().to_lowercase();
+        needle.is_empty()
+            || self.event_name.to_lowercase().contains(&needle)
+            || self.namespace.to_lowercase().contains(&needle)
+    }
+}
+
 /// Events emitted by the executor to the UI event loop.
 #[derive(Debug)]
 pub enum SioUiEvent {
-    Connected { namespace: String },
+    /// The server acked a CONNECT, for the first namespace or a later one.
+    Connected {
+        namespace: String,
+    },
+    /// One namespace left while the socket stays open.
+    NamespaceDisconnected {
+        namespace: String,
+    },
     Event(SioEvent),
     Disconnected,
     Error(String),
@@ -42,7 +59,24 @@ pub enum SioCommand {
         payload: String,
         ack_id: Option<u32>,
     },
+    /// CONNECT one more namespace on the open socket, with the same auth.
+    ConnectNamespace(String),
+    /// DISCONNECT one namespace. The connection's own namespace closes the socket.
+    DisconnectNamespace(String),
     Disconnect,
+}
+
+impl SioCommand {
+    /// Emit `event_name` with `room` as its one string argument, the shape
+    /// of the usual join and leave handlers.
+    pub fn room(namespace: &str, event_name: &str, room: &str) -> Self {
+        SioCommand::Emit {
+            namespace: namespace.to_string(),
+            event_name: event_name.to_string(),
+            payload: serde_json::Value::String(room.to_string()).to_string(),
+            ack_id: None,
+        }
+    }
 }
 
 /// Thin session handle returned by `SocketIoExecutor::connect`.
@@ -55,7 +89,10 @@ pub struct SioHandle {
 pub struct SioConnectionParams {
     pub url: String,
     pub namespace: String,
+    /// Sent on the WebSocket upgrade request.
     pub headers: Vec<(String, String)>,
+    /// JSON object sent with every CONNECT; `None` sends no auth.
+    pub auth: Option<String>,
 }
 
 // ── Ring buffer ───────────────────────────────────────────────────────────────
@@ -139,163 +176,35 @@ impl SocketIoExecutor for TungsteniteSocketIoExecutor {
     }
 }
 
-// ── Connection task ───────────────────────────────────────────────────────────
-
-async fn run_connection(
-    params: SioConnectionParams,
-    cmd_rx: mpsc::Receiver<SioCommand>,
-    event_tx: mpsc::Sender<SioUiEvent>,
-) {
-    use futures_util::{SinkExt, StreamExt};
-    use tokio_tungstenite::{connect_async, tungstenite::Message};
-
-    super::tls::install_crypto_provider();
-    let ws_url = build_ws_url(&params.url);
-
-    let (mut write, mut read) = match tokio::time::timeout(
-        std::time::Duration::from_secs(15),
-        connect_async(&ws_url),
-    )
-    .await
-    {
-        Err(_elapsed) => {
-            let _ = event_tx.send(SioUiEvent::Error("Connection timed out after 15s".into()));
-            return;
-        }
-        Ok(Err(e)) => {
-            let _ = event_tx.send(SioUiEvent::Error(format!("Connection failed: {}", e)));
-            return;
-        }
-        Ok(Ok((stream, _))) => stream.split(),
-    };
-
-    // ── Engine.IO OPEN ────────────────────────────────────────────────────────
-    // Server sends "0{...json...}" immediately after the WebSocket upgrade.
-    match tokio::time::timeout(std::time::Duration::from_secs(10), read.next()).await {
-        Ok(Some(Ok(Message::Text(text)))) => match parse_eio_type(&text) {
-            Some(('0', _)) => {} // OPEN - we don't need sid/pingInterval
-            _ => {
-                let _ = event_tx.send(SioUiEvent::Error("Unexpected EIO handshake packet".into()));
-                return;
-            }
-        },
-        _ => {
-            let _ = event_tx.send(SioUiEvent::Error("EIO OPEN timeout or error".into()));
-            return;
-        }
-    }
-
-    // ── Socket.IO namespace CONNECT ───────────────────────────────────────────
-    let connect_pkt = format!("4{}", encode_sio_connect(&params.namespace));
-    if write.send(Message::Text(connect_pkt.into())).await.is_err() {
-        let _ = event_tx.send(SioUiEvent::Error("Failed to send SIO CONNECT".into()));
-        return;
-    }
-
-    // Await the SIO CONNECT acknowledgement (type 0 back from server).
-    // Some servers send an EIO PING first; we handle that before retrying.
-    if !await_sio_connect_ack(&mut write, &mut read, &params.namespace, &event_tx).await {
-        return;
-    }
-
-    let _ = event_tx.send(SioUiEvent::Connected {
-        namespace: params.namespace.clone(),
-    });
-
-    // ── Main event loop ───────────────────────────────────────────────────────
-    loop {
-        // Outgoing commands
-        match cmd_rx.try_recv() {
-            Ok(SioCommand::Emit {
-                namespace: ns,
-                event_name,
-                payload,
-                ack_id,
-            }) => {
-                let sio = encode_sio_event(&ns, &event_name, &payload, ack_id);
-                let eio = format!("4{}", sio);
-                if write.send(Message::Text(eio.into())).await.is_err() {
-                    break;
-                }
-                let _ = event_tx.send(SioUiEvent::Event(SioEvent {
-                    direction: SioDirection::Sent,
-                    namespace: ns,
-                    event_name,
-                    payload,
-                    ack_id,
-                    is_ack: false,
-                    timestamp: chrono::Local::now(),
-                }));
-            }
-            Ok(SioCommand::Disconnect) => break,
-            Err(mpsc::TryRecvError::Disconnected) => break,
-            Err(mpsc::TryRecvError::Empty) => {}
-        }
-
-        // Incoming (50 ms poll, same cadence as WS)
-        let poll = tokio::time::timeout(std::time::Duration::from_millis(50), read.next()).await;
-
-        match poll {
-            Ok(Some(Ok(Message::Text(text)))) => {
-                match parse_eio_type(&text) {
-                    Some(('2', probe)) => {
-                        // EIO PING → PONG (keep-alive)
-                        let pong = format!("3{}", probe);
-                        if write.send(Message::Text(pong.into())).await.is_err() {
-                            break;
-                        }
-                    }
-                    Some(('4', sio)) => match parse_sio_header(sio) {
-                        Some((2, ns, ack_id, data)) => {
-                            if let Some((name, payload)) = parse_event_array(data) {
-                                let _ = event_tx.send(SioUiEvent::Event(SioEvent {
-                                    direction: SioDirection::Received,
-                                    namespace: ns,
-                                    event_name: name,
-                                    payload,
-                                    ack_id,
-                                    is_ack: false,
-                                    timestamp: chrono::Local::now(),
-                                }));
-                            }
-                        }
-                        Some((3, ns, ack_id, data)) => {
-                            // ACK response
-                            let _ = event_tx.send(SioUiEvent::Event(SioEvent {
-                                direction: SioDirection::Received,
-                                namespace: ns,
-                                event_name: match ack_id {
-                                    Some(id) => format!("ack#{}", id),
-                                    None => "ack".to_string(),
-                                },
-                                payload: data.to_string(),
-                                ack_id,
-                                is_ack: true,
-                                timestamp: chrono::Local::now(),
-                            }));
-                        }
-                        Some((1, _, _, _)) => break, // SIO DISCONNECT
-                        _ => {}
-                    },
-                    Some(('1', _)) | None => break, // EIO CLOSE or unknown
-                    _ => {}
-                }
-            }
-            Ok(Some(Ok(Message::Close(_)))) | Ok(None) => break,
-            Ok(Some(Err(_))) => break,
-            Ok(Some(Ok(_))) => {} // binary, ping, pong - ignore
-            Err(_) => {}          // 50 ms timeout, loop again
-        }
-    }
-
-    let _ = event_tx.send(SioUiEvent::Disconnected);
-}
-
 // ── Tests ─────────────────────────────────────────────────────────────────────
 
 #[cfg(test)]
 mod tests {
+    use super::super::sio_codec::*;
     use super::*;
+
+    fn event(namespace: &str, event_name: &str) -> SioEvent {
+        SioEvent {
+            direction: SioDirection::Received,
+            namespace: namespace.into(),
+            event_name: event_name.into(),
+            payload: "null".into(),
+            ack_id: None,
+            is_ack: false,
+            timestamp: chrono::Local::now(),
+        }
+    }
+
+    #[test]
+    fn filter_matches_event_name_or_namespace() {
+        let e = event("/Admin", "chat:Message");
+        for shown in ["", "  ", "chat", "MESSAGE", "admin", "/adm"] {
+            assert!(e.matches(shown), "{shown:?} should match");
+        }
+        for hidden in ["kick", "/other", "payload"] {
+            assert!(!e.matches(hidden), "{hidden:?} should not match");
+        }
+    }
 
     #[test]
     fn ring_buffer_evicts_oldest() {

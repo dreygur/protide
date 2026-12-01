@@ -1,4 +1,4 @@
-### Socket.IO — Connect to Default Namespace
+### Socket.IO: Connect to Default Namespace
 # @name sio-connect-default
 # @description Connect to the root namespace ("/") of a Socket.IO v4 server.
 #
@@ -17,59 +17,66 @@
 
 POST {{sio_host}}
 
-### Socket.IO — Emit Chat Message
+### Socket.IO: Emit Chat Message
 # @name sio-emit-chat
 # @description Emit a "chat" event to the default namespace.
 # The echo server will emit it back.
 # @protocol socketio
+# @event chat
 
 POST {{sio_host}}
 
-{"event": "chat", "payload": {"text": "Hello from Protide!", "user": "e2e-test"}}
+{"text": "Hello from Protide!", "user": "e2e-test"}
 
-### Socket.IO — Emit with Acknowledgement
+### Socket.IO: Emit with Acknowledgement
 # @name sio-emit-ack
 # @description Emit an event and request an ACK (type 3 response from server).
 # The server must call the callback for the ACK to arrive.
 # @protocol socketio
+# @event ping
+# @ack
 
 POST {{sio_host}}
 
-{"event": "ping", "payload": {"seq": 1}, "ack": true}
+{"seq": 1}
 
-### Socket.IO — Custom Namespace
+### Socket.IO: Custom Namespace
 # @name sio-custom-namespace
 # @description Connect to a named namespace (/chat). The server must define
 # this namespace:  io.of('/chat').on('connection', ...)
 # @protocol socketio
+# @namespace /chat
+# @event join
 
-POST {{sio_host}}/chat
+POST {{sio_host}}
 
-{"event": "join", "payload": {"room": "general"}}
+{"room": "general"}
 
-### Socket.IO — JSON Payload Types
+### Socket.IO: JSON Payload Types
 # @name sio-json-types
 # @description Emit an event whose payload exercises various JSON value types.
 # @protocol socketio
+# @event data
 
 POST {{sio_host}}
 
-{"event": "data", "payload": {"str": "hello", "num": 42, "bool": true, "arr": [1,2,3], "obj": {"nested": "value"}}}
+{"str": "hello", "num": 42, "bool": true, "arr": [1,2,3], "obj": {"nested": "value"}}
 
-### Socket.IO — Probe / Health Check
+### Socket.IO: Probe / Health Check
 # @name sio-probe
-# @description General-purpose probe event — useful as a connectivity check.
+# @description General probe event, useful as a connectivity check.
 # @protocol socketio
+# @event probe
 
 POST {{sio_host}}
 
-{"event": "probe", "payload": {"source": "protide-e2e"}}
+{"source": "protide-e2e"}
 
-### Socket.IO — Broadcast Message
+### Socket.IO: Broadcast Message
 # @name sio-broadcast
-# @description Emit a broadcast-style message payload.
+# @description Emit a broadcast style message payload.
 # @protocol socketio
 
 POST {{sio_host}}
 
-{"event": "message", "payload": "protide e2e probe"}
+"protide e2e probe"

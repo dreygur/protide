@@ -60,6 +60,22 @@ fn annotation_completions() -> Vec<CompletionItem> {
         ),
         ("@depends", "Declare dependency on named request"),
         ("@proto", "Path to .proto file for gRPC"),
+        (
+            "@namespace",
+            "Socket.IO namespace; the first is the connection's own, later ones are extra",
+        ),
+        ("@event", "Socket.IO event Emit sends"),
+        ("@ack", "Socket.IO: ask the server to acknowledge each emit"),
+        ("@room", "Socket.IO room joined after connecting"),
+        (
+            "@join-event",
+            "Socket.IO event that joins a room (default join)",
+        ),
+        (
+            "@leave-event",
+            "Socket.IO event that leaves a room (default leave)",
+        ),
+        ("@auth", "Socket.IO CONNECT auth JSON object, on one line"),
     ]
     .iter()
     .map(|(label, detail)| CompletionItem {
@@ -212,6 +228,23 @@ mod tests {
                 .iter()
                 .all(|i| i.kind == Some(CompletionItemKind::KEYWORD))
         );
+    }
+
+    #[test]
+    fn annotation_prefix_offers_the_socketio_annotations() {
+        let items = complete("# @\n", pos(0, 3));
+        let labels = labels(&items);
+        for label in [
+            "@namespace",
+            "@event",
+            "@ack",
+            "@room",
+            "@join-event",
+            "@leave-event",
+            "@auth",
+        ] {
+            assert!(labels.contains(&label), "{label} missing");
+        }
     }
 
     #[test]

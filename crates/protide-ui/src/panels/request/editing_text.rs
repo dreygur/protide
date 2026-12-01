@@ -34,6 +34,11 @@ impl<E: WebSocketExecutor> RequestPanel<E> {
             EditTarget::SioNamespace => &self.sio_namespace,
             EditTarget::SioEventName => &self.sio_event_name,
             EditTarget::SioRoomName => &self.sio_room_name,
+            EditTarget::SioAuth => &self.sio.auth,
+            EditTarget::SioJoinEvent => &self.sio.join_event,
+            EditTarget::SioLeaveEvent => &self.sio.leave_event,
+            EditTarget::SioNamespaceInput => &self.sio.namespace_input,
+            EditTarget::SioFilter => &self.sio.filter,
         }
     }
 
@@ -55,6 +60,11 @@ impl<E: WebSocketExecutor> RequestPanel<E> {
             EditTarget::SioNamespace => Some(&mut self.sio_namespace),
             EditTarget::SioEventName => Some(&mut self.sio_event_name),
             EditTarget::SioRoomName => Some(&mut self.sio_room_name),
+            EditTarget::SioAuth => Some(&mut self.sio.auth),
+            EditTarget::SioJoinEvent => Some(&mut self.sio.join_event),
+            EditTarget::SioLeaveEvent => Some(&mut self.sio.leave_event),
+            EditTarget::SioNamespaceInput => Some(&mut self.sio.namespace_input),
+            EditTarget::SioFilter => Some(&mut self.sio.filter),
         }
     }
 

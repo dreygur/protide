@@ -14,10 +14,11 @@ const KEYCHAIN_SERVICE: &str = "protide";
 type SecretSlot = fn(&mut RequestDraft) -> &mut String;
 
 /// Draft fields kept in the keychain instead of session.json.
-const SECRET_FIELDS: [(&str, SecretSlot); 3] = [
+const SECRET_FIELDS: [(&str, SecretSlot); 4] = [
     ("bearer_token", |d| &mut d.bearer_token),
     ("basic_password", |d| &mut d.basic_password),
     ("api_key_value", |d| &mut d.api_key_value),
+    ("sio_auth", |d| &mut d.sio_auth),
 ];
 
 /// Top-level session saved to disk.
@@ -103,6 +104,15 @@ pub struct RequestDraft {
     pub sio_namespace: String,
     pub sio_event_name: String,
     pub sio_payload: String,
+    pub sio_ack: bool,
+    /// Extra namespaces reopened after the main CONNECT.
+    pub sio_namespaces: Vec<String>,
+    pub sio_rooms: Vec<String>,
+    /// Blank means the default event name.
+    pub sio_join_event: String,
+    pub sio_leave_event: String,
+    #[serde(skip_serializing)]
+    pub sio_auth: String,
 }
 
 /// A single header row captured in the draft.
@@ -278,6 +288,7 @@ mod tests {
         let draft = draft.unwrap();
         draft.basic_password = "pw-secret".into();
         draft.api_key_value = "key-secret".into();
+        draft.sio_auth = "sio-secret".into();
         state
     }
 
@@ -288,9 +299,11 @@ mod tests {
             "bearer_token",
             "basic_password",
             "api_key_value",
+            "sio_auth",
             "\"tok\"",
             "pw-secret",
             "key-secret",
+            "sio-secret",
         ] {
             assert!(!json.contains(needle), "{needle} leaked into {json}");
         }
@@ -327,6 +340,7 @@ mod tests {
         assert_eq!(draft.bearer_token, "tok");
         assert_eq!(draft.basic_password, "pw-secret");
         assert_eq!(draft.api_key_value, "key-secret");
+        assert_eq!(draft.sio_auth, "sio-secret");
     }
 
     #[test]
@@ -396,6 +410,11 @@ mod tests {
             grpc_proto_path: Some(PathBuf::from("/protos/a.proto")),
             grpc_service: Some("Svc".into()),
             grpc_method_name: Some("Call".into()),
+            sio_ack: true,
+            sio_namespaces: vec!["/chat".into()],
+            sio_rooms: vec!["lobby".into()],
+            sio_join_event: "subscribe".into(),
+            sio_leave_event: "unsubscribe".into(),
             ..Default::default()
         };
         let mut state = SessionState {
@@ -447,6 +466,16 @@ mod tests {
         assert_eq!(draft.headers[0].value, "e\u{0301}tag");
         assert!(draft.headers[0].enabled);
         assert!(!draft.headers[1].enabled, "disabled rows stay disabled");
+        assert!(draft.sio_ack);
+        assert_eq!(draft.sio_namespaces, ["/chat"]);
+        assert_eq!(draft.sio_rooms, ["lobby"]);
+        assert_eq!(
+            (
+                draft.sio_join_event.as_str(),
+                draft.sio_leave_event.as_str()
+            ),
+            ("subscribe", "unsubscribe")
+        );
     }
 
     #[test]

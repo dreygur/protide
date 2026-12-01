@@ -2,6 +2,11 @@ pub(crate) mod http;
 pub mod sio;
 mod sio_codec;
 mod sio_handshake;
+mod sio_session;
+#[cfg(test)]
+mod sio_test_server;
+#[cfg(test)]
+mod sio_tests;
 #[cfg(test)]
 pub(crate) mod test_server;
 mod tls;

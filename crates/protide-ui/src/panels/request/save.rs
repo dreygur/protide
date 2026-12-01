@@ -164,6 +164,9 @@ impl<E: WebSocketExecutor> RequestPanel<E> {
         {
             req.meta.proto_path = Some(proto_path.display().to_string());
         }
+        if self.request_mode == RequestMode::SocketIo {
+            req.meta.sio = self.sio_meta();
+        }
 
         req.headers = self
             .headers
@@ -179,11 +182,13 @@ impl<E: WebSocketExecutor> RequestPanel<E> {
             req.headers.push(http_parser::KeyValue::new(key, value));
         }
 
-        // A load fills the gRPC and tRPC editors with "{}" when the file has
-        // no body; that untouched default is not written back as one.
+        // A load fills the gRPC, tRPC and Socket.IO editors with "{}" when the
+        // file has no body; that untouched default is not written back as one.
         let body = non_empty(self.generate_body_content(cx));
-        let default_only = matches!(self.request_mode, RequestMode::Grpc | RequestMode::Trpc)
-            && req.body.is_none()
+        let default_only = matches!(
+            self.request_mode,
+            RequestMode::Grpc | RequestMode::Trpc | RequestMode::SocketIo
+        ) && req.body.is_none()
             && body.as_deref() == Some(EMPTY_JSON);
         req.body = body.filter(|_| !default_only);
         req.scripts = http_parser::Scripts {
@@ -228,9 +233,8 @@ impl<E: WebSocketExecutor> RequestPanel<E> {
     /// supports. Binary bodies are read from disk and written as text
     /// (lossy for genuinely non-UTF8 files - see limitation note below).
     ///
-    /// gRPC and tRPC bodies come from their own editors, which is where a
-    /// load puts them. Socket.IO payloads are not loaded from the body, so
-    /// that mode still passes the plain body editor through.
+    /// gRPC and tRPC bodies and the Socket.IO payload come from their own
+    /// editors, which is where a load puts them.
     fn generate_body_content(&self, cx: &Context<Self>) -> String {
         if self.request_mode == RequestMode::GraphQL {
             let query = self.graphql_query_editor.read(cx).value().to_string();
@@ -289,6 +293,7 @@ impl<E: WebSocketExecutor> RequestPanel<E> {
         let editor = match self.request_mode {
             RequestMode::Grpc => &self.grpc_message_editor,
             RequestMode::Trpc => &self.trpc_params_editor,
+            RequestMode::SocketIo => &self.sio_payload_editor,
             _ => &self.body_editor,
         };
         editor.read(cx).value().to_string()

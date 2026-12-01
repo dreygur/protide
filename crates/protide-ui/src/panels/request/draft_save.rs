@@ -68,6 +68,12 @@ impl<E: WebSocketExecutor> RequestPanel<E> {
             sio_namespace: self.sio_namespace.clone(),
             sio_event_name: self.sio_event_name.clone(),
             sio_payload: self.sio_payload_editor.read(cx).value().to_string(),
+            sio_ack: self.sio_want_ack,
+            sio_namespaces: self.sio.saved_namespaces(),
+            sio_rooms: self.sio.saved_rooms(&self.sio_active_rooms),
+            sio_join_event: self.sio.join_event.clone(),
+            sio_leave_event: self.sio.leave_event.clone(),
+            sio_auth: self.sio.auth.clone(),
         }
     }
 
@@ -193,6 +199,12 @@ impl<E: WebSocketExecutor> RequestPanel<E> {
         if !draft.sio_payload.is_empty() {
             self.queue_editor(PendingEditor::SioPayload, draft.sio_payload.clone());
         }
+        self.sio_want_ack = draft.sio_ack;
+        self.sio.pending_namespaces = draft.sio_namespaces.clone();
+        self.sio.pending_rooms = draft.sio_rooms.clone();
+        self.sio
+            .set_room_events(Some(&draft.sio_join_event), Some(&draft.sio_leave_event));
+        self.sio.auth = draft.sio_auth.clone();
 
         self.sync_params_from_url(cx);
         cx.notify();

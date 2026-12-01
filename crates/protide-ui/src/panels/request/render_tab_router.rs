@@ -23,7 +23,11 @@ impl<E: WebSocketExecutor> RequestPanel<E> {
             .iter()
             .filter(|h| h.enabled && !h.key.is_empty())
             .count();
-        let auth_count = usize::from(self.auth_type != AuthType::None);
+        let auth_count = if self.request_mode == RequestMode::SocketIo {
+            usize::from(!self.sio.auth.trim().is_empty())
+        } else {
+            usize::from(self.auth_type != AuthType::None)
+        };
 
         div()
             .h(px(40.0))
@@ -84,6 +88,7 @@ impl<E: WebSocketExecutor> RequestPanel<E> {
             RequestMode::SocketIo => match self.active_tab {
                 0 => self.render_socketio_events_tab(cx),
                 1 => self.render_headers_tab(cx),
+                2 => self.render_socketio_auth_tab(cx),
                 _ => div().into_any_element(),
             },
             RequestMode::Http => match self.active_tab {

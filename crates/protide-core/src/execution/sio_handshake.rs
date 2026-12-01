@@ -1,7 +1,7 @@
 use std::sync::mpsc;
 
 use super::sio::SioUiEvent;
-use super::sio_codec::{encode_sio_connect, parse_eio_type, parse_sio_header};
+use super::sio_codec::{parse_eio_type, parse_sio_header};
 
 /// Wait for the SIO CONNECT ack. Returns true on success, false on error.
 /// Some servers send an EIO PING before the SIO CONNECT ack - we handle one
@@ -9,7 +9,7 @@ use super::sio_codec::{encode_sio_connect, parse_eio_type, parse_sio_header};
 pub(super) async fn await_sio_connect_ack<W, R>(
     write: &mut W,
     read: &mut R,
-    namespace: &str,
+    connect_pkt: &str,
     event_tx: &mpsc::Sender<SioUiEvent>,
 ) -> bool
 where
@@ -66,7 +66,6 @@ where
                         return false;
                     }
                     // Re-send SIO CONNECT in case the server expects it after the ping
-                    let connect_pkt = format!("4{}", encode_sio_connect(namespace));
                     let _ = write.send(Message::Text(connect_pkt.into())).await;
                 }
                 _ => {
