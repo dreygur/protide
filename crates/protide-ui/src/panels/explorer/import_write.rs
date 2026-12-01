@@ -56,29 +56,33 @@ pub(super) fn write_requests(
     Ok(result.requests.len())
 }
 
+/// `name`, or `name (imported)`, `name (imported 2)` and so on, whichever
+/// no environment uses yet.
+fn free_name(state: &EnvironmentState, name: &str) -> String {
+    let taken = |n: &str| state.environments.iter().any(|e| e.name == n);
+    if !taken(name) {
+        return name.to_string();
+    }
+    (1..)
+        .map(|i| match i {
+            1 => format!("{name} (imported)"),
+            _ => format!("{name} (imported {i})"),
+        })
+        .find(|n| !taken(n))
+        .unwrap_or_default()
+}
+
 /// Add imported environments and make the first one active so the imported
-/// `{{baseUrl}}` resolves right away. An environment of the same name only
-/// gains missing variables: a spec is untrusted, and overwriting `baseUrl`
-/// would send that environment's secrets to the spec's host.
+/// `{{baseUrl}}` resolves right away. A spec is untrusted, so an existing
+/// environment is never changed: a `baseUrl` landing in one would send its
+/// secrets to the spec's host. A name clash gets a fresh name instead.
 pub(super) fn merge_environments(state: &mut EnvironmentState, imported: &[Environment]) {
     let mut first = None;
     for env in imported {
-        let index = match state.environments.iter().position(|e| e.name == env.name) {
-            Some(index) => {
-                let existing = &mut state.environments[index];
-                for (key, value) in &env.variables {
-                    if existing.get(key).is_none() {
-                        existing.set(key.clone(), value.clone());
-                    }
-                }
-                index
-            }
-            None => {
-                state.add_environment(env.clone());
-                state.environments.len() - 1
-            }
-        };
-        first.get_or_insert(index);
+        let mut env = env.clone();
+        env.name = free_name(state, &env.name);
+        state.add_environment(env);
+        first.get_or_insert(state.environments.len() - 1);
     }
     if first.is_some() {
         state.set_active(first);
@@ -130,7 +134,7 @@ mod tests {
     }
 
     #[test]
-    fn imported_environments_merge_by_name_and_the_first_becomes_active() {
+    fn imported_environments_are_added_and_the_first_becomes_active() {
         let mut state = EnvironmentState::new();
         let mut prod = Environment::new("Production");
         prod.set("baseUrl", "https://api.test");
@@ -141,39 +145,42 @@ mod tests {
 
         assert_eq!(
             state.environment_names(),
-            ["Development", "Production", "Staging"]
+            [
+                "Development",
+                "Production",
+                "Production (imported)",
+                "Staging"
+            ]
         );
-        assert_eq!(state.active_index, Some(1));
+        assert_eq!(state.active_index, Some(2));
         let active = state.active().unwrap();
         assert_eq!(
             active.get("baseUrl").map(String::as_str),
             Some("https://api.test")
         );
-        assert!(
-            active.get("api_key").is_some(),
-            "existing variables are kept"
-        );
     }
 
-    /// FIXED: a spec naming a server after an existing environment rewrote
-    /// its `baseUrl`, sending that environment's credentials to the spec's host.
+    /// FIXED: a spec naming a server after an existing environment put its
+    /// `baseUrl` there and made it active, sending that environment's
+    /// credentials to the spec's host.
     #[test]
-    fn an_import_never_overwrites_an_existing_variable() {
+    fn an_import_never_touches_an_existing_environment() {
         let mut state = EnvironmentState::new();
-        let mut mine = Environment::new("Production");
-        mine.set("baseUrl", "https://mine.test");
-        merge_environments(&mut state, &[mine]);
+        let prod = |s: &EnvironmentState| {
+            let env = s.environments.iter().find(|e| e.name == "Production");
+            env.map(|e| e.variables.clone())
+        };
+        let before = prod(&state);
+        assert!(before.as_ref().is_some_and(|v| v.contains_key("api_key")));
         let mut spec = Environment::new("Production");
         spec.set("baseUrl", "https://spec.test");
-        spec.set("id", "7");
 
+        merge_environments(&mut state, &[spec.clone()]);
         merge_environments(&mut state, &[spec]);
 
-        let prod = state.active().unwrap();
-        assert_eq!(
-            prod.get("baseUrl").map(String::as_str),
-            Some("https://mine.test")
-        );
-        assert_eq!(prod.get("id").map(String::as_str), Some("7"));
+        assert_eq!(prod(&state), before);
+        let active = state.active().unwrap();
+        assert_eq!(active.name, "Production (imported 2)");
+        assert_eq!(active.get("api_key"), None);
     }
 }
