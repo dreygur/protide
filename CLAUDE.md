@@ -24,7 +24,8 @@ Supports HTTP, GraphQL, WebSocket, gRPC, tRPC, and Socket.IO protocols.
 **Protocol Support**
 - GraphQL: query/variables editors, syntax highlighting
 - WebSocket: connect/disconnect, message sending, history, autoscroll
-- Socket.IO: full execution with event support
+- Socket.IO: event emit/ack, CONNECT auth, several namespaces per socket, rooms, event filter;
+  settings persist as `@namespace`/`@event`/`@ack`/`@room`/`@join-event`/`@leave-event`/`@auth`
 - gRPC: proto loading, service/method selection, metadata, all streaming types
 - tRPC: query/mutation procedures
 - Mode toggle across all protocols
@@ -43,7 +44,7 @@ Supports HTTP, GraphQL, WebSocket, gRPC, tRPC, and Socket.IO protocols.
 - cURL command import
 - Postman Collection import
 - Bruno .bru file import
-- OpenAPI/Swagger import
+- OpenAPI/Swagger import (2.0, 3.0, 3.1; one environment per server; dropped items become warnings)
 - Markdown export (`protide-core/src/export/markdown.rs`)
 
 **Request Chaining**
@@ -180,7 +181,7 @@ make verify     # fmt-check -> clippy (-D warnings) -> test -> audit
 make hooks      # one-time: enable .githooks (pre-commit fmt+clippy, pre-push verify)
 ```
 
-- **886 tests** (107 http-parser + 394 protide-core + 285 protide-ui + 98 lsp + 2 mcp),
+- **946 tests** (116 http-parser + 421 protide-core + 307 protide-ui + 100 lsp + 2 mcp),
   none `#[ignore]`d — the five recorded defects are fixed, see **Fixed Defects** below.
   `protide-core` drops tests without `--features full-sync`; the PAKE tests are
   `#![cfg(feature = "pake-auth")]`.
@@ -204,7 +205,7 @@ behaviour decision, recorded below and in a `REGRESSION:` / `FIXED:` comment on 
 
 | # | Test | Decision taken |
 |---|---|---|
-| 1 | `a_variable_prefixed_url_on_its_own_line_is_recognised` | A `{{`-prefixed line is a URL **only in URL position** (a bare `Token::Method` was just emitted). The guard is positional, never a blanket `{{` allowance — a body is never in URL position, so a request whose whole body is `{{payload}}` still lexes as a body. That property is now pinned by `a_body_that_is_only_a_variable_stays_a_body`; do not weaken the guard to a plain `starts_with("{{")`. URL position lasts exactly one consumed line, so `GET` / comment / URL stays a parse error. |
+| 1 | `a_variable_prefixed_url_on_its_own_line_is_recognised` | A line holding `{{` is a URL **only in URL position** (a bare `Token::Method` was just emitted), the one place the parser accepts a URL token. Everywhere else it is a body, whatever it starts with, so `{{payload}}`, JSON and `note={{note}}` form bodies all stay bodies. Pinned by `a_body_that_is_only_a_variable_stays_a_body` and `a_form_body_with_a_variable_stays_a_body`; never add a `{{` URL rule that ignores position. URL position lasts exactly one consumed line, so `GET` / comment / URL stays a parse error. |
 | 2 | `set_with_a_blank_name_defines_nothing` | `# @set  = $.token` falls through to the generic annotation path (which the parser ignores), exactly as a `@set` with no `=` already did. |
 | 3 | `a_missing_url_is_blamed_on_the_request_line` | `MissingUrl` blames `start_line` (the request line) rather than the token in hand. This deliberately shifts the non-EOF case from the header's line to the request line; the EOF case no longer points past the end of the document, so protide-lsp can no longer emit a range outside the file. |
 | 4 | `a_double_click_on_a_separator_selects_only_one_word` | Double-clicking a separator selects **the run of separators** (the VS Code / Zed convention), not a neighbouring word. Chosen, not derived — "select the following word" is equally self-consistent. `find_word_start` / `find_word_end` both delegate to one direction-agnostic `word_span`, so the two halves cannot disagree again. |
@@ -226,5 +227,3 @@ already over the 333-line budget).
 
 - VS Code / Zed extension packaging for LSP
 - Bruno import completeness (verify edge cases)
-- OpenAPI import completeness
-- Socket.IO: advanced namespaces/rooms UI
