@@ -2,17 +2,16 @@
 
 use crate::components::code_input;
 use gpui::{
-    Context, IntoElement, MouseDownEvent, MouseMoveEvent, ParentElement, SharedString, Styled, div,
-    prelude::*, px,
+    Context, IntoElement, MouseDownEvent, MouseMoveEvent, ParentElement, StyleRefinement, Styled,
+    div, prelude::*, px,
 };
+use gpui_component::text::TextViewStyle;
 
 use super::super::request_types::WsConnectionState;
 use super::RequestPanel;
-use crate::components::icons::{
-    ICON_ARROW_LEFT, ICON_ARROW_RIGHT, ICON_MD, ICON_PLAY, ICON_SM, icon,
-};
+use crate::components::icons::{ICON_MD, ICON_PLAY, icon};
 use crate::theme;
-use protide_core::execution::ws::{WebSocketExecutor, WsDirection};
+use protide_core::execution::ws::WebSocketExecutor;
 
 impl<E: WebSocketExecutor> RequestPanel<E> {
     pub(super) fn render_websocket_messages_tab(
@@ -22,7 +21,14 @@ impl<E: WebSocketExecutor> RequestPanel<E> {
         let theme = theme::current(cx);
         let ws_state = self.ws_state;
         let is_connected = ws_state == WsConnectionState::Connected;
-        let messages = self.ws_messages.clone();
+        if let Some((first, _)) = self.ws_messages.iter_seq().next() {
+            self.ws_collapsed.retain(|seq| *seq >= first);
+        }
+        let messages: Vec<_> = self
+            .ws_messages
+            .iter_seq()
+            .map(|(seq, msg)| (seq, msg.clone()))
+            .collect();
         let compose_h = self.ws_compose_h;
         let is_dragging = self.ws_compose_drag.is_some();
 
@@ -60,6 +66,12 @@ impl<E: WebSocketExecutor> RequestPanel<E> {
             theme.colors.text_muted
         };
         let ws_scroll = self.ws_scroll.clone();
+        let content_style = TextViewStyle::default().code_block(
+            StyleRefinement::default()
+                .p(px(0.0))
+                .bg(gpui::transparent_black())
+                .text_size(px(11.0)),
+        );
 
         div()
             .id("websocket-messages-tab")
@@ -136,6 +148,7 @@ impl<E: WebSocketExecutor> RequestPanel<E> {
             .child(
                 div()
                     .id("ws-messages-container")
+                    .debug_selector(|| "ws-messages".to_string())
                     .flex_1()
                     .w_full()
                     .min_h(px(60.0))
@@ -157,71 +170,8 @@ impl<E: WebSocketExecutor> RequestPanel<E> {
                     .when(!messages.is_empty(), |el| {
                         el.p(px(8.0))
                             .gap(px(4.0))
-                            .children(messages.iter().enumerate().map(|(i, msg)| {
-                                let is_sent = msg.direction == WsDirection::Sent;
-                                let time_str = msg.timestamp.format("%H:%M:%S").to_string();
-                                div()
-                                    .id(SharedString::from(format!("ws-msg-{}", i)))
-                                    .w_full()
-                                    .p(px(8.0))
-                                    .bg(if is_sent {
-                                        theme.colors.accent.opacity(0.08)
-                                    } else {
-                                        theme.colors.bg_secondary
-                                    })
-                                    .flex()
-                                    .flex_col()
-                                    .gap(px(4.0))
-                                    .child(
-                                        div()
-                                            .flex()
-                                            .items_center()
-                                            .gap(px(6.0))
-                                            .child(
-                                                div()
-                                                    .flex()
-                                                    .items_center()
-                                                    .gap(px(4.0))
-                                                    .text_size(px(10.0))
-                                                    .font_weight(gpui::FontWeight::MEDIUM)
-                                                    .text_color(if is_sent {
-                                                        theme.colors.accent
-                                                    } else {
-                                                        theme.colors.method_get
-                                                    })
-                                                    .child(icon(
-                                                        if is_sent {
-                                                            ICON_ARROW_RIGHT
-                                                        } else {
-                                                            ICON_ARROW_LEFT
-                                                        },
-                                                        ICON_SM,
-                                                        if is_sent {
-                                                            theme.colors.accent
-                                                        } else {
-                                                            theme.colors.method_get
-                                                        },
-                                                    ))
-                                                    .child(if is_sent {
-                                                        "Sent"
-                                                    } else {
-                                                        "Received"
-                                                    }),
-                                            )
-                                            .child(
-                                                div()
-                                                    .text_size(px(9.0))
-                                                    .text_color(theme.colors.text_muted)
-                                                    .child(time_str),
-                                            ),
-                                    )
-                                    .child(
-                                        div()
-                                            .text_size(px(11.0))
-                                            .text_color(theme.colors.text_primary)
-                                            .font_family("JetBrains Mono")
-                                            .child(msg.content.clone()),
-                                    )
+                            .children(messages.iter().map(|(seq, msg)| {
+                                self.render_ws_message(*seq, msg, &content_style, &theme, cx)
                             }))
                     }),
             )

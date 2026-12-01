@@ -847,4 +847,52 @@ mod url_double_click_tests {
         let panel = narrow.read_with(cx, |n, _| n.0.clone());
         panel.read_with(cx, |p, _| assert!(p.url_bar_compact));
     }
+
+    #[gpui::test]
+    async fn websocket_messages_render_and_fold_on_header_click(cx: &mut TestAppContext) {
+        use protide_core::execution::ws::{WsDirection, WsMessage};
+
+        init_theme(cx);
+        cx.update(gpui_component::init);
+        let (panel, cx) = cx.add_window_view(|window, cx| {
+            let response_panel = cx.new(|cx| ResponsePanel::new(window, cx));
+            TestPanel::new(window, cx, response_panel)
+        });
+        let msg = |direction, content: &str| WsMessage {
+            direction,
+            content: content.to_string(),
+            timestamp: chrono::Local::now(),
+        };
+        panel.update(cx, |p, cx| {
+            p.request_mode = crate::panels::request_types::RequestMode::WebSocket;
+            p.active_tab = 0;
+            p.ws_messages
+                .push(msg(WsDirection::Sent, r#"{"id":1,"method":"ping"}"#));
+            p.ws_messages
+                .push(msg(WsDirection::Received, "``` not a fence ```"));
+            cx.notify();
+        });
+        cx.run_until_parked();
+
+        assert!(
+            cx.debug_bounds("ws-messages").is_some(),
+            "the message list should render with messages in it"
+        );
+
+        let header = cx
+            .debug_bounds("ws-msg-head-0")
+            .expect("each message should have a header");
+        cx.simulate_click(header.center(), Modifiers::none());
+        cx.run_until_parked();
+        panel.read_with(cx, |p, _| {
+            assert!(p.ws_collapsed.contains(&0), "header click should fold it");
+            assert!(!p.ws_collapsed.contains(&1), "other messages stay open");
+        });
+        let header = cx
+            .debug_bounds("ws-msg-head-0")
+            .expect("a folded message keeps its header");
+        cx.simulate_click(header.center(), Modifiers::none());
+        cx.run_until_parked();
+        panel.read_with(cx, |p, _| assert!(p.ws_collapsed.is_empty()));
+    }
 }

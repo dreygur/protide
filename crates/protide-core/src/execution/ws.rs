@@ -65,6 +65,8 @@ pub struct WsConnectionParams {
 pub struct WsRingBuffer {
     buf: VecDeque<WsMessage>,
     cap: usize,
+    /// Sequence number of the front message; grows on eviction and `clear`.
+    first_seq: usize,
 }
 
 impl WsRingBuffer {
@@ -72,17 +74,20 @@ impl WsRingBuffer {
         Self {
             buf: VecDeque::with_capacity(cap),
             cap,
+            first_seq: 0,
         }
     }
 
     pub fn push(&mut self, msg: WsMessage) {
         if self.buf.len() >= self.cap {
             self.buf.pop_front();
+            self.first_seq += 1;
         }
         self.buf.push_back(msg);
     }
 
     pub fn clear(&mut self) {
+        self.first_seq += self.buf.len();
         self.buf.clear();
     }
 
@@ -96,6 +101,12 @@ impl WsRingBuffer {
 
     pub fn iter(&self) -> impl Iterator<Item = &WsMessage> {
         self.buf.iter()
+    }
+
+    /// Messages paired with a sequence number that never changes for a message
+    /// and is never reused, so it can key per-message UI state across evictions.
+    pub fn iter_seq(&self) -> impl Iterator<Item = (usize, &WsMessage)> {
+        (self.first_seq..).zip(self.buf.iter())
     }
 
     /// Maximum messages this buffer will hold.
@@ -315,6 +326,25 @@ mod tests {
         assert_eq!(rb.len(), 3);
         let contents: Vec<&str> = rb.iter().map(|m| m.content.as_str()).collect();
         assert_eq!(contents, ["2", "3", "4"]);
+    }
+
+    #[test]
+    fn sequence_numbers_survive_eviction_and_clear_without_reuse() {
+        let msg = |c: &str| WsMessage {
+            direction: WsDirection::Received,
+            content: c.into(),
+            timestamp: chrono::Local::now(),
+        };
+        let seqs = |rb: &WsRingBuffer| rb.iter_seq().map(|(s, _)| s).collect::<Vec<_>>();
+        let mut rb = WsRingBuffer::new(2);
+        for c in ["a", "b", "c"] {
+            rb.push(msg(c));
+        }
+        assert_eq!(seqs(&rb), [1, 2]);
+        rb.clear();
+        assert!(seqs(&rb).is_empty());
+        rb.push(msg("d"));
+        assert_eq!(seqs(&rb), [3]);
     }
 
     #[test]

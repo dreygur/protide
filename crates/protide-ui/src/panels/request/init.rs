@@ -165,6 +165,7 @@ impl<E: WebSocketExecutor> RequestPanel<E> {
             ws_compose_h: 120.0,
             ws_compose_drag: None,
             ws_scroll: gpui::ScrollHandle::new(),
+            ws_collapsed: Default::default(),
             ws_generation: 0,
             grpc_message_editor,
             grpc_metadata: vec![KeyValuePair::default()],

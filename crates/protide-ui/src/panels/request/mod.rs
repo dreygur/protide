@@ -37,6 +37,7 @@ mod render_url_bar;
 mod render_url_bar_actions;
 mod render_url_bar_text;
 mod render_websocket;
+mod render_websocket_message;
 
 mod body;
 mod codegen;
@@ -224,6 +225,8 @@ pub struct RequestPanel<E: WebSocketExecutor = TungsteniteExecutor> {
     pub(super) ws_compose_h: f32,
     pub(super) ws_compose_drag: Option<(f32, f32)>,
     pub(super) ws_scroll: ScrollHandle,
+    /// Sequence numbers (see `WsRingBuffer::iter_seq`) of folded message cards.
+    pub(super) ws_collapsed: std::collections::HashSet<usize>,
     /// Bumped on every `connect_websocket` call; lets the spawned event loop
     /// detect it belongs to a stale (superseded) connection and no-op.
     pub(super) ws_generation: u64,
