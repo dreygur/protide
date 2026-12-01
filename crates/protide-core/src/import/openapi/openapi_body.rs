@@ -10,8 +10,21 @@ const URLENCODED: &str = "application/x-www-form-urlencoded";
 const MULTIPART: &str = "multipart/form-data";
 const FORM_TYPES: [&str; 2] = [URLENCODED, MULTIPART];
 
-/// `{{name}}`, the value of a param the spec gives no example for.
+/// `{{name}}`, the value of a param the spec gives no example for. The
+/// name comes from an untrusted spec and lands unencoded in a body, so
+/// anything outside a variable name's characters becomes `_`: a line break
+/// would otherwise start a `# @pre-script` line in the saved file.
 pub(super) fn placeholder(name: &str) -> String {
+    let name: String = name
+        .chars()
+        .map(|c| {
+            if c.is_ascii_alphanumeric() || matches!(c, '_' | '-' | '.') {
+                c
+            } else {
+                '_'
+            }
+        })
+        .collect();
     format!("{{{{{name}}}}}")
 }
 

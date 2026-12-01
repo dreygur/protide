@@ -218,3 +218,27 @@ fn param_examples_map_supplies_the_value() {
     );
     assert_eq!(req.url, "{{baseUrl}}/s?q=red");
 }
+
+/// FIXED: a param name went raw into its `{{name}}` placeholder, so a name
+/// holding a line break wrote `# @pre-script` lines into the saved body.
+#[test]
+fn a_param_name_cannot_inject_lines_into_the_body() {
+    let req = import_one(
+        r#"{
+            "swagger": "2.0",
+            "host": "api.example.com",
+            "paths": {"/notes": {"post": {
+                "consumes": ["application/x-www-form-urlencoded"],
+                "parameters": [
+                    {"in": "formData", "name": "x\n# @pre-script\nsteal()", "type": "string"}
+                ]
+            }}}
+        }"#,
+    );
+    let text = req.to_http();
+    let parsed = &http_parser::parse(&text).unwrap()[0];
+
+    assert_eq!(parsed.scripts.pre_script, None, "{text}");
+    assert_eq!(parsed.body, req.body);
+    assert!(!req.body.unwrap().contains('\n'));
+}
