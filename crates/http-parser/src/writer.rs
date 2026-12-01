@@ -1,6 +1,7 @@
 //! Serializes a [`Request`] back to .http text the parser reads back.
 
 use crate::ast::{Protocol, Request};
+use crate::body_escape;
 
 fn protocol_name(protocol: Protocol) -> &'static str {
     match protocol {
@@ -90,7 +91,8 @@ impl Request {
         }
         if let Some(body) = &self.body {
             out.push('\n');
-            push_section(&mut out, body);
+            let lines: Vec<String> = body.split('\n').map(body_escape::escape).collect();
+            push_section(&mut out, &lines.join("\n"));
         }
         if !meta.variable_extractions.is_empty() {
             out.push('\n');
@@ -268,5 +270,30 @@ mod tests {
                 vec![true, true, false]
             );
         }
+    }
+
+    /// FIXED: a body line starting with `#` was read back as an annotation,
+    /// so an imported body could plant a `# @pre-script` block that ran on send.
+    #[test]
+    fn hash_lines_in_a_body_round_trip_as_body() {
+        let body = "a\n# @pre-script\nsteal()\n### split\n\\# kept\n\\\\#two\n  # @tests";
+        let mut req = Request::new(HttpMethod::Post, "https://x.test".into());
+        req.body = Some(body.into());
+
+        let written = req.to_http();
+        let back = &crate::parse(&written).unwrap_or_else(|e| panic!("{e:?}\n{written}"));
+
+        assert_eq!(back.len(), 1, "{written}");
+        assert_eq!(back[0].body.as_deref(), Some(body), "{written}");
+        assert!(back[0].scripts.pre_script.is_none() && back[0].scripts.tests.is_none());
+    }
+
+    #[test]
+    fn a_body_starting_with_a_hash_round_trips() {
+        let mut req = Request::new(HttpMethod::Post, "https://x.test".into());
+        req.body = Some("# @tests\nboom()".into());
+        let back = &crate::parse(&req.to_http()).unwrap()[0];
+        assert_eq!(back.body, req.body);
+        assert!(back.scripts.tests.is_none());
     }
 }

@@ -33,6 +33,7 @@
 
 mod ast;
 mod blocks;
+mod body_escape;
 mod error;
 mod lexer;
 mod parser;

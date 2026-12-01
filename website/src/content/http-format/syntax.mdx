@@ -110,6 +110,17 @@ Content-Type: application/json
 For WebSocket and Socket.IO requests the body is the message to send; for gRPC and tRPC it is the
 request message or procedure input. Form and binary bodies are configured in the UI's **Body** tab.
 
+A body line whose first non blank character is `#` would end the body, so write it with a leading
+`\`. Protide strips one `\` from such lines when it reads the file, and adds it back when it saves:
+
+```http
+POST https://httpbin.org/post
+Content-Type: text/plain
+
+\# this line is part of the body
+\\# and this one reads back as \# here
+```
+
 ## Comments
 
 A `#` line that is not an annotation is a comment. Comments are preserved on save.

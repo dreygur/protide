@@ -2,6 +2,8 @@
 //!
 //! Tokenizes .http file content into a stream of tokens for the parser.
 
+use crate::body_escape;
+
 /// Schemes that make a line unambiguously a URL rather than a header.
 const URL_SCHEMES: [&str; 5] = ["http://", "https://", "ws://", "wss://", "grpc://"];
 
@@ -161,7 +163,7 @@ impl<'a> Lexer<'a> {
 
         // If we're in body mode, everything is body content
         if self.in_body {
-            return span(Token::Body(line.to_string()));
+            return span(Token::Body(body_escape::unescape(line)));
         }
 
         // Check for HTTP method at start of line
@@ -221,7 +223,7 @@ impl<'a> Lexer<'a> {
 
         // Otherwise it's body content
         self.in_body = true;
-        span(Token::Body(line.to_string()))
+        span(Token::Body(body_escape::unescape(line)))
     }
 
     fn parse_annotation(&mut self, comment: &str) -> Token {

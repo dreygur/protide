@@ -142,7 +142,11 @@ protide/
 
 ### Key Technical Decisions
 1. **HTTP requests**: `reqwest::blocking::Client` in background thread - GPUI doesn't play well with tokio async in UI code
-2. **File format**: Extended .http file format with annotations (`# @name`, `# @protocol`, etc.)
+2. **File format**: Extended .http file format with annotations (`# @name`, `# @protocol`, etc.).
+   A body line starting with `\`s then `#` (after indentation) gains one `\` on write and loses
+   one on read (`http-parser/src/body_escape.rs`), so no body, imported or typed, can turn into
+   annotations or scripts. Imported environments are always added, renamed on a clash, never
+   merged into an existing one: a spec's `baseUrl` must never reach an environment holding secrets.
 3. **No database**: File-system based storage (collections = folders)
 4. **UI framework**: GPUI from Zed - GPU-accelerated, immediate mode style
 5. **Collaboration**: Local-first CRDT, no central server required
@@ -181,7 +185,7 @@ make verify     # fmt-check -> clippy (-D warnings) -> test -> audit
 make hooks      # one-time: enable .githooks (pre-commit fmt+clippy, pre-push verify)
 ```
 
-- **948 tests** (116 http-parser + 422 protide-core + 308 protide-ui + 100 lsp + 2 mcp),
+- **952 tests** (120 http-parser + 422 protide-core + 308 protide-ui + 100 lsp + 2 mcp),
   none `#[ignore]`d — the five recorded defects are fixed, see **Fixed Defects** below.
   `protide-core` drops tests without `--features full-sync`; the PAKE tests are
   `#![cfg(feature = "pake-auth")]`.
