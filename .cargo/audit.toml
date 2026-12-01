@@ -15,4 +15,10 @@ ignore = [
     # a major bump neither upstream has taken.
     "RUSTSEC-2026-0194",  # quadratic run time on duplicate attribute names
     "RUSTSEC-2026-0195",  # unbounded namespace-declaration allocation
+
+    # curve25519-dalek 4.1.3 via spake2 0.4 (PAKE pairing). The bug is in the
+    # AVX-512 backend, which 4.x only selects when built with nightly; the
+    # toolchain is pinned to stable in rust-toolchain.toml. The patched 5.1
+    # line needs spake2 0.5, still a prerelease with a different API.
+    "RUSTSEC-2026-0620",
 ]
