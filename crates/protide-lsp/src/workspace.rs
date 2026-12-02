@@ -117,17 +117,20 @@ mod tests {
 
     /// Unique scratch directory for one test - derived from pid + a monotonic
     /// timestamp so concurrent tests (and concurrent `cargo test` runs) never
-    /// collide on a fixed path.
+    /// collide on a fixed path. The counter separates tests started within
+    /// one clock tick, which the timestamp alone does not.
     struct Scratch(PathBuf);
 
     impl Scratch {
         fn new() -> Self {
+            static COUNTER: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+            let n = COUNTER.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
             let nanos = std::time::SystemTime::now()
                 .duration_since(std::time::UNIX_EPOCH)
                 .unwrap()
                 .as_nanos();
-            let dir =
-                std::env::temp_dir().join(format!("protide-lsp-ws-{}-{nanos}", std::process::id()));
+            let dir = std::env::temp_dir()
+                .join(format!("protide-lsp-ws-{}-{nanos}-{n}", std::process::id()));
             std::fs::create_dir_all(&dir).unwrap();
             Self(dir)
         }
@@ -142,6 +145,29 @@ mod tests {
     impl Drop for Scratch {
         fn drop(&mut self) {
             let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    /// REGRESSION: macOS clocks tick in microseconds, so two parallel tests
+    /// got the same pid and nanos name and saw each other's files.
+    #[test]
+    fn scratch_dirs_made_at_once_are_distinct() {
+        const THREADS: usize = 8;
+        for _ in 0..50 {
+            let start = std::sync::Barrier::new(THREADS);
+            let dirs: Vec<Scratch> = std::thread::scope(|s| {
+                let handles: Vec<_> = (0..THREADS)
+                    .map(|_| {
+                        s.spawn(|| {
+                            start.wait();
+                            Scratch::new()
+                        })
+                    })
+                    .collect();
+                handles.into_iter().map(|h| h.join().unwrap()).collect()
+            });
+            let unique: std::collections::HashSet<_> = dirs.iter().map(|d| &d.0).collect();
+            assert_eq!(unique.len(), THREADS);
         }
     }
 
