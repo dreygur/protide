@@ -1,10 +1,11 @@
 use super::*;
+use crate::components::clip::clip_lines;
 
 impl Render for ResponsePanel {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         if let Some((text, lang)) = self.body_pending.take() {
             self.body_viewer.update(cx, |s, cx| {
-                s.set_value(&text, window, cx);
+                s.set_value(clip_lines(&text), window, cx);
                 s.set_highlighter(&lang, cx);
             });
         }

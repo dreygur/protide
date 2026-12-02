@@ -154,7 +154,12 @@ impl ResponsePanel {
                                     .border_color(theme.colors.text_muted)
                             })
                             .on_click(cx.listener(|this, _, _, cx| {
-                                let content = this.body_viewer.read(cx).value().to_string();
+                                // The editor holds clipped text; copy the whole body.
+                                let content = if this.body_view_mode == BodyViewMode::Raw {
+                                    this.raw_body.clone()
+                                } else {
+                                    this.formatted_body.clone()
+                                };
                                 cx.write_to_clipboard(gpui::ClipboardItem::new_string(content));
                                 this.show_copy_feedback(CopyFeedback::Body, cx);
                             }))

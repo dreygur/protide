@@ -4,6 +4,7 @@ use gpui::{Context, IntoElement, ParentElement, SharedString, Styled, div, prelu
 use gpui_component::text::{TextView, TextViewStyle};
 
 use super::RequestPanel;
+use crate::components::clip::clip_body;
 use crate::components::icons::{
     ICON_ARROW_LEFT, ICON_ARROW_RIGHT, ICON_CHEVRON_DOWN, ICON_CHEVRON_RIGHT, ICON_SM, icon,
 };
@@ -107,7 +108,7 @@ impl<E: WebSocketExecutor> RequestPanel<E> {
                     div().text_color(theme.colors.text_primary).child(
                         TextView::markdown(
                             SharedString::from(format!("ws-msg-text-{seq}")),
-                            fenced_code(&msg.content),
+                            fenced_code(&clip_body(&msg.content)),
                         )
                         .style(body_style.clone())
                         .selectable(true),

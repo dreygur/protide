@@ -427,4 +427,13 @@ mod tests {
         assert_eq!(format_size(1024 * 1024 * 2), "2.0 MB");
         assert_eq!(format_size(1024 * 1024 + 512 * 1024), "1.5 MB");
     }
+
+    #[test]
+    fn a_huge_html_paragraph_is_clipped_in_the_preview() {
+        let html = format!("<p>{}</p><p>end</p>", "A".repeat(3_000_000));
+        let blocks = render_html_preview::extract_blocks(&html);
+        assert!(blocks[0].text.len() < 20_000);
+        assert!(blocks[0].text.ends_with("bytes hidden)"));
+        assert_eq!(blocks[1].text, "end");
+    }
 }

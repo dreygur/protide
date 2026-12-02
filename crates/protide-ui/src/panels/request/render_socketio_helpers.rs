@@ -3,6 +3,7 @@
 use gpui::{ParentElement, SharedString, Styled, div, prelude::*, px};
 
 use super::super::request_types::SioConnectionState;
+use crate::components::clip::clip_body;
 use crate::components::icons::{
     ICON_ARROW_LEFT, ICON_ARROW_RIGHT, ICON_MD, ICON_PLAY, ICON_SM, icon,
 };
@@ -230,6 +231,6 @@ pub(super) fn render_sio_event_item(
                 .text_size(px(11.0))
                 .text_color(theme.colors.text_primary)
                 .font_family("JetBrains Mono")
-                .child(event.payload.clone()),
+                .child(clip_body(&event.payload).into_owned()),
         )
 }

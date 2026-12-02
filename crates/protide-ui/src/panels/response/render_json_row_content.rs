@@ -1,4 +1,19 @@
 use super::*;
+use crate::components::clip::clip_body;
+
+/// Text of a long JSON string row: cut short until the user expands it.
+fn string_display(txt: &SharedString, expanded: bool) -> SharedString {
+    if expanded {
+        return clip_body(txt).into_owned().into();
+    }
+    // Safe byte boundary: stay within ASCII quotes wrapping
+    let cut = txt
+        .char_indices()
+        .nth(COLLAPSE_CHARS + 1)
+        .map(|(i, _)| i)
+        .unwrap_or(txt.len());
+    SharedString::new(format!("{}…\"", &txt[..cut]))
+}
 
 pub(super) fn render_json_row_content(
     line_num: usize,
@@ -52,17 +67,7 @@ pub(super) fn render_json_row_content(
             if wrap_mode && is_str && txt.len() > COLLAPSE_CHARS + 3 {
                 let row_idx = line_num - 1;
                 let weak_str = weak.clone();
-                let display: SharedString = if expanded {
-                    txt.clone()
-                } else {
-                    // Safe byte boundary: stay within ASCII quotes wrapping
-                    let cut = txt
-                        .char_indices()
-                        .nth(COLLAPSE_CHARS + 1)
-                        .map(|(i, _)| i)
-                        .unwrap_or(txt.len());
-                    SharedString::new(format!("{}…\"", &txt[..cut]))
-                };
+                let display = string_display(&txt, expanded);
                 let btn_label: &'static str = if expanded {
                     "▲ collapse"
                 } else {
@@ -199,5 +204,18 @@ pub(super) fn render_json_row_content(
                 .child(div().flex_shrink_0().text_color(c_secondary).child(close))
                 .into_any_element()
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::string_display;
+
+    #[test]
+    fn an_expanded_huge_string_is_still_clipped() {
+        let base64 = gpui::SharedString::from(format!("\"{}\"", "A".repeat(3_000_000)));
+        let shown = string_display(&base64, true);
+        assert!(shown.len() < 20_000);
+        assert!(shown.ends_with("bytes hidden)"));
     }
 }

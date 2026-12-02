@@ -1,4 +1,5 @@
 use super::*;
+use crate::components::clip::clip_body;
 
 #[derive(Debug, Clone, PartialEq)]
 pub(super) enum HtmlStyle {
@@ -68,7 +69,7 @@ pub(super) fn extract_blocks(html: &str) -> Vec<HtmlLine> {
         let t = current.split_whitespace().collect::<Vec<_>>().join(" ");
         if !t.is_empty() {
             lines.push(HtmlLine {
-                text: decode_entities(&t),
+                text: clip_body(&decode_entities(&t)).into_owned(),
                 style: style.clone(),
             });
         }
