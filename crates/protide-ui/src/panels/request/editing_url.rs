@@ -249,7 +249,7 @@ impl<E: WebSocketExecutor> RequestPanel<E> {
                 }
             }
             "enter" => {
-                self.send_request(cx);
+                self.send_or_connect(cx);
             }
             _ => {
                 if let Some(text) = typed_text(&event.keystroke) {

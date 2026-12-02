@@ -9,8 +9,13 @@ impl MainWindow {
         let theme = theme::current(cx);
 
         let shortcuts: &[(&str, &str, &str)] = &[
-            ("Request", SEND_KEYS, "Send request"),
+            (
+                "Request",
+                SEND_KEYS,
+                "Send request, or connect and send a message",
+            ),
             ("Request", SAVE_KEYS, "Save request"),
+            ("Request", FORMAT_KEYS, "Format JSON in the editor"),
             ("View", SIDEBAR_KEYS, "Toggle sidebar"),
             ("View", MOCK_SERVER_KEYS, "Toggle mock server"),
             ("View", CONSOLE_KEYS, "Toggle console"),

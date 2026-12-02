@@ -6,6 +6,7 @@ use super::{
     DismissOverlay, Quit, SaveRequest, SendRequest, ShowAbout, ShowHelp, ToggleConsole, ToggleDocs,
     ToggleMockServer, ToggleSidebar,
 };
+use crate::components::FormatCode;
 use gpui::KeyBinding;
 
 pub(crate) const SEND_KEYS: &str = "secondary-enter";
@@ -18,6 +19,7 @@ pub(super) const HELP_KEYS: &str = "f1";
 pub(super) const ABOUT_KEYS: &str = "secondary-shift-a";
 pub(super) const DISMISS_KEYS: &str = "escape";
 pub(super) const QUIT_KEYS: &str = "secondary-q";
+pub(super) const FORMAT_KEYS: &str = "shift-alt-f";
 
 const SECONDARY_LABEL: &str = if cfg!(target_os = "macos") {
     "Cmd"
@@ -55,6 +57,7 @@ pub fn register_keybindings(cx: &mut gpui::App) {
         KeyBinding::new(ABOUT_KEYS, ShowAbout, None),
         KeyBinding::new(DISMISS_KEYS, DismissOverlay, None),
         KeyBinding::new(QUIT_KEYS, Quit, None),
+        KeyBinding::new(FORMAT_KEYS, FormatCode, None),
     ]);
 }
 

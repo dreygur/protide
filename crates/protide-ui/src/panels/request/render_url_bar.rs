@@ -8,7 +8,6 @@ use gpui::{
 use super::super::request_types::{RequestMode, SioConnectionState, WsConnectionState};
 use super::RequestPanel;
 use super::render_url_bar_actions::COMPACT_BAR_W;
-use super::script_trust::PRE_SCRIPT;
 use super::url_metrics::URL_INPUT_PADDING;
 use crate::components::icons::{ICON_CHEVRON_DOWN, ICON_CHEVRON_UP, ICON_SM, icon};
 use crate::theme;
@@ -249,36 +248,17 @@ impl<E: WebSocketExecutor> RequestPanel<E> {
                                     return;
                                 }
                                 match this.request_mode {
-                                    RequestMode::Http | RequestMode::GraphQL => {
-                                        this.send_request(cx)
+                                    RequestMode::WebSocket
+                                        if this.ws_state == WsConnectionState::Connected =>
+                                    {
+                                        this.disconnect_websocket(cx)
                                     }
-                                    RequestMode::WebSocket => {
-                                        if matches!(this.ws_state, WsConnectionState::Connecting) {
-                                            return;
-                                        }
-                                        if matches!(this.ws_state, WsConnectionState::Connected) {
-                                            this.disconnect_websocket(cx);
-                                        } else {
-                                            this.run_trusted(
-                                                PRE_SCRIPT,
-                                                Self::connect_websocket,
-                                                cx,
-                                            );
-                                        }
+                                    RequestMode::SocketIo
+                                        if this.sio_state == SioConnectionState::Connected =>
+                                    {
+                                        this.disconnect_socketio(cx)
                                     }
-                                    RequestMode::SocketIo => {
-                                        if matches!(this.sio_state, SioConnectionState::Connecting)
-                                        {
-                                            return;
-                                        }
-                                        if matches!(this.sio_state, SioConnectionState::Connected) {
-                                            this.disconnect_socketio(cx);
-                                        } else {
-                                            this.connect_socketio(cx);
-                                        }
-                                    }
-                                    RequestMode::Grpc => this.send_grpc_request(cx),
-                                    RequestMode::Trpc => this.send_trpc_request(cx),
+                                    _ => this.send_or_connect(cx),
                                 }
                             }))
                             .child(send_label)

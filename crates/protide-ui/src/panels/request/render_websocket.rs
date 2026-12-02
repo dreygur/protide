@@ -1,6 +1,7 @@
 //! WebSocket messages tab rendering for RequestPanel
 
-use crate::components::code_input;
+use crate::components::{code_editor, tooltip_text};
+use crate::main_window::shortcuts::{SEND_KEYS, shortcut_label};
 use gpui::{
     Context, IntoElement, MouseDownEvent, MouseMoveEvent, ParentElement, StyleRefinement, Styled,
     div, prelude::*, px,
@@ -224,16 +225,13 @@ impl<E: WebSocketExecutor> RequestPanel<E> {
                             .border_1()
                             .border_color(theme.colors.border)
                             .overflow_hidden()
-                            .child(
-                                code_input(&self.ws_message_editor)
-                                    .appearance(false)
-                                    .h_full(),
-                            ),
+                            .child(code_editor(&self.ws_message_editor)),
                     )
                     .child(
                         div().w_full().flex().justify_end().child(
                             div()
                                 .id("ws-send-btn")
+                                .tooltip(tooltip_text(shortcut_label(SEND_KEYS)))
                                 .h(px(28.0))
                                 .px(px(16.0))
                                 .flex()

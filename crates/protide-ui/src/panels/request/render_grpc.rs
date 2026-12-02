@@ -1,6 +1,6 @@
 //! gRPC message and metadata tab rendering for RequestPanel
 
-use crate::components::code_input;
+use crate::components::code_editor;
 use gpui::{Context, IntoElement, ParentElement, SharedString, Styled, div, prelude::*, px};
 
 use super::super::request_types::{EditTarget, GrpcStreamingType, KvList};
@@ -170,11 +170,7 @@ impl<E: WebSocketExecutor> RequestPanel<E> {
                             .border_1()
                             .border_color(theme.colors.border)
                             .overflow_hidden()
-                            .child(
-                                code_input(&self.grpc_message_editor)
-                                    .appearance(false)
-                                    .h_full(),
-                            ),
+                            .child(code_editor(&self.grpc_message_editor)),
                     ),
             )
             .when(self.grpc_proto_path.is_none(), |el| {

@@ -1,6 +1,6 @@
 //! Body tab rendering for RequestPanel
 
-use crate::components::code_input;
+use crate::components::code_editor;
 use gpui::{Context, IntoElement, ParentElement, Styled, div, prelude::*, px};
 
 use super::super::request_types::BodyType;
@@ -25,7 +25,7 @@ impl<E: WebSocketExecutor> RequestPanel<E> {
                 .flex_1()
                 .w_full()
                 .overflow_hidden()
-                .child(code_input(&self.body_editor).appearance(false).h_full())
+                .child(code_editor(&self.body_editor))
                 .into_any_element()
         };
 

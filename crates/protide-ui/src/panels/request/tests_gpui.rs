@@ -496,6 +496,27 @@ mod mode_and_tab_tests {
         });
     }
 
+    /// REGRESSION: the send shortcut ran the HTTP sender in every mode, so
+    /// a connected WebSocket never got its message.
+    #[gpui::test]
+    async fn the_send_shortcut_sends_the_message_on_a_live_websocket(cx: &mut TestAppContext) {
+        use crate::panels::request_types::WsConnectionState;
+        use protide_core::execution::ws::WsCommand;
+
+        let (p, cx) = panel(cx);
+        let (tx, rx) = std::sync::mpsc::channel();
+        p.update_in(cx, |p, window, cx| {
+            p.set_request_mode(RequestMode::WebSocket, cx);
+            p.ws_state = WsConnectionState::Connected;
+            p.ws_send_tx = Some(tx);
+            p.ws_message_editor
+                .update(cx, |s, cx| s.set_value("ping", window, cx));
+            p.send_or_connect(cx);
+        });
+
+        assert!(matches!(rx.try_recv(), Ok(WsCommand::Send(m)) if m == "ping"));
+    }
+
     #[gpui::test]
     async fn the_url_cursor_stays_inside_a_replaced_url(cx: &mut TestAppContext) {
         // The default URLs are installed with the caret at the end; a caret left

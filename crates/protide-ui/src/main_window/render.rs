@@ -71,7 +71,7 @@ impl Render for MainWindow {
             .track_focus(&self.focus)
             .key_context("MainWindow")
             .on_action(cx.listener(|this, _: &SendRequest, _, cx| {
-                this.request_panel.update(cx, |p, cx| p.send_request(cx));
+                this.request_panel.update(cx, |p, cx| p.send_or_connect(cx));
             }))
             .on_action(cx.listener(|this, _: &SaveRequest, _, cx| {
                 this.request_panel.update(cx, |p, cx| p.save_request(cx));

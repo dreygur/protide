@@ -2,8 +2,8 @@
 
 use super::super::request_types::TrpcProcKind;
 use super::RequestPanel;
-use crate::components::code_input;
 use crate::components::icons::{ICON_COPY, ICON_LOADER, ICON_MD, ICON_PLAY, ICON_SM, icon};
+use crate::components::{code_editor, code_input};
 use crate::theme;
 use gpui::{Context, IntoElement, ParentElement, Styled, div, prelude::*, px};
 use protide_core::execution::ws::WebSocketExecutor;
@@ -77,11 +77,11 @@ impl<E: WebSocketExecutor> RequestPanel<E> {
             })
             // JSON params editor
             .child(
-                div().flex_1().w_full().overflow_hidden().child(
-                    code_input(&self.trpc_params_editor)
-                        .appearance(false)
-                        .h_full(),
-                ),
+                div()
+                    .flex_1()
+                    .w_full()
+                    .overflow_hidden()
+                    .child(code_editor(&self.trpc_params_editor)),
             )
             // Run bar
             .child(self.render_pg_run_bar(cx))

@@ -64,6 +64,7 @@ mod import;
 mod init;
 mod save;
 mod script_trust;
+mod send;
 mod sio_options;
 mod sio_persist;
 mod state;

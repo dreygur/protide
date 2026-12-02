@@ -1,6 +1,6 @@
 //! GraphQL query and variables tab rendering for RequestPanel
 
-use crate::components::code_input;
+use crate::components::code_editor;
 use gpui::{Context, IntoElement, ParentElement, Styled, div, prelude::*, px};
 
 use super::RequestPanel;
@@ -56,11 +56,7 @@ impl<E: WebSocketExecutor> RequestPanel<E> {
                     .border_1()
                     .border_color(theme.colors.border)
                     .overflow_hidden()
-                    .child(
-                        code_input(&self.graphql_query_editor)
-                            .appearance(false)
-                            .h_full(),
-                    ),
+                    .child(code_editor(&self.graphql_query_editor)),
             )
             .into_any_element()
     }
@@ -117,11 +113,7 @@ impl<E: WebSocketExecutor> RequestPanel<E> {
                     .border_1()
                     .border_color(theme.colors.border)
                     .overflow_hidden()
-                    .child(
-                        code_input(&self.graphql_variables_editor)
-                            .appearance(false)
-                            .h_full(),
-                    ),
+                    .child(code_editor(&self.graphql_variables_editor)),
             )
             .into_any_element()
     }

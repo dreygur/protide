@@ -1,7 +1,9 @@
 //! Shared UI components
 
 pub mod action_row;
+mod auto_pair;
 pub(crate) mod clip;
+mod code_editor;
 pub(crate) mod edit_keys;
 pub mod icons;
 pub mod selectable_text;
@@ -10,6 +12,7 @@ mod ui_helpers;
 pub mod word_select;
 
 pub use action_row::ActionRow;
+pub use code_editor::{FormatCode, code_editor};
 pub use ui_helpers::{
     code_input, ghost_action_btn, icon_btn, tab_item, toolbar_btn, tooltip_live, tooltip_text,
 };

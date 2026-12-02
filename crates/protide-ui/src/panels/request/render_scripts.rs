@@ -1,6 +1,6 @@
 //! Scripts tab rendering for RequestPanel
 
-use crate::components::code_input;
+use crate::components::code_editor;
 use gpui::{
     App, Context, Div, Hsla, IntoElement, MouseDownEvent, MouseMoveEvent, ParentElement, Stateful,
     Styled, div, prelude::*, px,
@@ -114,22 +114,14 @@ impl<E: WebSocketExecutor> RequestPanel<E> {
                         .min_h(px(SCRIPT_MIN_H))
                         .w_full()
                         .overflow_hidden()
-                        .child(
-                            code_input(&self.pre_script_editor)
-                                .appearance(false)
-                                .h_full(),
-                        )
+                        .child(code_editor(&self.pre_script_editor))
                 } else {
                     div()
                         .h(px(script_pre_h))
                         .flex_shrink_0()
                         .w_full()
                         .overflow_hidden()
-                        .child(
-                            code_input(&self.pre_script_editor)
-                                .appearance(false)
-                                .h_full(),
-                        )
+                        .child(code_editor(&self.pre_script_editor))
                 };
                 let el = el.child(editor_div);
                 if !single_open {
@@ -174,22 +166,14 @@ impl<E: WebSocketExecutor> RequestPanel<E> {
                         .min_h(px(SCRIPT_MIN_H))
                         .w_full()
                         .overflow_hidden()
-                        .child(
-                            code_input(&self.post_script_editor)
-                                .appearance(false)
-                                .h_full(),
-                        )
+                        .child(code_editor(&self.post_script_editor))
                 } else {
                     div()
                         .h(px(script_post_h))
                         .flex_shrink_0()
                         .w_full()
                         .overflow_hidden()
-                        .child(
-                            code_input(&self.post_script_editor)
-                                .appearance(false)
-                                .h_full(),
-                        )
+                        .child(code_editor(&self.post_script_editor))
                 };
                 let el = el.child(editor_div);
                 if !single_open {
@@ -234,7 +218,7 @@ impl<E: WebSocketExecutor> RequestPanel<E> {
                         .min_h(px(SCRIPT_MIN_H))
                         .w_full()
                         .overflow_hidden()
-                        .child(code_input(&self.tests_editor).appearance(false).h_full()),
+                        .child(code_editor(&self.tests_editor)),
                 )
             })
             // Pre-script drag overlay (only when multi-open and dragging)

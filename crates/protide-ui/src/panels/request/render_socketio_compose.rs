@@ -1,4 +1,5 @@
-use crate::components::code_input;
+use crate::components::{code_editor, tooltip_text};
+use crate::main_window::shortcuts::{SEND_KEYS, shortcut_label};
 use gpui::{Context, IntoElement, ParentElement, Styled, div, prelude::*, px};
 
 use super::RequestPanel;
@@ -85,15 +86,12 @@ impl<E: WebSocketExecutor> RequestPanel<E> {
                             .border_1()
                             .border_color(theme.colors.border)
                             .overflow_hidden()
-                            .child(
-                                code_input(&self.sio_payload_editor)
-                                    .appearance(false)
-                                    .h_full(),
-                            ),
+                            .child(code_editor(&self.sio_payload_editor)),
                     )
                     .child(
                         div()
                             .id("sio-emit-btn")
+                            .tooltip(tooltip_text(shortcut_label(SEND_KEYS)))
                             .h(px(80.0))
                             .w(px(70.0))
                             .cursor_pointer()
