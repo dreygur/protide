@@ -1,6 +1,6 @@
 cask "protide" do
-  version "0.1.0-alpha.8"
-  sha256 "4c6235551e2dbef9e6fc1f8f39bf5fe32d7c341e8f697f089e7a4e64f22090a0"
+  version "0.1.0-alpha.9"
+  sha256 "6cb5ec3d41a537684cd495c64ed5ed98b078d1e09ef465dcc506ad86e8249018"
 
   url "https://github.com/dreygur/protide/releases/download/v#{version}/protide-v#{version}-macos-arm64.dmg"
   name "Protide"
