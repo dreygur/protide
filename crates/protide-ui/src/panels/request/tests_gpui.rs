@@ -887,10 +887,11 @@ mod url_double_click_tests {
         panel.update(cx, |p, cx| {
             p.request_mode = crate::panels::request_types::RequestMode::WebSocket;
             p.active_tab = 0;
-            p.ws_messages
-                .push(msg(WsDirection::Sent, r#"{"id":1,"method":"ping"}"#));
-            p.ws_messages
-                .push(msg(WsDirection::Received, "``` not a fence ```"));
+            let msgs = vec![
+                msg(WsDirection::Sent, r#"{"id":1,"method":"ping"}"#),
+                msg(WsDirection::Received, "``` not a fence ```"),
+            ];
+            p.ws_log.update(cx, |log, cx| log.push(msgs, cx));
             cx.notify();
         });
         cx.run_until_parked();
@@ -905,15 +906,226 @@ mod url_double_click_tests {
             .expect("each message should have a header");
         cx.simulate_click(header.center(), Modifiers::none());
         cx.run_until_parked();
-        panel.read_with(cx, |p, _| {
-            assert!(p.ws_collapsed.contains(&0), "header click should fold it");
-            assert!(!p.ws_collapsed.contains(&1), "other messages stay open");
+        panel.read_with(cx, |p, cx| {
+            let folded = &p.ws_log.read(cx).folded;
+            assert!(folded.contains(&0), "header click should fold it");
+            assert!(!folded.contains(&1), "other messages stay open");
         });
         let header = cx
             .debug_bounds("ws-msg-head-0")
             .expect("a folded message keeps its header");
         cx.simulate_click(header.center(), Modifiers::none());
         cx.run_until_parked();
-        panel.read_with(cx, |p, _| assert!(p.ws_collapsed.is_empty()));
+        panel.read_with(cx, |p, cx| assert!(p.ws_log.read(cx).folded.is_empty()));
+    }
+
+    fn ws_messages(count: usize) -> Vec<protide_core::execution::ws::WsMessage> {
+        use protide_core::execution::ws::{WsDirection, WsMessage};
+
+        (0..count)
+            .map(|i| WsMessage {
+                direction: WsDirection::Received,
+                content: format!("message {i}"),
+                timestamp: chrono::Local::now(),
+            })
+            .collect()
+    }
+
+    #[gpui::test]
+    async fn websocket_messages_lay_out_only_the_visible_rows(cx: &mut TestAppContext) {
+        init_theme(cx);
+        cx.update(gpui_component::init);
+        let (panel, cx) = cx.add_window_view(|window, cx| {
+            let response_panel = cx.new(|cx| ResponsePanel::new(window, cx));
+            TestPanel::new(window, cx, response_panel)
+        });
+        panel.update(cx, |p, cx| {
+            p.request_mode = crate::panels::request_types::RequestMode::WebSocket;
+            p.active_tab = 0;
+            p.ws_log
+                .update(cx, |log, cx| log.push(ws_messages(200), cx));
+            cx.notify();
+        });
+        cx.run_until_parked();
+
+        assert!(
+            cx.debug_bounds("ws-msg-head-199").is_some(),
+            "the newest message should be in view"
+        );
+        assert!(
+            cx.debug_bounds("ws-msg-head-0").is_none(),
+            "a message far above the viewport should not be laid out"
+        );
+    }
+
+    #[gpui::test]
+    async fn websocket_list_tracks_the_ring_buffer_past_its_cap(cx: &mut TestAppContext) {
+        init_theme(cx);
+        let (panel, cx) = cx.add_window_view(|window, cx| {
+            let response_panel = cx.new(|cx| ResponsePanel::new(window, cx));
+            TestPanel::new(window, cx, response_panel)
+        });
+        panel.update(cx, |p, cx| {
+            p.ws_log.update(cx, |log, cx| {
+                let cap = log.entries.capacity();
+                log.push(ws_messages(30), cx);
+                log.push(ws_messages(cap + 50), cx);
+                log.push(ws_messages(1), cx);
+                assert_eq!(log.entries.len(), cap);
+                assert_eq!(log.list.item_count(), log.entries.len());
+            });
+        });
+    }
+
+    /// A WebSocket panel showing one received message with `body`.
+    fn ws_panel_with<'a>(
+        cx: &'a mut TestAppContext,
+        body: &str,
+    ) -> (gpui::Entity<TestPanel>, &'a mut gpui::VisualTestContext) {
+        use protide_core::execution::ws::{WsDirection, WsMessage};
+
+        init_theme(cx);
+        cx.update(gpui_component::init);
+        let (panel, cx) = cx.add_window_view(|window, cx| {
+            let response_panel = cx.new(|cx| ResponsePanel::new(window, cx));
+            TestPanel::new(window, cx, response_panel)
+        });
+        panel.update(cx, |p, cx| {
+            p.request_mode = crate::panels::request_types::RequestMode::WebSocket;
+            p.active_tab = 0;
+            let msg = WsMessage {
+                direction: WsDirection::Received,
+                content: body.to_string(),
+                timestamp: chrono::Local::now(),
+            };
+            p.ws_log.update(cx, |log, cx| log.push(vec![msg], cx));
+            cx.notify();
+        });
+        cx.run_until_parked();
+        (panel, cx)
+    }
+
+    #[gpui::test]
+    async fn a_json_websocket_message_folds_a_block_on_click(cx: &mut TestAppContext) {
+        // Rows: { / "user": { / "id" / "name" / } / "ok" / }
+        let (_panel, cx) = ws_panel_with(cx, r#"{"user":{"id":1,"name":"a"},"ok":true}"#);
+        assert!(cx.debug_bounds("ws-json-0-7").is_some(), "starts unfolded");
+
+        let user = cx.debug_bounds("ws-json-0-2").expect("the user block row");
+        cx.simulate_click(user.center(), Modifiers::none());
+        cx.run_until_parked();
+        assert!(cx.debug_bounds("ws-json-0-4").is_some());
+        assert!(
+            cx.debug_bounds("ws-json-0-5").is_none(),
+            "the user block's rows should fold away"
+        );
+
+        let user = cx
+            .debug_bounds("ws-json-0-2")
+            .expect("the folded row stays");
+        cx.simulate_click(user.center(), Modifiers::none());
+        cx.run_until_parked();
+        assert!(cx.debug_bounds("ws-json-0-7").is_some(), "unfolds again");
+    }
+
+    #[gpui::test]
+    async fn a_right_click_on_a_websocket_json_row_copies_its_value(cx: &mut TestAppContext) {
+        // Rows: { / "id" / "name" / }
+        let (_panel, cx) = ws_panel_with(cx, r#"{"id":1,"name":"ada"}"#);
+        let name = cx.debug_bounds("ws-json-0-3").expect("the name row");
+        cx.simulate_event(gpui::MouseDownEvent {
+            position: name.center(),
+            button: gpui::MouseButton::Right,
+            modifiers: Modifiers::none(),
+            click_count: 1,
+            first_mouse: false,
+        });
+        cx.run_until_parked();
+        // The first item is Copy Value.
+        cx.simulate_keystrokes("down enter");
+        cx.run_until_parked();
+        let copied = cx.read_from_clipboard().and_then(|item| item.text());
+        assert_eq!(copied.as_deref(), Some("ada"));
+    }
+
+    #[gpui::test]
+    async fn a_big_json_websocket_message_starts_with_its_blocks_folded(cx: &mut TestAppContext) {
+        let items: Vec<usize> = (0..300).collect();
+        let body = serde_json::json!({ "items": items, "meta": { "a": 1 } }).to_string();
+        let (_panel, cx) = ws_panel_with(cx, &body);
+
+        // Rows: { / "items": [300 items] / "meta": {1 keys} / }
+        assert!(cx.debug_bounds("ws-json-0-4").is_some());
+        assert!(cx.debug_bounds("ws-json-0-5").is_none());
+    }
+
+    #[gpui::test]
+    async fn a_json_websocket_message_is_parsed_once_across_frames(cx: &mut TestAppContext) {
+        use crate::components::message_log::Body;
+
+        let (panel, cx) = ws_panel_with(cx, r#"{"a":1,"b":2}"#);
+        assert!(cx.debug_bounds("ws-json-0-4").is_some());
+
+        // Cutting the cached rows shows whether later frames reparse the body.
+        panel.update(cx, |p, cx| {
+            p.ws_log.update(cx, |log, cx| {
+                if let Some(Body::Tree(json)) = log.json.get_mut(&0) {
+                    json.rows.truncate(1);
+                }
+                log.push(ws_messages(3), cx);
+            });
+            cx.notify();
+        });
+        cx.run_until_parked();
+        panel.update(cx, |_, cx| cx.notify());
+        cx.run_until_parked();
+
+        assert!(cx.debug_bounds("ws-json-0-1").is_some());
+        assert!(
+            cx.debug_bounds("ws-json-0-2").is_none(),
+            "a later frame should draw the cached rows, not parse again"
+        );
+    }
+
+    #[gpui::test]
+    async fn a_body_too_big_for_the_ui_thread_becomes_a_tree_parsed_once(cx: &mut TestAppContext) {
+        use crate::components::message_log::Body;
+
+        let body = serde_json::json!({ "pad": "x".repeat(70_000), "a": 1 }).to_string();
+        let (panel, cx) = ws_panel_with(cx, &body);
+        // Rows: { / "pad" / "a" / }
+        assert!(cx.debug_bounds("ws-json-0-4").is_some(), "the parse landed");
+
+        panel.update(cx, |p, cx| {
+            p.ws_log.update(cx, |log, _| {
+                if let Some(Body::Tree(json)) = log.json.get_mut(&0) {
+                    json.rows.truncate(1);
+                }
+            });
+            cx.notify();
+        });
+        cx.run_until_parked();
+        assert!(
+            cx.debug_bounds("ws-json-0-2").is_none(),
+            "a later frame should draw the cached rows, not parse again"
+        );
+    }
+
+    #[gpui::test]
+    async fn a_long_tree_lays_out_a_page_of_rows_then_more_on_click(cx: &mut TestAppContext) {
+        let items: Vec<usize> = (0..300).collect();
+        let (_panel, cx) = ws_panel_with(cx, &serde_json::json!(items).to_string());
+        // The root starts folded; open it to 302 rows.
+        let root = cx.debug_bounds("ws-json-0-1").expect("the root row");
+        cx.simulate_click(root.center(), Modifiers::none());
+        cx.run_until_parked();
+        assert!(cx.debug_bounds("ws-json-0-200").is_some());
+        assert!(cx.debug_bounds("ws-json-0-201").is_none(), "one page only");
+
+        let more = cx.debug_bounds("ws-json-0-more").expect("a show more row");
+        cx.simulate_click(more.center(), Modifiers::none());
+        cx.run_until_parked();
+        assert!(cx.debug_bounds("ws-json-0-302").is_some(), "the next page");
+        assert!(cx.debug_bounds("ws-json-0-more").is_none());
     }
 }

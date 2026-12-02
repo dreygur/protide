@@ -263,6 +263,11 @@ impl<E: WebSocketExecutor> RequestPanel<E> {
     pub(super) fn sync_after_edit(&mut self, target: EditTarget, cx: &mut Context<Self>) {
         match target {
             EditTarget::ParamKey(_) | EditTarget::ParamValue(_) => self.sync_url_from_params(cx),
+            EditTarget::SioFilter => {
+                let filter = &self.sio.filter;
+                self.sio_log
+                    .update(cx, |log, cx| log.set_filter(filter, cx));
+            }
             _ => {}
         }
     }

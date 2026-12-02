@@ -173,6 +173,83 @@ mod tests {
         );
     }
 
+    // FIXED: "show more" was keyed by row index, so folding a block above an
+    // expanded string moved the expansion onto whatever row took its index.
+    #[gpui::test]
+    async fn a_shown_string_stays_shown_after_a_fold_above_it(cx: &mut TestAppContext) {
+        init_theme(cx);
+        let (panel, cx) = cx.add_window_view(ResponsePanel::new);
+        let body = format!(r#"{{"a":{{"b":1}},"c":"{}"}}"#, "x".repeat(3000));
+        panel.update(cx, |p, cx| {
+            p.set_response(
+                ResponseData {
+                    status: 200,
+                    status_text: "OK".to_string(),
+                    headers: vec![("content-type".to_string(), "application/json".to_string())],
+                    size: body.len(),
+                    body,
+                    time: std::time::Duration::ZERO,
+                },
+                cx,
+            )
+        });
+        cx.run_until_parked();
+        // Rows: { / "a": { / "b" / } / "c" / }
+        let cut_short = cx
+            .debug_bounds("json-row-5")
+            .expect("the c row")
+            .size
+            .height;
+
+        let actions = panel.update(cx, |_, cx| ResponsePanel::json_row_actions(cx));
+        cx.update(|_, cx| (actions.expand)("/c".to_string(), cx));
+        panel.update(cx, |p, cx| p.toggle_json_collapse("/a".to_string(), cx));
+        cx.run_until_parked();
+        // Rows: { / "a": {1 keys} / "c" / }
+        let shown = cx
+            .debug_bounds("json-row-3")
+            .expect("the c row")
+            .size
+            .height;
+        assert!(shown > cut_short * 2.0, "{shown:?} vs {cut_short:?}");
+    }
+
+    // FIXED: the row's right click bubbled to the body, so both the row's
+    // copy menu and the body's Copy Response / Clear menu opened.
+    #[gpui::test]
+    async fn a_right_click_on_a_json_row_opens_only_the_row_menu(cx: &mut TestAppContext) {
+        init_theme(cx);
+        let (panel, cx) = cx.add_window_view(ResponsePanel::new);
+        let body = r#"{"a":1}"#.to_string();
+        panel.update(cx, |p, cx| {
+            p.set_response(
+                ResponseData {
+                    status: 200,
+                    status_text: "OK".to_string(),
+                    headers: vec![("content-type".to_string(), "application/json".to_string())],
+                    size: body.len(),
+                    body,
+                    time: std::time::Duration::ZERO,
+                },
+                cx,
+            )
+        });
+        cx.run_until_parked();
+        let row = cx.debug_bounds("json-row-2").expect("the a row");
+        cx.simulate_event(gpui::MouseDownEvent {
+            position: row.center(),
+            button: gpui::MouseButton::Right,
+            modifiers: gpui::Modifiers::none(),
+            click_count: 1,
+            first_mouse: false,
+        });
+        cx.run_until_parked();
+        panel.read_with(cx, |p, _| {
+            assert!(p.json_context_menu.is_some(), "the row menu opens");
+            assert!(p.context_menu_pos.is_none(), "the body menu stays shut");
+        });
+    }
+
     // ── REGRESSION: copy_json_selection must not panic on multi-byte UTF-8 ─────
     // json_val_char_at_x (json.rs) used to return a char-count-based index but
     // store it directly into SelectionRange, whose fields are documented (and

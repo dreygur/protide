@@ -1,4 +1,5 @@
 pub(crate) mod http;
+pub mod ring_buffer;
 pub mod sio;
 mod sio_codec;
 mod sio_handshake;

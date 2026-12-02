@@ -1,4 +1,4 @@
-use std::collections::{HashMap, VecDeque};
+use std::collections::HashMap;
 use std::sync::mpsc;
 
 use crate::scripting::ScriptEngine;
@@ -55,70 +55,6 @@ pub struct WsConnectionParams {
     /// Context: `response.body` = message content; `env.set()` / `env.get()` work normally.
     pub on_message_script: String,
     pub env_vars: HashMap<String, String>,
-}
-
-// ── Ring buffer ───────────────────────────────────────────────────────────────
-
-/// Bounded ring buffer for WebSocket message history.
-/// Oldest messages are evicted when `cap` is exceeded, preventing unbounded growth.
-#[derive(Clone)]
-pub struct WsRingBuffer {
-    buf: VecDeque<WsMessage>,
-    cap: usize,
-    /// Sequence number of the front message; grows on eviction and `clear`.
-    first_seq: usize,
-}
-
-impl WsRingBuffer {
-    pub fn new(cap: usize) -> Self {
-        Self {
-            buf: VecDeque::with_capacity(cap),
-            cap,
-            first_seq: 0,
-        }
-    }
-
-    pub fn push(&mut self, msg: WsMessage) {
-        if self.buf.len() >= self.cap {
-            self.buf.pop_front();
-            self.first_seq += 1;
-        }
-        self.buf.push_back(msg);
-    }
-
-    pub fn clear(&mut self) {
-        self.first_seq += self.buf.len();
-        self.buf.clear();
-    }
-
-    pub fn is_empty(&self) -> bool {
-        self.buf.is_empty()
-    }
-
-    pub fn len(&self) -> usize {
-        self.buf.len()
-    }
-
-    pub fn iter(&self) -> impl Iterator<Item = &WsMessage> {
-        self.buf.iter()
-    }
-
-    /// Messages paired with a sequence number that never changes for a message
-    /// and is never reused, so it can key per-message UI state across evictions.
-    pub fn iter_seq(&self) -> impl Iterator<Item = (usize, &WsMessage)> {
-        (self.first_seq..).zip(self.buf.iter())
-    }
-
-    /// Maximum messages this buffer will hold.
-    pub fn capacity(&self) -> usize {
-        self.cap
-    }
-}
-
-impl Default for WsRingBuffer {
-    fn default() -> Self {
-        Self::new(1_000)
-    }
 }
 
 // ── Executor trait ────────────────────────────────────────────────────────────
@@ -312,89 +248,6 @@ fn run_message_script(
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn ring_buffer_evicts_oldest() {
-        let mut rb = WsRingBuffer::new(3);
-        for i in 0..5u8 {
-            rb.push(WsMessage {
-                direction: WsDirection::Received,
-                content: i.to_string(),
-                timestamp: chrono::Local::now(),
-            });
-        }
-        assert_eq!(rb.len(), 3);
-        let contents: Vec<&str> = rb.iter().map(|m| m.content.as_str()).collect();
-        assert_eq!(contents, ["2", "3", "4"]);
-    }
-
-    #[test]
-    fn sequence_numbers_survive_eviction_and_clear_without_reuse() {
-        let msg = |c: &str| WsMessage {
-            direction: WsDirection::Received,
-            content: c.into(),
-            timestamp: chrono::Local::now(),
-        };
-        let seqs = |rb: &WsRingBuffer| rb.iter_seq().map(|(s, _)| s).collect::<Vec<_>>();
-        let mut rb = WsRingBuffer::new(2);
-        for c in ["a", "b", "c"] {
-            rb.push(msg(c));
-        }
-        assert_eq!(seqs(&rb), [1, 2]);
-        rb.clear();
-        assert!(seqs(&rb).is_empty());
-        rb.push(msg("d"));
-        assert_eq!(seqs(&rb), [3]);
-    }
-
-    #[test]
-    fn ring_buffer_clone_is_independent() {
-        let mut rb = WsRingBuffer::new(4);
-        rb.push(WsMessage {
-            direction: WsDirection::Sent,
-            content: "hello".into(),
-            timestamp: chrono::Local::now(),
-        });
-        let mut rb2 = rb.clone();
-        rb2.clear();
-        assert_eq!(rb.len(), 1);
-        assert_eq!(rb2.len(), 0);
-    }
-
-    #[test]
-    fn test_ws_ring_buffer_evicts_oldest() {
-        let mut buf = WsRingBuffer::new(3);
-        for i in 0u8..5 {
-            buf.push(WsMessage {
-                direction: WsDirection::Sent,
-                content: i.to_string(),
-                timestamp: chrono::Local::now(),
-            });
-        }
-        assert_eq!(buf.len(), 3);
-        let contents: Vec<_> = buf.iter().map(|m| m.content.clone()).collect();
-        assert_eq!(contents, vec!["2", "3", "4"]);
-    }
-
-    #[test]
-    fn test_ws_ring_buffer_cap_not_exceeded() {
-        let mut buf = WsRingBuffer::new(5);
-        for i in 0..10u8 {
-            buf.push(WsMessage {
-                direction: WsDirection::Received,
-                content: i.to_string(),
-                timestamp: chrono::Local::now(),
-            });
-        }
-        assert_eq!(buf.len(), 5);
-    }
-
-    #[test]
-    fn test_ws_ring_buffer_empty() {
-        let buf = WsRingBuffer::new(10);
-        assert!(buf.is_empty());
-        assert_eq!(buf.len(), 0);
-    }
 
     // ── Connection error paths (no live remote) ──────────────────────────────
 

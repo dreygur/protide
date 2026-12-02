@@ -95,6 +95,8 @@ protide/
 │   │       ├── components/             # Editors and inputs come from gpui-component
 │   │       │   ├── action_row.rs
 │   │       │   ├── icons.rs
+│   │       │   ├── json_tree/          # JSON rows, folds, copy menu (response + message log)
+│   │       │   ├── message_log/        # WS + Socket.IO log: virtual list, batching, JSON cache
 │   │       │   ├── selectable_text.rs
 │   │       │   ├── text_view.rs
 │   │       │   ├── ui_helpers.rs
@@ -158,7 +160,7 @@ protide/
 
 ### GPUI Reference
 - **Zed editor is the authoritative GPUI example source.** Always look at Zed's source code for correct GPUI patterns before guessing.
-- Zed source: `~/.cargo/git/checkouts/zed-a70e2ad075855582/db5a9be/crates/`
+- Zed source: `~/.cargo/git/checkouts/zed-a70e2ad075855582/f16101a/crates/` (match the rev in `Cargo.lock`)
 - **Rule: Before writing or fixing any GPUI layout/UI code, search Zed's source first.**
 
 ### GPUI Gotchas
@@ -185,7 +187,7 @@ make verify     # fmt-check -> clippy (-D warnings) -> test -> audit
 make hooks      # one-time: enable .githooks (pre-commit fmt+clippy, pre-push verify)
 ```
 
-- **912 tests** (110 http-parser + 408 protide-core + 293 protide-ui + 99 lsp + 2 mcp),
+- **945 tests** (110 http-parser + 408 protide-core + 325 protide-ui + 100 lsp + 2 mcp),
   none `#[ignore]`d — the five recorded defects are fixed, see **Fixed Defects** below.
   `protide-core` drops tests without `--features full-sync`; the PAKE tests are
   `#![cfg(feature = "pake-auth")]`.

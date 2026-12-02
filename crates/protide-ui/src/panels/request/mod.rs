@@ -91,18 +91,19 @@ use super::request_types::{
     SioConnectionState, TrpcPlaygroundProc, TrpcProcKind, WsConnectionState,
 };
 use super::response::{ResponseData, ResponsePanel};
+use crate::components::message_log::MessageLog;
 use crate::last_paths;
-use gpui::{Context, Entity, FocusHandle, ScrollHandle, Subscription, Window, prelude::*};
+use gpui::{Context, Entity, FocusHandle, Subscription, Window, prelude::*};
 use gpui_component::input::InputState;
 use http_parser::VariableExtraction;
 use protide_core::codegen::Language as CodegenLanguage;
 use protide_core::execution::sio::{
-    SioCommand, SioConnectionParams, SioRingBuffer, SioUiEvent, SocketIoExecutor,
+    SioCommand, SioConnectionParams, SioEvent, SioUiEvent, SocketIoExecutor,
     TungsteniteSocketIoExecutor,
 };
 use protide_core::execution::ws::{
     TungsteniteExecutor, WebSocketExecutor, WsCommand, WsConnectionParams, WsDirection, WsEvent,
-    WsMessage, WsRingBuffer,
+    WsMessage,
 };
 use protide_core::execution::{
     ExecutionBody, ExecutionMode, ExecutionRequest, FormPart, FormPartValue, add_default_header,
@@ -220,14 +221,11 @@ pub struct RequestPanel<E: WebSocketExecutor = TungsteniteExecutor> {
     pub(super) graphql_variables_editor: Entity<InputState>,
     pub(super) graphql_operation_name: String,
     pub(super) ws_state: WsConnectionState,
-    pub(super) ws_messages: WsRingBuffer,
+    pub(super) ws_log: Entity<MessageLog<WsMessage>>,
     pub(super) ws_message_editor: Entity<InputState>,
     ws_send_tx: Option<std::sync::mpsc::Sender<WsCommand>>,
     pub(super) ws_compose_h: f32,
     pub(super) ws_compose_drag: Option<(f32, f32)>,
-    pub(super) ws_scroll: ScrollHandle,
-    /// Sequence numbers (see `WsRingBuffer::iter_seq`) of folded message cards.
-    pub(super) ws_collapsed: std::collections::HashSet<usize>,
     /// Bumped on every `connect_websocket` call; lets the spawned event loop
     /// detect it belongs to a stale (superseded) connection and no-op.
     pub(super) ws_generation: u64,
@@ -266,7 +264,7 @@ pub struct RequestPanel<E: WebSocketExecutor = TungsteniteExecutor> {
     pub(super) trpc_pg_editing_group: Option<String>,
     pub(super) trpc_pg_group_edit_input: Entity<InputState>,
     pub(super) sio_state: SioConnectionState,
-    pub(super) sio_messages: SioRingBuffer,
+    pub(super) sio_log: Entity<MessageLog<SioEvent>>,
     pub(super) sio_namespace: String,
     pub(super) sio_event_name: String,
     pub(super) sio_want_ack: bool,
@@ -275,7 +273,6 @@ pub struct RequestPanel<E: WebSocketExecutor = TungsteniteExecutor> {
     sio_send_tx: Option<std::sync::mpsc::Sender<SioCommand>>,
     pub(super) sio_room_name: String,
     pub(super) sio_active_rooms: Vec<String>,
-    pub(super) sio_scroll: ScrollHandle,
     /// Bumped on every `connect_socketio` call; lets the spawned event loop
     /// detect it belongs to a stale (superseded) connection and no-op.
     pub(super) sio_generation: u64,

@@ -4,7 +4,7 @@ use gpui::{Context, ParentElement, Styled, div, prelude::*, px};
 
 use super::super::request_types::{EditTarget, SioConnectionState};
 use super::RequestPanel;
-use super::render_socketio_helpers::{render_sio_event_item, render_sio_status_bar};
+use super::render_socketio_helpers::render_sio_status_bar;
 use crate::theme;
 use protide_core::execution::ws::WebSocketExecutor;
 
@@ -18,18 +18,9 @@ impl<E: WebSocketExecutor> RequestPanel<E> {
         let is_connected = sio_state == SioConnectionState::Connected;
         let is_connecting = sio_state == SioConnectionState::Connecting;
         let want_ack = self.sio_want_ack;
-        let sio_scroll = self.sio_scroll.clone();
-
-        // Filtering is display only; indices stay those of the ring buffer.
-        let filter = self.sio.filter.clone();
-        let visible: Vec<_> = self
-            .sio_messages
-            .iter()
-            .enumerate()
-            .filter(|(_, event)| event.matches(&filter))
-            .map(|(i, event)| render_sio_event_item(i, event, &theme))
-            .collect();
-        let empty_text = if self.sio_messages.is_empty() {
+        let log = self.sio_log.read(cx);
+        let has_rows = log.shown_len() > 0;
+        let empty_text = if log.entries.is_empty() {
             "No events yet. Connect to start."
         } else {
             "No events match the filter."
@@ -84,11 +75,9 @@ impl<E: WebSocketExecutor> RequestPanel<E> {
                     .border_1()
                     .border_color(theme.colors.border)
                     .bg(theme.colors.bg_primary)
-                    .overflow_scroll()
-                    .track_scroll(&sio_scroll)
                     .flex()
                     .flex_col()
-                    .when(visible.is_empty(), |el| {
+                    .when(!has_rows, |el| {
                         el.items_center().justify_center().child(
                             div()
                                 .text_size(px(12.0))
@@ -96,9 +85,7 @@ impl<E: WebSocketExecutor> RequestPanel<E> {
                                 .child(empty_text),
                         )
                     })
-                    .when(!visible.is_empty(), |el| {
-                        el.p(px(8.0)).gap(px(4.0)).children(visible)
-                    }),
+                    .when(has_rows, |el| el.child(self.sio_log.clone())),
             )
             .child(self.render_socketio_compose(want_ack, is_connected, cx))
             .into_any_element()

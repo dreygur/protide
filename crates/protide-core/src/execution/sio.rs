@@ -1,4 +1,3 @@
-use std::collections::VecDeque;
 use std::sync::mpsc;
 
 use super::sio_session::run_connection;
@@ -95,52 +94,6 @@ pub struct SioConnectionParams {
     pub auth: Option<String>,
 }
 
-// ── Ring buffer ───────────────────────────────────────────────────────────────
-
-#[derive(Clone)]
-pub struct SioRingBuffer {
-    buf: VecDeque<SioEvent>,
-    cap: usize,
-}
-
-impl SioRingBuffer {
-    pub fn new(cap: usize) -> Self {
-        Self {
-            buf: VecDeque::with_capacity(cap),
-            cap,
-        }
-    }
-
-    pub fn push(&mut self, event: SioEvent) {
-        if self.buf.len() >= self.cap {
-            self.buf.pop_front();
-        }
-        self.buf.push_back(event);
-    }
-
-    pub fn clear(&mut self) {
-        self.buf.clear();
-    }
-    pub fn is_empty(&self) -> bool {
-        self.buf.is_empty()
-    }
-    pub fn len(&self) -> usize {
-        self.buf.len()
-    }
-    pub fn iter(&self) -> impl Iterator<Item = &SioEvent> {
-        self.buf.iter()
-    }
-    pub fn capacity(&self) -> usize {
-        self.cap
-    }
-}
-
-impl Default for SioRingBuffer {
-    fn default() -> Self {
-        Self::new(1_000)
-    }
-}
-
 // ── Executor trait ────────────────────────────────────────────────────────────
 
 pub trait SocketIoExecutor: 'static {
@@ -180,6 +133,7 @@ impl SocketIoExecutor for TungsteniteSocketIoExecutor {
 
 #[cfg(test)]
 mod tests {
+    use super::super::ring_buffer::RingBuffer;
     use super::super::sio_codec::*;
     use super::*;
 
@@ -207,22 +161,16 @@ mod tests {
     }
 
     #[test]
-    fn ring_buffer_evicts_oldest() {
-        let mut rb = SioRingBuffer::new(3);
-        for i in 0u8..5 {
-            rb.push(SioEvent {
-                direction: SioDirection::Received,
-                namespace: "/".into(),
-                event_name: "test".into(),
-                payload: i.to_string(),
-                ack_id: None,
-                is_ack: false,
-                timestamp: chrono::Local::now(),
-            });
+    fn ring_buffer_yields_stable_seqs() {
+        let mut rb = RingBuffer::new(2);
+        for name in ["a", "b", "c"] {
+            rb.push(event("/", name));
         }
-        assert_eq!(rb.len(), 3);
-        let payloads: Vec<&str> = rb.iter().map(|e| e.payload.as_str()).collect();
-        assert_eq!(payloads, ["2", "3", "4"]);
+        let seqs: Vec<(usize, &str)> = rb
+            .iter_seq()
+            .map(|(s, e)| (s, e.event_name.as_str()))
+            .collect();
+        assert_eq!(seqs, [(1, "b"), (2, "c")]);
     }
 
     #[test]

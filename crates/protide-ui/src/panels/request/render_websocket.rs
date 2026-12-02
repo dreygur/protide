@@ -3,10 +3,9 @@
 use crate::components::{code_editor, tooltip_text};
 use crate::main_window::shortcuts::{SEND_KEYS, shortcut_label};
 use gpui::{
-    Context, IntoElement, MouseDownEvent, MouseMoveEvent, ParentElement, StyleRefinement, Styled,
-    div, prelude::*, px,
+    Context, IntoElement, MouseDownEvent, MouseMoveEvent, ParentElement, Styled, div, prelude::*,
+    px,
 };
-use gpui_component::text::TextViewStyle;
 
 use super::super::request_types::WsConnectionState;
 use super::RequestPanel;
@@ -22,14 +21,7 @@ impl<E: WebSocketExecutor> RequestPanel<E> {
         let theme = theme::current(cx);
         let ws_state = self.ws_state;
         let is_connected = ws_state == WsConnectionState::Connected;
-        if let Some((first, _)) = self.ws_messages.iter_seq().next() {
-            self.ws_collapsed.retain(|seq| *seq >= first);
-        }
-        let messages: Vec<_> = self
-            .ws_messages
-            .iter_seq()
-            .map(|(seq, msg)| (seq, msg.clone()))
-            .collect();
+        let has_messages = self.ws_log.read(cx).shown_len() > 0;
         let compose_h = self.ws_compose_h;
         let is_dragging = self.ws_compose_drag.is_some();
 
@@ -66,13 +58,6 @@ impl<E: WebSocketExecutor> RequestPanel<E> {
         } else {
             theme.colors.text_muted
         };
-        let ws_scroll = self.ws_scroll.clone();
-        let content_style = TextViewStyle::default().code_block(
-            StyleRefinement::default()
-                .p(px(0.0))
-                .bg(gpui::transparent_black())
-                .text_size(px(11.0)),
-        );
 
         div()
             .id("websocket-messages-tab")
@@ -156,11 +141,9 @@ impl<E: WebSocketExecutor> RequestPanel<E> {
                     .border_1()
                     .border_color(theme.colors.border)
                     .bg(theme.colors.bg_primary)
-                    .overflow_scroll()
-                    .track_scroll(&ws_scroll)
                     .flex()
                     .flex_col()
-                    .when(messages.is_empty(), |el| {
+                    .when(!has_messages, |el| {
                         el.items_center().justify_center().child(
                             div()
                                 .text_size(px(12.0))
@@ -168,13 +151,7 @@ impl<E: WebSocketExecutor> RequestPanel<E> {
                                 .child("No messages yet. Connect to start."),
                         )
                     })
-                    .when(!messages.is_empty(), |el| {
-                        el.p(px(8.0))
-                            .gap(px(4.0))
-                            .children(messages.iter().map(|(seq, msg)| {
-                                self.render_ws_message(*seq, msg, &content_style, &theme, cx)
-                            }))
-                    }),
+                    .when(has_messages, |el| el.child(self.ws_log.clone())),
             )
             // Compose resize drag handle
             .child(

@@ -1,10 +1,25 @@
-use super::*;
+use std::borrow::Cow;
+use std::collections::HashSet;
+
+use gpui::{SharedString, div, prelude::*, px};
+
+use super::{COLLAPSE_CHARS, JsonRow, JsonRowActions, PrimVal, ROW_FONT, RowKind};
 use crate::components::clip::clip_body;
+use crate::components::selectable_text::{SelectionRange, render_selectable_json_value};
+
+/// `txt` cut by `clip_body`, shared as is when nothing is cut. Layout takes
+/// the whole text even on a fixed height line.
+fn clipped(txt: &SharedString) -> SharedString {
+    match clip_body(txt) {
+        Cow::Borrowed(_) => txt.clone(),
+        Cow::Owned(cut) => cut.into(),
+    }
+}
 
 /// Text of a long JSON string row: cut short until the user expands it.
 fn string_display(txt: &SharedString, expanded: bool) -> SharedString {
     if expanded {
-        return clip_body(txt).into_owned().into();
+        return clipped(txt);
     }
     // Safe byte boundary: stay within ASCII quotes wrapping
     let cut = txt
@@ -19,9 +34,9 @@ pub(super) fn render_json_row_content(
     line_num: usize,
     row: &JsonRow,
     colors: &crate::theme::Colors,
-    weak: &WeakEntity<ResponsePanel>,
+    actions: &JsonRowActions,
     wrap_mode: bool,
-    expanded: bool,
+    expanded: &HashSet<String>,
     sel_range: Option<&SelectionRange>,
 ) -> gpui::AnyElement {
     let key_color = colors.info;
@@ -48,7 +63,7 @@ pub(super) fn render_json_row_content(
     let c_accent = colors.accent;
 
     match &row.kind {
-        RowKind::Leaf { key, val, .. } => {
+        RowKind::Leaf { key, val, path } => {
             // Display text is pre-computed at flatten time - no allocs on the render path.
             let (txt, col, is_str): (SharedString, _, bool) = match val {
                 PrimVal::Null => (SharedString::new_static("null"), c_secondary, false),
@@ -65,8 +80,9 @@ pub(super) fn render_json_row_content(
 
             // Long strings in wrap mode: show truncated text + expand/collapse toggle
             if wrap_mode && is_str && txt.len() > COLLAPSE_CHARS + 3 {
-                let row_idx = line_num - 1;
-                let weak_str = weak.clone();
+                let expanded = expanded.contains(path);
+                let path = path.clone();
+                let expand = actions.expand.clone();
                 let display = string_display(&txt, expanded);
                 let btn_label: &'static str = if expanded {
                     "▲ collapse"
@@ -83,23 +99,12 @@ pub(super) fn render_json_row_content(
                     .child(div().whitespace_normal().text_color(col).child(display))
                     .child(
                         div()
-                            .id(SharedString::from(format!("str-toggle-{}", row_idx)))
+                            .id(SharedString::from(format!("str-toggle-{line_num}")))
                             .cursor_pointer()
                             .text_size(px(9.0))
                             .text_color(c_secondary.opacity(0.6))
                             .hover(|s| s.text_color(c_accent))
-                            .on_click(move |_, _, cx| {
-                                weak_str
-                                    .update(cx, |this, cx| {
-                                        if expanded {
-                                            this.expanded_strings.remove(&row_idx);
-                                        } else {
-                                            this.expanded_strings.insert(row_idx);
-                                        }
-                                        cx.notify();
-                                    })
-                                    .ok();
-                            })
+                            .on_click(move |_, _, cx| expand(path.clone(), cx))
                             .child(btn_label),
                     );
 
@@ -152,7 +157,7 @@ pub(super) fn render_json_row_content(
                             .text_ellipsis()
                             .whitespace_nowrap()
                             .text_color(col)
-                            .child(txt), // SharedString - no alloc
+                            .child(clipped(&txt)),
                     )
                     .into_any_element()
             }
@@ -209,12 +214,20 @@ pub(super) fn render_json_row_content(
 
 #[cfg(test)]
 mod tests {
-    use super::string_display;
+    use super::{clipped, string_display};
 
     #[test]
     fn an_expanded_huge_string_is_still_clipped() {
         let base64 = gpui::SharedString::from(format!("\"{}\"", "A".repeat(3_000_000)));
         let shown = string_display(&base64, true);
+        assert!(shown.len() < 20_000);
+        assert!(shown.ends_with("bytes hidden)"));
+    }
+
+    #[test]
+    fn a_huge_string_on_a_fixed_height_line_is_clipped() {
+        let base64 = gpui::SharedString::from(format!("\"{}\"", "A".repeat(3_000_000)));
+        let shown = clipped(&base64);
         assert!(shown.len() < 20_000);
         assert!(shown.ends_with("bytes hidden)"));
     }

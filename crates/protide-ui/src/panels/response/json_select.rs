@@ -1,7 +1,7 @@
 use super::*;
 
 impl ResponsePanel {
-    fn estimate_row_height(&self, row: &JsonRow, container_w: f32, row_i: usize) -> f32 {
+    fn estimate_row_height(&self, row: &JsonRow, container_w: f32) -> f32 {
         let available_w = (container_w - GUTTER_W - row.depth as f32 * INDENT_W - CHEVRON_W)
             .max(JSON_CHAR_W * 10.0);
         let text_w = match &row.kind {
@@ -25,9 +25,10 @@ impl ResponsePanel {
         match &row.kind {
             RowKind::Leaf {
                 val: PrimVal::Str { display, .. },
+                path,
                 ..
             } if display.len() > COLLAPSE_CHARS + 3 => {
-                let visible_lines = if self.expanded_strings.contains(&row_i) {
+                let visible_lines = if self.expanded_strings.contains(path) {
                     text_lines
                 } else {
                     1.0 // collapsed: single truncated line
@@ -56,7 +57,7 @@ impl ResponsePanel {
         let container_w = f32::from(bounds.size.width);
         let mut y = 0.0f32;
         for (i, row) in self.json_rows.iter().enumerate() {
-            let h = self.estimate_row_height(row, container_w, i);
+            let h = self.estimate_row_height(row, container_w);
             if rel_y < y + h {
                 return Some(i);
             }

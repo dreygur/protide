@@ -1,21 +1,44 @@
 use super::graphql::dns_troubleshoot_hint;
 use super::*;
+use crate::components::message_log::{cut_at_close, spawn_batches, yield_now};
 use gpui::Context;
 
-/// How close to the bottom (in px) the scroll position must be for new
-/// messages to auto-scroll the view. Keeps autoscroll from fighting a user
-/// who has manually scrolled up to read history.
-const WS_AUTOSCROLL_THRESHOLD: f32 = 48.0;
-
 impl<E: WebSocketExecutor> RequestPanel<E> {
-    /// True if the WS message list is scrolled at (or near) the bottom.
-    pub(super) fn ws_near_bottom(&self) -> bool {
-        let max = self.ws_scroll.max_offset().y;
-        if max <= gpui::px(0.0) {
-            return true;
+    fn apply_ws_events(
+        &mut self,
+        batch: Vec<WsEvent>,
+        explorer_panel: &Option<Entity<ExplorerPanel>>,
+        cx: &mut Context<Self>,
+    ) {
+        let mut msgs = Vec::new();
+        for event in batch {
+            match event {
+                WsEvent::Connected => self.ws_state = WsConnectionState::Connected,
+                WsEvent::Message { msg, env_changes } => {
+                    if let Some(ep) = explorer_panel {
+                        for (k, v) in &env_changes {
+                            ep.update(cx, |p, cx| p.set_env_variable(k, v, cx));
+                        }
+                    }
+                    msgs.push(msg);
+                }
+                WsEvent::Disconnected => {
+                    self.ws_state = WsConnectionState::Disconnected;
+                    self.ws_send_tx = None;
+                }
+                WsEvent::Error(e) => {
+                    self.ws_state = WsConnectionState::Error;
+                    self.ws_send_tx = None;
+                    msgs.push(WsMessage {
+                        direction: WsDirection::Received,
+                        content: format!("Connection failed: {}", e),
+                        timestamp: chrono::Local::now(),
+                    });
+                }
+            }
         }
-        let dist_from_bottom = max + self.ws_scroll.offset().y;
-        dist_from_bottom <= gpui::px(WS_AUTOSCROLL_THRESHOLD)
+        self.ws_log.update(cx, |log, cx| log.push(msgs, cx));
+        cx.notify();
     }
 
     /// Connect to WebSocket server
@@ -31,7 +54,7 @@ impl<E: WebSocketExecutor> RequestPanel<E> {
         let my_generation = self.ws_generation;
 
         self.ws_state = WsConnectionState::Connecting;
-        self.ws_messages.clear();
+        self.ws_log.update(cx, |log, cx| log.clear(cx));
         cx.notify();
 
         let env_state = self
@@ -80,106 +103,54 @@ impl<E: WebSocketExecutor> RequestPanel<E> {
         });
         self.ws_send_tx = Some(handle.cmd_tx);
 
-        let event_rx = handle.event_rx;
-        let (fwd_tx, fwd_rx) = async_channel::unbounded::<WsEvent>();
-        std::thread::spawn(move || {
-            while let Ok(ev) = event_rx.recv() {
-                if fwd_tx.try_send(ev).is_err() {
-                    break;
-                }
-            }
-        });
+        let fwd_rx = spawn_batches(handle.event_rx);
         cx.spawn(
             async move |this: gpui::WeakEntity<Self>, cx: &mut gpui::AsyncApp| {
-                while let Ok(event) = fwd_rx.recv().await {
-                    match event {
-                        WsEvent::Connected => {
-                            log::info!("WS connected: {}", ws_log_url);
-                            cx.update(|cx| {
-                                let _ = this.update(cx, |this, cx| {
-                                    if this.ws_generation != my_generation {
-                                        return;
-                                    }
-                                    this.ws_state = WsConnectionState::Connected;
-                                    cx.notify();
-                                });
-                            });
-                        }
-                        WsEvent::Message { msg, env_changes } => {
-                            cx.update(|cx| {
-                                let _ = this.update(cx, |this, cx| {
-                                    if this.ws_generation != my_generation {
-                                        return;
-                                    }
-                                    for (k, v) in &env_changes {
-                                        if let Some(ref ep) = explorer_panel {
-                                            ep.update(cx, |p, cx| p.set_env_variable(k, v, cx));
-                                        }
-                                    }
-                                    let was_near_bottom = this.ws_near_bottom();
-                                    this.ws_messages.push(msg);
-                                    if was_near_bottom {
-                                        this.ws_scroll.scroll_to_bottom();
-                                    }
-                                    cx.notify();
-                                });
-                            });
-                        }
-                        WsEvent::Disconnected => {
-                            log::info!("WS disconnected: {}", ws_log_url);
-                            cx.update(|cx| {
-                                let _ = this.update(cx, |this, cx| {
-                                    if this.ws_generation != my_generation {
-                                        return;
-                                    }
-                                    this.ws_state = WsConnectionState::Disconnected;
-                                    this.ws_send_tx = None;
-                                    cx.notify();
-                                });
-                            });
-                            break;
-                        }
-                        WsEvent::Error(e) => {
-                            log::error!("WS error {}: {}", ws_log_url, e);
-                            cx.update(|cx| {
-                                let hint = dns_troubleshoot_hint(&e);
-                                if let Some(ref console) = ws_console_panel {
-                                    let entry = ConsoleEntry {
-                                        timestamp: chrono::Local::now(),
-                                        level: LogLevel::Error,
-                                        source: ConsoleEntrySource::Request,
-                                        protocol: ws_protocol.clone(),
-                                        method: "CONNECT".to_string(),
-                                        url: ws_log_url.clone(),
-                                        status: 0,
-                                        duration_ms: 0,
-                                        error: Some(e.clone()),
-                                        response_body: String::new(),
-                                        troubleshoot_hint: hint,
-                                    };
-                                    console.update(cx, |panel, cx| panel.log(entry, cx));
+                while let Ok(mut batch) = fwd_rx.recv().await {
+                    let closed = cut_at_close(&mut batch, |event| {
+                        matches!(event, WsEvent::Disconnected | WsEvent::Error(_))
+                    });
+                    cx.update(|cx| {
+                        for event in &batch {
+                            match event {
+                                WsEvent::Connected => log::info!("WS connected: {}", ws_log_url),
+                                WsEvent::Disconnected => {
+                                    log::info!("WS disconnected: {}", ws_log_url)
                                 }
-                                let _ = this.update(cx, |this, cx| {
-                                    if this.ws_generation != my_generation {
-                                        return;
+                                WsEvent::Message { .. } => {}
+                                WsEvent::Error(e) => {
+                                    log::error!("WS error {}: {}", ws_log_url, e);
+                                    let hint = dns_troubleshoot_hint(e);
+                                    if let Some(ref console) = ws_console_panel {
+                                        let entry = ConsoleEntry {
+                                            timestamp: chrono::Local::now(),
+                                            level: LogLevel::Error,
+                                            source: ConsoleEntrySource::Request,
+                                            protocol: ws_protocol.clone(),
+                                            method: "CONNECT".to_string(),
+                                            url: ws_log_url.clone(),
+                                            status: 0,
+                                            duration_ms: 0,
+                                            error: Some(e.clone()),
+                                            response_body: String::new(),
+                                            troubleshoot_hint: hint,
+                                        };
+                                        console.update(cx, |panel, cx| panel.log(entry, cx));
                                     }
-                                    this.ws_state = WsConnectionState::Error;
-                                    this.ws_send_tx = None;
-                                    let was_near_bottom = this.ws_near_bottom();
-                                    this.ws_messages.push(WsMessage {
-                                        direction: WsDirection::Received,
-                                        content: format!("Connection failed: {}", e),
-                                        timestamp: chrono::Local::now(),
-                                    });
-                                    if was_near_bottom {
-                                        this.ws_scroll.scroll_to_bottom();
-                                    }
-                                    cx.notify();
-                                });
-                            });
-                            break;
+                                }
+                            }
                         }
+                        let _ = this.update(cx, |this, cx| {
+                            if this.ws_generation != my_generation {
+                                return;
+                            }
+                            this.apply_ws_events(batch, &explorer_panel, cx);
+                        });
+                    });
+                    if closed {
+                        break;
                     }
+                    yield_now().await;
                 }
                 cx.update(|cx| {
                     let _ = this.update(cx, |this, cx| {

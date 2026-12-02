@@ -9,12 +9,6 @@ use gpui::{
 };
 use gpui_component::scroll::ScrollableElement;
 
-pub(super) const GUTTER_W: f32 = 44.0;
-pub(super) const INDENT_W: f32 = 16.0;
-pub(super) const CHEVRON_W: f32 = 16.0;
-pub(super) const ROW_H: f32 = 20.0;
-pub(super) const ROW_FONT: f32 = theme::CODE_FONT_SIZE;
-pub(super) const GUTTER_FONT: f32 = 11.0;
 // Header table layout constants (response headers tab)
 pub(super) const HDR_LABEL_ROW_H: f32 = 22.0; // NAME/VALUE column header: py(6)*2 + font 10px
 pub(super) const HDR_ROW_H: f32 = 28.0; // data row: py(8)*2 + font 12px
@@ -22,18 +16,18 @@ pub(super) const HDR_SPACER_W: f32 = 4.0; // div().w(px(4.0)) spacer between col
 pub(super) const HDR_PADDING: f32 = 12.0; // px(12.0) left padding in value column
 pub(super) const HDR_CHAR_W: f32 = 7.2; // JetBrains Mono 12px ≈ font_size × 0.6
 pub(super) const JSON_CHAR_W: f32 = 7.5; // JetBrains Mono 12.5px ≈ font_size × 0.6
-// Strings longer than COLLAPSE_CHARS get a "show more" toggle in wrap mode.
-pub(super) const COLLAPSE_CHARS: usize = 300;
 // Responses with more rows than this fall back to uniform_list (no wrapping).
 pub(super) const WRAP_MODE_MAX_ROWS: usize = 2000;
 
 use crate::components::icons::{
-    ICON_ARROW_DOWN, ICON_CHECK, ICON_CHEVRON_DOWN, ICON_CHEVRON_RIGHT, ICON_CIRCLE_CHECK,
-    ICON_CLOSE, ICON_COPY, ICON_GLOBE, ICON_MD, ICON_SM, icon,
+    ICON_ARROW_DOWN, ICON_CHECK, ICON_CIRCLE_CHECK, ICON_CLOSE, ICON_COPY, ICON_GLOBE, ICON_MD,
+    ICON_SM, icon,
+};
+use crate::components::json_tree::{
+    CHEVRON_W, COLLAPSE_CHARS, GUTTER_W, INDENT_W, ROW_FONT, ROW_H,
 };
 use crate::components::selectable_text::{
-    SelectionRange, floor_char_boundary, render_selectable_json_value, selectable_text_element,
-    selection_changed,
+    SelectionRange, floor_char_boundary, selectable_text_element, selection_changed,
 };
 use crate::theme;
 use gpui_component::input::{Input, InputState};
@@ -53,13 +47,13 @@ pub mod render_headers;
 pub mod render_html_preview;
 pub mod render_json;
 pub mod render_json_row;
-mod render_json_row_content;
 pub mod render_tabs;
 pub mod render_tests;
 pub mod render_util;
 pub mod types;
 
-pub use json::{JsonCtxMenu, JsonRow, PrimVal, RowKind};
+pub use crate::components::json_tree::{JsonRow, PrimVal, RowKind};
+pub use json::JsonCtxMenu;
 pub use types::format_size;
 pub use types::*;
 
@@ -101,8 +95,8 @@ pub struct ResponsePanel {
     pub(super) json_scroll_handle_div: ScrollHandle,
     /// Scroll handle for the response-content area (drives the custom scrollbar)
     pub(super) content_scroll_handle: ScrollHandle,
-    /// Row indices (0-based) of long strings the user has expanded via "show more"
-    pub(super) expanded_strings: std::collections::HashSet<usize>,
+    /// Leaf paths of long strings the user has expanded via "show more"
+    pub(super) expanded_strings: std::collections::HashSet<String>,
     /// Test results from script execution
     pub(super) test_results: Vec<TestResult>,
     /// JSONPath expression input for extraction

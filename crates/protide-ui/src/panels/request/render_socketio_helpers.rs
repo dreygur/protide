@@ -1,12 +1,11 @@
-//! Socket.IO free-function helpers (status bar + event item)
+//! Socket.IO helpers: the status bar and what an event card's header shows.
 
-use gpui::{ParentElement, SharedString, Styled, div, prelude::*, px};
+use gpui::{Hsla, ParentElement, SharedString, Styled, div, prelude::*, px};
 
 use super::super::request_types::SioConnectionState;
-use crate::components::clip::clip_body;
-use crate::components::icons::{
-    ICON_ARROW_LEFT, ICON_ARROW_RIGHT, ICON_MD, ICON_PLAY, ICON_SM, icon,
-};
+use crate::components::icons::{ICON_ARROW_LEFT, ICON_ARROW_RIGHT, ICON_MD, ICON_PLAY, icon};
+use crate::components::message_log::{LogEntry, direction_label, meta_label};
+use crate::theme::Theme;
 use protide_core::execution::sio::{SioDirection, SioEvent};
 
 pub(super) fn sio_section_label(theme: &crate::theme::Theme, text: &'static str) -> gpui::Div {
@@ -152,85 +151,45 @@ pub(super) fn render_sio_status_bar(
         )
 }
 
-pub(super) fn render_sio_event_item(
-    i: usize,
-    event: &SioEvent,
-    theme: &crate::theme::Theme,
-) -> gpui::Stateful<gpui::Div> {
-    let is_sent = event.direction == SioDirection::Sent;
-    let is_ack = event.is_ack;
-    let time_str = event.timestamp.format("%H:%M:%S").to_string();
-    let ack_label = event
-        .ack_id
-        .map(|id| format!(" ack#{}", id))
-        .unwrap_or_default();
+impl LogEntry for SioEvent {
+    fn body(&self) -> &str {
+        &self.payload
+    }
 
-    div()
-        .id(SharedString::from(format!("sio-event-{}", i)))
-        .w_full()
-        .p(px(8.0))
-        .bg(if is_sent {
-            theme.colors.accent.opacity(0.08)
-        } else if is_ack {
-            theme.colors.method_post.opacity(0.08)
-        } else {
-            theme.colors.bg_secondary
-        })
-        .flex()
-        .flex_col()
-        .gap(px(4.0))
-        .child(
-            div()
-                .flex()
-                .items_center()
-                .gap(px(6.0))
-                .child(
-                    div()
-                        .flex()
-                        .items_center()
-                        .gap(px(4.0))
-                        .text_size(px(10.0))
-                        .font_weight(gpui::FontWeight::MEDIUM)
-                        .text_color(if is_sent {
-                            theme.colors.accent
-                        } else if is_ack {
-                            theme.colors.method_post
-                        } else {
-                            theme.colors.method_get
-                        })
-                        .child(icon(
-                            if is_sent {
-                                ICON_ARROW_RIGHT
-                            } else {
-                                ICON_ARROW_LEFT
-                            },
-                            ICON_SM,
-                            if is_sent {
-                                theme.colors.accent
-                            } else {
-                                theme.colors.method_get
-                            },
-                        ))
-                        .child(format!("{}{}", event.event_name, ack_label)),
-                )
-                .child(
-                    div()
-                        .text_size(px(9.0))
-                        .text_color(theme.colors.text_muted)
-                        .child(time_str),
-                )
-                .child(
-                    div()
-                        .text_size(px(9.0))
-                        .text_color(theme.colors.text_muted)
-                        .child(format!("ns:{}", event.namespace)),
-                ),
-        )
-        .child(
-            div()
-                .text_size(px(11.0))
-                .text_color(theme.colors.text_primary)
-                .font_family("JetBrains Mono")
-                .child(clip_body(&event.payload).into_owned()),
-        )
+    fn header(&self, theme: &Theme) -> Vec<gpui::AnyElement> {
+        let (arrow, arrow_color) = match self.direction {
+            SioDirection::Sent => (ICON_ARROW_RIGHT, theme.colors.accent),
+            SioDirection::Received => (ICON_ARROW_LEFT, theme.colors.method_get),
+        };
+        let text_color = match (self.direction, self.is_ack) {
+            (SioDirection::Received, true) => theme.colors.method_post,
+            _ => arrow_color,
+        };
+        let ack_label = self
+            .ack_id
+            .map(|id| format!(" ack#{}", id))
+            .unwrap_or_default();
+        vec![
+            direction_label(
+                arrow,
+                arrow_color,
+                format!("{}{}", self.event_name, ack_label),
+                text_color,
+            ),
+            meta_label(self.timestamp.format("%H:%M:%S").to_string(), theme),
+            meta_label(format!("ns:{}", self.namespace), theme),
+        ]
+    }
+
+    fn card_bg(&self, theme: &Theme) -> Hsla {
+        match (self.direction, self.is_ack) {
+            (SioDirection::Sent, _) => theme.colors.accent.opacity(0.08),
+            (SioDirection::Received, true) => theme.colors.method_post.opacity(0.08),
+            (SioDirection::Received, false) => theme.colors.bg_secondary,
+        }
+    }
+
+    fn matches(&self, filter: &str) -> bool {
+        SioEvent::matches(self, filter)
+    }
 }

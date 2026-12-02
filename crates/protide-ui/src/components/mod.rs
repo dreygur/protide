@@ -6,6 +6,8 @@ pub(crate) mod clip;
 mod code_editor;
 pub(crate) mod edit_keys;
 pub mod icons;
+pub(crate) mod json_tree;
+pub(crate) mod message_log;
 pub mod selectable_text;
 pub mod text_view;
 mod ui_helpers;

@@ -1,13 +1,14 @@
-//! Socket.IO panel commands: what join, leave and emit put on the channel.
+//! Socket.IO panel: what join, leave and emit put on the channel, settings
+//! that persist, and the event log.
 
 use std::sync::mpsc;
 
 use gpui::{AppContext as _, Entity, TestAppContext, VisualTestContext};
-use protide_core::execution::sio::SioCommand;
+use protide_core::execution::sio::{SioCommand, SioDirection, SioEvent};
 use protide_core::execution::ws::TungsteniteExecutor;
 
 use crate::panels::request::RequestPanel;
-use crate::panels::request_types::SioConnectionState;
+use crate::panels::request_types::{EditTarget, RequestMode, SioConnectionState};
 use crate::panels::response::ResponsePanel;
 use crate::test_support::init_theme;
 
@@ -183,6 +184,95 @@ async fn saved_namespaces_and_rooms_open_after_the_main_connect(cx: &mut TestApp
     assert!(
         rx.try_recv().is_err(),
         "an extra namespace restores nothing"
+    );
+}
+
+fn event(name: &str, payload: &str) -> SioEvent {
+    SioEvent {
+        direction: SioDirection::Received,
+        namespace: "/".into(),
+        event_name: name.into(),
+        payload: payload.into(),
+        ack_id: None,
+        is_ack: false,
+        timestamp: chrono::Local::now(),
+    }
+}
+
+fn push_events(p: &Entity<TestPanel>, cx: &mut VisualTestContext, events: Vec<SioEvent>) {
+    p.update(cx, |p, cx| {
+        p.sio_log.update(cx, |log, cx| log.push(events, cx));
+        cx.notify();
+    });
+    cx.run_until_parked();
+}
+
+/// A panel on the Socket.IO events tab.
+fn events_panel(cx: &mut TestAppContext) -> (Entity<TestPanel>, &mut VisualTestContext) {
+    init_theme(cx);
+    cx.update(gpui_component::init);
+    let (panel, cx) = cx.add_window_view(|window, cx| {
+        let response_panel = cx.new(|cx| ResponsePanel::new(window, cx));
+        TestPanel::new(window, cx, response_panel)
+    });
+    panel.update(cx, |p, _| {
+        p.request_mode = RequestMode::SocketIo;
+        p.active_tab = 0;
+    });
+    (panel, cx)
+}
+
+#[gpui::test]
+async fn socketio_events_lay_out_only_the_visible_rows(cx: &mut TestAppContext) {
+    let (p, cx) = events_panel(cx);
+    push_events(&p, cx, (0..200).map(|_| event("tick", "1")).collect());
+    assert!(
+        cx.debug_bounds("sio-msg-head-199").is_some(),
+        "newest in view"
+    );
+    assert!(
+        cx.debug_bounds("sio-msg-head-0").is_none(),
+        "an event far above the viewport should not be laid out"
+    );
+}
+
+#[gpui::test]
+async fn the_filter_shows_only_matches_and_holds_for_new_events(cx: &mut TestAppContext) {
+    let (p, cx) = events_panel(cx);
+    push_events(&p, cx, vec![event("chat", "1"), event("ping", "2")]);
+    p.update(cx, |p, cx| {
+        p.sio.filter = "chat".into();
+        p.sync_after_edit(EditTarget::SioFilter, cx);
+    });
+    push_events(&p, cx, vec![event("ping", "3"), event("chat", "4")]);
+
+    assert!(cx.debug_bounds("sio-msg-head-0").is_some());
+    assert!(cx.debug_bounds("sio-msg-head-3").is_some());
+    assert!(cx.debug_bounds("sio-msg-head-1").is_none());
+    assert!(cx.debug_bounds("sio-msg-head-2").is_none());
+    p.read_with(cx, |p, cx| {
+        assert_eq!(p.sio_log.read(cx).list.item_count(), 2)
+    });
+}
+
+#[gpui::test]
+async fn a_json_payload_renders_a_tree_that_folds(cx: &mut TestAppContext) {
+    let (p, cx) = events_panel(cx);
+    push_events(
+        &p,
+        cx,
+        vec![event("user", r#"{"user":{"id":1},"ok":true}"#)],
+    );
+    // Rows: { / "user": { / "id" / } / "ok" / }
+    assert!(cx.debug_bounds("sio-json-0-6").is_some(), "starts unfolded");
+
+    let user = cx.debug_bounds("sio-json-0-2").expect("the user block row");
+    cx.simulate_click(user.center(), gpui::Modifiers::none());
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("sio-json-0-4").is_some());
+    assert!(
+        cx.debug_bounds("sio-json-0-5").is_none(),
+        "the user block's rows fold away"
     );
 }
 

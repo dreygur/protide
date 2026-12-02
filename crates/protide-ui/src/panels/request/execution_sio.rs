@@ -1,21 +1,9 @@
 use super::*;
+use crate::components::message_log::{cut_at_close, spawn_batches, yield_now};
 use gpui::Context;
-
-/// How close to the bottom (in px) the scroll position must be for new
-/// events to auto-scroll the view. Mirrors `WS_AUTOSCROLL_THRESHOLD`.
-const SIO_AUTOSCROLL_THRESHOLD: f32 = 48.0;
+use protide_core::execution::sio::SioDirection;
 
 impl<E: WebSocketExecutor> RequestPanel<E> {
-    /// True if the Socket.IO event list is scrolled at (or near) the bottom.
-    pub(super) fn sio_near_bottom(&self) -> bool {
-        let max = self.sio_scroll.max_offset().y;
-        if max <= gpui::px(0.0) {
-            return true;
-        }
-        let dist_from_bottom = max + self.sio_scroll.offset().y;
-        dist_from_bottom <= gpui::px(SIO_AUTOSCROLL_THRESHOLD)
-    }
-
     /// A namespace was acked. The first is the main CONNECT, after which the
     /// saved extra namespaces and rooms are restored.
     pub(super) fn sio_connected(&mut self, namespace: String) {
@@ -27,6 +15,40 @@ impl<E: WebSocketExecutor> RequestPanel<E> {
         }
     }
 
+    fn sio_closed(&mut self) {
+        self.sio_state = SioConnectionState::Disconnected;
+        self.sio_send_tx = None;
+    }
+
+    fn apply_sio_events(&mut self, batch: Vec<SioUiEvent>, cx: &mut Context<Self>) {
+        let mut events = Vec::new();
+        for event in batch {
+            match event {
+                SioUiEvent::Connected { namespace } => self.sio_connected(namespace),
+                SioUiEvent::NamespaceDisconnected { namespace } => {
+                    self.sio.namespace_disconnected(&namespace)
+                }
+                SioUiEvent::Event(event) => events.push(event),
+                SioUiEvent::Disconnected => self.sio_closed(),
+                SioUiEvent::Error(e) => {
+                    log::error!("SIO error: {}", e);
+                    self.sio_closed();
+                    events.push(SioEvent {
+                        direction: SioDirection::Received,
+                        namespace: self.sio_namespace.clone(),
+                        event_name: "error".into(),
+                        payload: serde_json::Value::String(e).to_string(),
+                        ack_id: None,
+                        is_ack: false,
+                        timestamp: chrono::Local::now(),
+                    });
+                }
+            }
+        }
+        self.sio_log.update(cx, |log, cx| log.push(events, cx));
+        cx.notify();
+    }
+
     pub(super) fn connect_socketio(&mut self, cx: &mut Context<Self>) {
         if self.sio_state != SioConnectionState::Disconnected {
             return;
@@ -36,7 +58,7 @@ impl<E: WebSocketExecutor> RequestPanel<E> {
         let my_generation = self.sio_generation;
 
         self.sio_state = SioConnectionState::Connecting;
-        self.sio_messages.clear();
+        self.sio_log.update(cx, |log, cx| log.clear(cx));
         self.sio.remember_live(&self.sio_active_rooms);
         self.sio.reset_namespaces();
         cx.notify();
@@ -70,97 +92,25 @@ impl<E: WebSocketExecutor> RequestPanel<E> {
         });
         self.sio_send_tx = Some(handle.cmd_tx);
 
-        let event_rx = handle.event_rx;
-        let (fwd_tx, fwd_rx) = async_channel::unbounded::<SioUiEvent>();
-        std::thread::spawn(move || {
-            while let Ok(ev) = event_rx.recv() {
-                if fwd_tx.try_send(ev).is_err() {
-                    break;
-                }
-            }
-        });
+        let fwd_rx = spawn_batches(handle.event_rx);
         cx.spawn(
             async move |this: gpui::WeakEntity<Self>, cx: &mut gpui::AsyncApp| {
-                while let Ok(event) = fwd_rx.recv().await {
-                    match event {
-                        SioUiEvent::Connected { namespace } => {
-                            cx.update(|cx| {
-                                let _ = this.update(cx, |this, cx| {
-                                    if this.sio_generation != my_generation {
-                                        return;
-                                    }
-                                    this.sio_connected(namespace);
-                                    cx.notify();
-                                });
-                            });
-                        }
-                        SioUiEvent::NamespaceDisconnected { namespace } => {
-                            cx.update(|cx| {
-                                let _ = this.update(cx, |this, cx| {
-                                    if this.sio_generation != my_generation {
-                                        return;
-                                    }
-                                    this.sio.namespace_disconnected(&namespace);
-                                    cx.notify();
-                                });
-                            });
-                        }
-                        SioUiEvent::Event(event) => {
-                            cx.update(|cx| {
-                                let _ = this.update(cx, |this, cx| {
-                                    if this.sio_generation != my_generation {
-                                        return;
-                                    }
-                                    let was_near_bottom = this.sio_near_bottom();
-                                    this.sio_messages.push(event);
-                                    if was_near_bottom {
-                                        this.sio_scroll.scroll_to_bottom();
-                                    }
-                                    cx.notify();
-                                });
-                            });
-                        }
-                        SioUiEvent::Disconnected => {
-                            cx.update(|cx| {
-                                let _ = this.update(cx, |this, cx| {
-                                    if this.sio_generation != my_generation {
-                                        return;
-                                    }
-                                    this.sio_state = SioConnectionState::Disconnected;
-                                    this.sio_send_tx = None;
-                                    cx.notify();
-                                });
-                            });
-                            break;
-                        }
-                        SioUiEvent::Error(e) => {
-                            log::error!("SIO error: {}", e);
-                            cx.update(|cx| {
-                                let _ = this.update(cx, |this, cx| {
-                                    if this.sio_generation != my_generation {
-                                        return;
-                                    }
-                                    this.sio_state = SioConnectionState::Disconnected;
-                                    this.sio_send_tx = None;
-                                    let was_near_bottom = this.sio_near_bottom();
-                                    this.sio_messages.push(protide_core::execution::sio::SioEvent {
-                                    direction: protide_core::execution::sio::SioDirection::Received,
-                                    namespace: this.sio_namespace.clone(),
-                                    event_name: "error".into(),
-                                    payload: serde_json::Value::String(e).to_string(),
-                                    ack_id: None,
-                                    is_ack: false,
-                                    timestamp: chrono::Local::now(),
-                                });
-                                    if was_near_bottom {
-                                        this.sio_scroll.scroll_to_bottom();
-                                    }
-                                    cx.notify();
-                                });
-                            });
-                            break;
-                        }
+                while let Ok(mut batch) = fwd_rx.recv().await {
+                    let closed = cut_at_close(&mut batch, |event| {
+                        matches!(event, SioUiEvent::Disconnected | SioUiEvent::Error(_))
+                    });
+                    cx.update(|cx| {
+                        let _ = this.update(cx, |this, cx| {
+                            if this.sio_generation != my_generation {
+                                return;
+                            }
+                            this.apply_sio_events(batch, cx);
+                        });
+                    });
+                    if closed {
+                        break;
                     }
+                    yield_now().await;
                 }
                 cx.update(|cx| {
                     let _ = this.update(cx, |this, cx| {
@@ -168,8 +118,7 @@ impl<E: WebSocketExecutor> RequestPanel<E> {
                             return;
                         }
                         if this.sio_state != SioConnectionState::Disconnected {
-                            this.sio_state = SioConnectionState::Disconnected;
-                            this.sio_send_tx = None;
+                            this.sio_closed();
                             cx.notify();
                         }
                     });

@@ -1,5 +1,17 @@
-use super::render_json_row::render_json_row;
+use super::render_json_row::with_ctx_menu;
 use super::*;
+use crate::components::json_tree::{Gutter, RowLayout, render_json_row};
+
+/// Wrap mode rows, for responses of up to `WRAP_MODE_MAX_ROWS` rows.
+const WRAP: RowLayout = RowLayout {
+    wrap: true,
+    gutter: Gutter::LineNumbers,
+};
+/// Perf mode rows, one fixed height line each, for longer responses.
+const LINE: RowLayout = RowLayout {
+    wrap: false,
+    gutter: Gutter::LineNumbers,
+};
 
 impl ResponsePanel {
     pub(super) fn render_json_tree(&self, cx: &Context<Self>) -> gpui::AnyElement {
@@ -18,6 +30,7 @@ impl ResponsePanel {
                 // ── Wrap mode: plain scrollable div, variable row heights ──────────
                 let colors = theme::current(cx).colors.clone();
                 let weak = cx.weak_entity();
+                let actions = Self::json_row_actions(cx);
                 let expanded = &self.expanded_strings;
                 let sel = self.json_sel.as_ref();
                 let rows: Vec<gpui::AnyElement> = self
@@ -25,15 +38,10 @@ impl ResponsePanel {
                     .iter()
                     .enumerate()
                     .map(|(i, row)| {
-                        render_json_row(
-                            i + 1,
-                            row,
-                            &colors,
-                            weak.clone(),
-                            true,
-                            expanded.contains(&i),
-                            sel,
-                        )
+                        let row_div =
+                            render_json_row(i + 1, row, &colors, &actions, WRAP, expanded, sel)
+                                .debug_selector(move || format!("json-row-{}", i + 1));
+                        with_ctx_menu(row_div, i, weak.clone())
                     })
                     .collect();
                 let weak_bounds = cx.weak_entity();
@@ -121,18 +129,19 @@ impl ResponsePanel {
                     cx.processor(|this, range: std::ops::Range<usize>, _window, cx| {
                         let colors = theme::current(cx).colors.clone();
                         let weak = cx.weak_entity();
+                        let actions = Self::json_row_actions(cx);
                         range
                             .map(|i| {
-                                let row = this.json_rows[i].clone();
-                                render_json_row(
+                                let row_div = render_json_row(
                                     i + 1,
-                                    &row,
+                                    &this.json_rows[i],
                                     &colors,
-                                    weak.clone(),
-                                    false,
-                                    false,
+                                    &actions,
+                                    LINE,
+                                    &this.expanded_strings,
                                     None,
-                                )
+                                );
+                                with_ctx_menu(row_div, i, weak.clone())
                             })
                             .collect::<Vec<_>>()
                     }),

@@ -1,0 +1,145 @@
+use std::collections::HashSet;
+
+use gpui::{SharedString, Stateful, div, prelude::*, px};
+
+use super::row_content::render_json_row_content;
+use super::{
+    CHEVRON_W, GUTTER_FONT, GUTTER_W, Gutter, INDENT_W, JsonRow, JsonRowActions, ROW_H, RowKind,
+    RowLayout,
+};
+use crate::components::icons::{ICON_CHEVRON_DOWN, ICON_CHEVRON_RIGHT, ICON_SM, icon};
+use crate::components::selectable_text::SelectionRange;
+
+/// Row `line_num`, counted from 1. `expanded` holds the leaf paths whose long
+/// string is shown in full.
+pub(crate) fn render_json_row(
+    line_num: usize,
+    row: &JsonRow,
+    colors: &crate::theme::Colors,
+    actions: &JsonRowActions,
+    layout: RowLayout,
+    expanded: &HashSet<String>,
+    sel_range: Option<&SelectionRange>,
+) -> Stateful<gpui::Div> {
+    let guide_color = colors.border;
+    let hover_bg = colors.hover_overlay;
+    let depth = row.depth;
+    let wrap_mode = layout.wrap;
+
+    // Gutter: right-aligned line number
+    // In wrap mode: top-padded so the number aligns with the first text line.
+    let gutter = if wrap_mode {
+        div()
+            .w(px(GUTTER_W))
+            .flex_shrink_0()
+            .flex()
+            .items_start()
+            .justify_end()
+            .pt(px(4.0))
+            .pr(px(8.0))
+            .text_size(px(GUTTER_FONT))
+            .text_color(colors.text_muted)
+            .child(SharedString::from(line_num.to_string()))
+    } else {
+        div()
+            .w(px(GUTTER_W))
+            .h(px(ROW_H))
+            .flex_shrink_0()
+            .flex()
+            .items_center()
+            .justify_end()
+            .pr(px(8.0))
+            .text_size(px(GUTTER_FONT))
+            .text_color(colors.text_muted)
+            .child(SharedString::from(line_num.to_string()))
+    };
+
+    // Indent-guide pillars: one per depth level.
+    // In wrap mode each pillar uses self_stretch() so it fills the full (variable) row height,
+    // and the 1px inner line uses h_full() to span that stretched height.
+    let guides: Vec<gpui::AnyElement> = (0..depth)
+        .map(|_| {
+            let g = div()
+                .w(px(INDENT_W))
+                .flex_shrink_0()
+                .flex()
+                .justify_center();
+            let g = if wrap_mode {
+                g.self_stretch()
+            } else {
+                g.h(px(ROW_H))
+            };
+            g.child(div().w(px(1.0)).h_full().flex_shrink_0().bg(guide_color))
+                .into_any_element()
+        })
+        .collect();
+
+    // Chevron column - top-aligned in wrap mode so it sits next to the first text line
+    let is_open = matches!(&row.kind, RowKind::Open { .. });
+    let is_folded = matches!(&row.kind, RowKind::Folded { .. });
+    let chevron = {
+        let c = div()
+            .w(px(CHEVRON_W))
+            .flex_shrink_0()
+            .flex()
+            .justify_center();
+        let c = if wrap_mode {
+            c.items_start().pt(px(2.0))
+        } else {
+            c.items_center().h(px(ROW_H))
+        };
+        c.when(is_open, |el| {
+            el.child(icon(ICON_CHEVRON_DOWN, ICON_SM, colors.text_secondary))
+        })
+        .when(is_folded, |el| {
+            el.child(icon(ICON_CHEVRON_RIGHT, ICON_SM, colors.text_secondary))
+        })
+    };
+
+    let content = render_json_row_content(
+        line_num, row, colors, actions, wrap_mode, expanded, sel_range,
+    );
+
+    // Click path for collapsible rows
+    let click_path: Option<String> = match &row.kind {
+        RowKind::Open { path, .. } => Some(path.clone()),
+        RowKind::Folded { path, .. } => Some(path.clone()),
+        _ => None,
+    };
+    let can_click = click_path.is_some();
+
+    // Outer row: variable height in wrap mode, fixed in perf mode.
+    // items_start keeps gutter/chevron top-aligned; guide pillars override via self_stretch().
+    let row_div = if wrap_mode {
+        div()
+            .id(line_num)
+            .w_full()
+            .min_h(px(ROW_H))
+            .flex()
+            .items_start()
+            .when(can_click, |el| el.cursor_pointer())
+            .hover(|s| s.bg(hover_bg))
+    } else {
+        div()
+            .id(line_num)
+            .w_full()
+            .h(px(ROW_H))
+            .flex()
+            .items_center()
+            .overflow_hidden()
+            .when(can_click, |el| el.cursor_pointer())
+            .hover(|s| s.bg(hover_bg))
+    };
+
+    let row_div = row_div
+        .when(layout.gutter == Gutter::LineNumbers, |el| el.child(gutter))
+        .children(guides)
+        .child(chevron)
+        .child(content);
+
+    let Some(path) = click_path else {
+        return row_div;
+    };
+    let fold = actions.fold.clone();
+    row_div.on_click(move |_, _, cx| fold(path.clone(), cx))
+}
