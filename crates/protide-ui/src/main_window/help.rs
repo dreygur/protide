@@ -1,7 +1,7 @@
 use super::shortcuts::*;
 use super::*;
 use gpui::{
-    Context, FontWeight, IntoElement, MouseButton, ParentElement, Styled, div, prelude::*, px,
+    Context, FontWeight, IntoElement, MouseButton, ParentElement, Styled, div, img, prelude::*, px,
 };
 
 impl MainWindow {
@@ -214,21 +214,7 @@ impl MainWindow {
                             .flex_col()
                             .items_center()
                             .gap(px(14.0))
-                            .child(
-                                div()
-                                    .size(px(56.0))
-                                    .bg(theme.colors.accent)
-                                    .flex()
-                                    .items_center()
-                                    .justify_center()
-                                    .child(
-                                        div()
-                                            .text_size(px(28.0))
-                                            .font_weight(FontWeight::BOLD)
-                                            .text_color(theme.colors.bg_primary)
-                                            .child("P"),
-                                    ),
-                            )
+                            .child(img(crate::LOGO_ASSET_PATH).size(px(56.0)))
                             .child(
                                 div()
                                     .flex()
