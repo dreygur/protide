@@ -5,19 +5,40 @@ description: Install Protide on macOS or Linux from a release, a package, the in
 
 # Installation
 
-Every release ships a macOS `.dmg` and Linux `.tar.gz`, `.deb`, and `.rpm` packages for `x86_64`.
-Other platforms (Windows, Linux on ARM) build from source.
-
-<Callout type="info">
-Protide is alpha software distributed unsigned. macOS Gatekeeper will need
-`System Settings → Privacy & Security → Open Anyway` the first time you launch it.
-</Callout>
+Every release ships a macOS `.dmg` for Apple Silicon and Linux `.tar.gz`, `.deb`, and `.rpm`
+packages for `x86_64`. Other platforms (Intel Macs, Windows, Linux on ARM) build from source.
 
 ## macOS
 
-Download `protide-<version>-macos.dmg` from the
+<Tabs items={['Homebrew', 'Disk image']}>
+  <Tabs.Tab>
+This installs `Protide.app` and puts `protide` on your PATH. The cask lives in the Protide
+repository, so tap it by URL. Homebrew asks you to trust a third party tap once before it
+installs from it:
+
+```bash
+brew tap dreygur/protide https://github.com/dreygur/protide
+brew trust dreygur/protide
+brew install --cask dreygur/protide/protide
+```
+
+The cask clears the quarantine flag, so the app opens without a Gatekeeper prompt.
+  </Tabs.Tab>
+  <Tabs.Tab>
+Download `protide-<tag>-macos-arm64.dmg` from the
 [latest release](https://github.com/dreygur/protide/releases/latest), open it, and drag
 **Protide** into `/Applications`.
+
+<Callout type="info">
+The `.dmg` is signed ad hoc, not notarized, so macOS quarantines it on download. First launch
+needs right click, **Open**, or:
+
+```bash
+xattr -dr com.apple.quarantine /Applications/Protide.app
+```
+</Callout>
+  </Tabs.Tab>
+</Tabs>
 
 ## Linux
 
@@ -34,11 +55,11 @@ It reads three optional environment variables: `PROTIDE_VERSION` (default `lates
 `PROTIDE_INSTALL_DIR` (default `/usr/local/bin`), and `PROTIDE_REPO`.
   </Tabs.Tab>
   <Tabs.Tab>
-Release assets are named `protide-<tag>-amd64.deb`, so with tag `v0.1.0-alpha.4`:
+Release assets are named `protide-<tag>-amd64.deb`, so with tag `v0.1.0-alpha.8`:
 
 ```bash
-curl -LO https://github.com/dreygur/protide/releases/download/v0.1.0-alpha.4/protide-v0.1.0-alpha.4-amd64.deb
-sudo apt install ./protide-v0.1.0-alpha.4-amd64.deb
+curl -LO https://github.com/dreygur/protide/releases/download/v0.1.0-alpha.8/protide-v0.1.0-alpha.8-amd64.deb
+sudo apt install ./protide-v0.1.0-alpha.8-amd64.deb
 ```
 
 The package installs `/usr/bin/protide`, the assets under `/usr/share/protide`, and a desktop
@@ -48,8 +69,8 @@ entry with icon.
 Release assets are named `protide-<tag>-x86_64.rpm`:
 
 ```bash
-curl -LO https://github.com/dreygur/protide/releases/download/v0.1.0-alpha.4/protide-v0.1.0-alpha.4-x86_64.rpm
-sudo dnf install ./protide-v0.1.0-alpha.4-x86_64.rpm
+curl -LO https://github.com/dreygur/protide/releases/download/v0.1.0-alpha.8/protide-v0.1.0-alpha.8-x86_64.rpm
+sudo dnf install ./protide-v0.1.0-alpha.8-x86_64.rpm
 ```
   </Tabs.Tab>
   <Tabs.Tab>
@@ -101,7 +122,7 @@ optional native-TLS backend that needs system packages beyond `make deps`.
 ### Run the test suite
 
 ```bash
-make test      # ~190 tests: http-parser, protide-core, protide-ui, protide-lsp, protide-mcp
+make test      # 912 tests: http-parser, protide-core, protide-ui, protide-lsp, protide-mcp
 ```
 </Steps>
 
@@ -135,5 +156,5 @@ See [MCP server](/docs/tools/mcp) for the client configuration.
 | `<config>/protide/node_id` | Stable node identity for collaboration |
 
 `<config>` is `~/Library/Application Support` on macOS and `${XDG_CONFIG_HOME:-~/.config}` on Linux.
-Requests themselves live wherever your collections are — Protide never copies them into a hidden
+Requests themselves live wherever your collections are. Protide never copies them into a hidden
 store.

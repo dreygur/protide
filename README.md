@@ -69,11 +69,17 @@ cargo install --git https://github.com/dreygur/protide protide-lsp
 
 ## Installation
 
-### Homebrew (macOS)
+Every [release](https://github.com/dreygur/protide/releases/latest) ships a macOS
+`.dmg` (Apple Silicon) and Linux `.tar.gz`, `.deb` and `.rpm` packages (`x86_64`).
+Anything else builds from source. The
+[installation guide](https://dreygur.js.org/protide/docs/getting-started/installation)
+has every option in detail.
 
-This installs `Protide.app` and puts `protide` on your PATH. Apple Silicon only
-for now. The cask lives in this repo, so tap it by URL. Homebrew asks you to
-trust a third party tap once before it installs from it:
+### macOS
+
+With Homebrew. This installs `Protide.app` and puts `protide` on your PATH. The
+cask lives in this repo, so tap it by URL. Homebrew asks you to trust a third
+party tap once before it installs from it:
 
 ```bash
 brew tap dreygur/protide https://github.com/dreygur/protide
@@ -81,46 +87,47 @@ brew trust dreygur/protide
 brew install --cask dreygur/protide/protide
 ```
 
-The cask clears the quarantine flag after install, so the app opens without
-the Gatekeeper prompt.
+The cask clears the quarantine flag, so the app opens without a Gatekeeper prompt.
+
+Or download `protide-<tag>-macos-arm64.dmg` from the release and drag **Protide**
+into `/Applications`. The `.dmg` is signed ad hoc, not notarized, so macOS
+quarantines it. First launch needs right click, **Open**, or:
+
+```bash
+xattr -dr com.apple.quarantine /Applications/Protide.app
+```
+
+### Linux
+
+Install script (downloads the release tarball into `/usr/local/bin`):
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/dreygur/protide/main/install.sh | bash
+```
+
+Or a package from the release:
+
+```bash
+sudo apt install ./protide-<tag>-amd64.deb     # Debian, Ubuntu
+sudo dnf install ./protide-<tag>-x86_64.rpm    # Fedora, RHEL
+```
 
 ### Build from source
 
 ```bash
 git clone https://github.com/dreygur/protide
 cd protide
-cargo build --release
+make deps        # Ubuntu/Debian system libraries; macOS needs only Xcode tools
+make release
 ./target/release/protide
 ```
 
-**Linux dependencies:**
+macOS only reads an app icon from a `.app` bundle, so build one to get the
+Protide icon in the Dock and Finder:
 
 ```bash
-sudo apt-get install -y \
-  libgtk-3-dev libwebkit2gtk-4.1-dev \
-  libxkbcommon-dev libxkbcommon-x11-dev \
-  libwayland-dev libx11-dev \
-  libxcb-shm0-dev libxcb-xfixes0-dev libxcb-shape0-dev \
-  libasound2-dev libfontconfig-dev libudev-dev \
-  libegl1-mesa-dev mesa-common-dev
-```
-
-**macOS app bundle:**
-
-macOS only reads an app icon from a `.app` bundle, so build one to get the Protide
-icon in the Dock and Finder:
-
-```bash
-make bundle-mac        # → target/Protide.app
+make bundle-mac        # target/Protide.app
 open target/Protide.app
-```
-
-The released `.dmg` is ad-hoc signed, not notarized (that needs a paid Apple
-Developer certificate), so macOS quarantines it on download. First launch needs
-either right-click → **Open**, or:
-
-```bash
-xattr -dr com.apple.quarantine /Applications/Protide.app
 ```
 
 ### LSP
