@@ -6,9 +6,10 @@ use crate::components::ui_kit::{AlertButtons, alert_shell, open_alert};
 use crate::panels::RequestPanel;
 use crate::theme;
 use gpui::{
-    Context, IntoElement, ParentElement, Render, ScrollHandle, SharedString, Styled, Window, div,
-    prelude::*, px,
+    App, Context, Entity, IntoElement, ParentElement, Render, ScrollHandle, SharedString, Styled,
+    Window, div, prelude::*, px,
 };
+use std::rc::Rc;
 
 const WARNING: &str = "This request runs a script you have not trusted. It may come from an \
     imported collection or a shared folder. Read it before running it.";
@@ -72,24 +73,43 @@ impl Render for ScriptView {
     }
 }
 
+/// Open the trust alert over `view`. Only a click on Run and trust calls
+/// `run`, which trusts and runs the held send. Enter, Escape and Cancel
+/// call `drop`, which cancels it: running unread code is never a reflex.
+/// After a click `drop` still answers the close, with nothing left to drop.
+fn open_trust_alert(
+    window: &mut Window,
+    cx: &mut App,
+    view: Entity<ScriptView>,
+    run: impl Fn(&mut Window, &mut App) + 'static,
+    drop: impl Fn(&mut Window, &mut App) -> bool + 'static,
+) {
+    let (run, drop) = (Rc::new(run), Rc::new(drop));
+    open_alert(window, cx, move |alert, _, cx| {
+        let run = run.clone();
+        let buttons = AlertButtons::danger("Run and trust", move |w, cx| run(w, cx));
+        let (ok, cancel) = (drop.clone(), drop.clone());
+        alert_shell(alert, "Run untrusted script?", WARNING, buttons, cx)
+            .width(640.0)
+            .child(view.clone())
+            .on_ok(move |window, cx| ok(window, cx))
+            .on_cancel(move |window, cx| cancel(window, cx))
+    });
+}
+
 impl MainWindow {
     /// Show the untrusted scripts of a send the request panel held back,
     /// with Run and trust / Cancel. Every other way of closing it, such as
-    /// Escape, cancels the send just as Cancel does.
+    /// Enter or Escape, cancels the send just as Cancel does.
     pub(super) fn open_trust_dialog(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(scripts) = self.request_panel.update(cx, |p, _| p.trust_prompt()) else {
             return;
         };
         let view = cx.new(|cx| ScriptView::new(scripts.join("\n\n"), cx));
         let panel = self.request_panel.downgrade();
-        open_alert(window, cx, move |alert, _, cx| {
-            let buttons = AlertButtons::confirm("Run and trust");
-            alert_shell(alert, "Run untrusted script?", WARNING, buttons, cx)
-                .width(640.0)
-                .child(view.clone())
-                .on_ok(RequestPanel::trust_answer(panel.clone(), true))
-                .on_cancel(RequestPanel::trust_answer(panel.clone(), false))
-        });
+        let run = RequestPanel::trust_answer(panel.clone(), true);
+        let drop = RequestPanel::trust_answer(panel, false);
+        open_trust_alert(window, cx, view, move |w, cx| _ = run(w, cx), drop);
     }
 }
 
@@ -162,6 +182,46 @@ mod tests {
         cx.simulate_keystrokes("escape");
         cx.run_until_parked();
         assert!(cx.debug_bounds("alert").is_none(), "then the alert");
+    }
+
+    // FIXED: Enter answered the trust alert's primary, so a reflex Enter
+    // after Cmd+Enter trusted and ran a script the user never read. Enter
+    // now cancels the held send; only a click on Run and trust runs it.
+    #[gpui::test]
+    async fn enter_never_trusts_a_script(cx: &mut TestAppContext) {
+        use std::cell::Cell;
+        use std::rc::Rc;
+
+        cx.update(gpui_component::init);
+        init_theme(cx);
+        let (_, cx) = cx.add_window_view(|_, _| Host);
+        let (runs, drops) = (Rc::new(Cell::new(0)), Rc::new(Cell::new(0)));
+        let open = |cx: &mut gpui::VisualTestContext| {
+            let (runs, drops) = (runs.clone(), drops.clone());
+            cx.update(|window, cx| {
+                let view = cx.new(|cx| ScriptView::new("trust();", cx));
+                let run = move |_: &mut gpui::Window, _: &mut gpui::App| runs.set(runs.get() + 1);
+                let drop = move |_: &mut gpui::Window, _: &mut gpui::App| {
+                    drops.set(drops.get() + 1);
+                    true
+                };
+                super::open_trust_alert(window, cx, view, run, drop);
+            });
+            cx.run_until_parked();
+        };
+
+        open(cx);
+        cx.simulate_keystrokes("enter");
+        cx.run_until_parked();
+        assert_eq!((runs.get(), drops.get()), (0, 1), "Enter cancels");
+        assert!(cx.debug_bounds("alert").is_none());
+
+        open(cx);
+        let ok = painted(cx, "alert-ok".to_string());
+        cx.simulate_click(ok.center(), Modifiers::none());
+        cx.run_until_parked();
+        assert_eq!(runs.get(), 1, "a click runs");
+        assert!(cx.debug_bounds("alert").is_none());
     }
 
     #[gpui::test]

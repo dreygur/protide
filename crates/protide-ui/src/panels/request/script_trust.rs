@@ -105,9 +105,9 @@ impl<E: WebSocketExecutor> RequestPanel<E> {
         }
     }
 
-    /// The trust alert's `on_ok` (`run`) or `on_cancel` answer: settle the
-    /// held back run and close. Escape reaches only `on_cancel`, so it drops
-    /// the run just as Cancel does.
+    /// A trust alert answer: settle the held back run and close. The alert
+    /// runs it (`run`) only from a click on Run and trust; Enter, Escape and
+    /// Cancel drop it.
     pub(crate) fn trust_answer(
         panel: gpui::WeakEntity<Self>,
         run: bool,

@@ -47,8 +47,9 @@ impl AlertButtons {
         }
     }
 
-    /// Cancel, then a destructive primary that clicking runs as `run`. Leave
-    /// the alert's `on_ok` unset, so Enter only closes it.
+    /// Cancel, then a destructive primary that clicking runs as `run`. Never
+    /// point the alert's `on_ok` at the action: Enter answers `on_ok`, and a
+    /// click answers it too, after `run`.
     pub fn danger(
         label: impl Into<SharedString>,
         run: impl Fn(&mut Window, &mut App) + 'static,
