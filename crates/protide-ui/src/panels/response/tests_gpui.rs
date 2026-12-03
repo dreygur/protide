@@ -248,9 +248,12 @@ mod tests {
     }
 
     // FIXED: the viewer's right click bubbled to the body, so the input's
-    // own menu and the body's Copy Response / Clear menu both opened.
+    // own menu and the body's Copy Response / Clear menu both opened. The
+    // read only wrapper stops it (pinned in `code_editor`); a real Input
+    // cannot open its native menu in a test window, so this pins the body
+    // viewer to that wrapper.
     #[gpui::test]
-    async fn a_right_click_on_the_body_viewer_leaves_the_body_menu_shut(cx: &mut TestAppContext) {
+    async fn the_body_viewer_is_the_read_only_code_viewer(cx: &mut TestAppContext) {
         init_theme(cx);
         cx.update(gpui_component::init);
         let (panel, cx) = cx.add_window_view(ResponsePanel::new);
@@ -269,22 +272,7 @@ mod tests {
             )
         });
         cx.run_until_parked();
-        let viewer = cx.debug_bounds("read-only-input").expect("the body viewer");
-        let press = gpui::MouseDownEvent {
-            position: viewer.center(),
-            button: gpui::MouseButton::Right,
-            modifiers: gpui::Modifiers::none(),
-            click_count: 1,
-            first_mouse: false,
-        };
-        // A focused input paints through a gpui_component Root, which a test
-        // window cannot hold, so focus goes before the next frame.
-        cx.update(|window, cx| {
-            window.dispatch_event(gpui::PlatformInput::MouseDown(press), cx);
-            window.blur();
-        });
-        cx.run_until_parked();
-        assert!(!menu_has(cx, "Copy Response"), "the input's own menu only");
+        assert!(cx.debug_bounds("read-only-input").is_some());
     }
 
     #[gpui::test]
@@ -431,6 +419,34 @@ mod header_selection_tests {
         assert_eq!(
             copy_from_menu(cx, "Copy").as_deref(),
             Some("connection refused")
+        );
+    }
+
+    // FIXED: the extracted value sat in a disabled input, drawn at half
+    // strength; it is selectable text at full colour now.
+    #[gpui::test]
+    async fn an_extracted_value_selects_and_copies(cx: &mut TestAppContext) {
+        let (panel, cx) = headers_panel(cx, vec![]);
+        panel.update(cx, |p, cx| {
+            let mut json = response(vec![]);
+            json.body = r#"{"user":{"id":7}}"#.to_string();
+            p.set_response(json, cx);
+            p.set_tab(4, cx);
+            p.extraction_result = Some(Ok(r#"{"id":7}"#.to_string()));
+            p.extraction_text = "{\n  \"id\": 7\n}".into();
+        });
+        cx.run_until_parked();
+        let surface = crate::panels::response::json_select::Site::ExtractValue.key(0);
+        let text = painted(cx, format!("selectable-{surface}"));
+        cx.simulate_click(text.center(), Modifiers::none());
+        cx.simulate_keystrokes("secondary-a secondary-c");
+        assert_eq!(clipboard(cx).as_deref(), Some("{\n  \"id\": 7\n}"));
+
+        cx.simulate_mouse_down(text.center(), MouseButton::Right, Modifiers::none());
+        cx.run_until_parked();
+        assert_eq!(
+            copy_from_menu(cx, "Copy").as_deref(),
+            Some("{\n  \"id\": 7\n}")
         );
     }
 

@@ -1,6 +1,6 @@
 use super::*;
 use crate::components::icons::ICON_FILE;
-use crate::components::read_only_input;
+use crate::components::read_only_code;
 use crate::components::ui_kit::empty_state;
 
 impl ResponsePanel {
@@ -19,7 +19,7 @@ impl ResponsePanel {
                 .flex_1()
                 .w_full()
                 .overflow_hidden()
-                .child(read_only_input(&self.body_viewer))
+                .child(read_only_code(&self.body_viewer))
                 .into_any_element()
         };
         div()

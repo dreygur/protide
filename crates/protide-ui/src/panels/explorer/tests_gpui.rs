@@ -505,6 +505,34 @@ async fn opening_another_request_never_drops_unsaved_edits(cx: &mut TestAppConte
     });
 }
 
+// FIXED: a session entry naming an active file but holding no draft lit the
+// file in the tree and left the request pane empty.
+#[gpui::test]
+async fn a_restored_file_without_a_draft_is_loaded(cx: &mut TestAppContext) {
+    use crate::panels::request::RequestPanel;
+    use crate::panels::response::ResponsePanel;
+
+    crate::test_support::init_theme(cx);
+    let tmp = TempDir::new("restore");
+    let a = tmp.write("a.http", "POST https://a.test/login\n");
+    let (rp, cx) = cx.add_window_view(|window, cx| {
+        let response = cx.new(|cx| ResponsePanel::new(window, cx));
+        RequestPanel::new(window, cx, response)
+    });
+    let ex = cx.new(|cx| ExplorerPanel::new(cx, WeakEntity::new_invalid()));
+    ex.update(cx, |e, cx| e.set_request_panel(rp.clone(), cx));
+    let entry = crate::session::WorkspaceEntry {
+        active_file: Some(a.clone()),
+        ..Default::default()
+    };
+    ex.update(cx, |e, cx| e.restore_workspace_session(&entry, cx));
+    cx.run_until_parked();
+    rp.read_with(cx, |p, _| {
+        assert_eq!(p.url, "https://a.test/login");
+        assert_eq!(p.loaded_location(), Some((a.clone(), 0)));
+    });
+}
+
 #[gpui::test]
 async fn a_history_url_selects_and_a_plain_click_loads_it(cx: &mut TestAppContext) {
     use crate::components::selection::surface_of;

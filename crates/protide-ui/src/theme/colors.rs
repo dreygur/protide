@@ -171,7 +171,8 @@ impl Colors {
         Self {
             bg_primary: rgb(0xffffff).into(),
             bg_secondary: rgb(0xf3f3f3).into(),
-            bg_tertiary: rgb(0xe8e8e8).into(),
+            // Inputs sit white on white, set off by their border.
+            bg_tertiary: rgb(0xffffff).into(),
             bg_elevated: rgb(0xffffff).into(),
             bg_chip: rgb(0xe8e8e8).into(),
             bg_dock: rgb(0xffffff).into(),

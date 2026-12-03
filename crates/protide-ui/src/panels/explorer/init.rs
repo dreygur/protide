@@ -116,6 +116,8 @@ impl ExplorerPanel {
                         panel.set_loaded_file(file, index, request, content, cx);
                     }
                 });
+            } else {
+                self.load_request_file(file.clone(), index, cx);
             }
         }
     }

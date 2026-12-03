@@ -104,4 +104,17 @@ impl<E: WebSocketExecutor> RequestPanel<E> {
             console.update(cx, |panel, cx| panel.log(entry, cx));
         }
     }
+
+    /// The trust alert's `on_ok` (`run`) or `on_cancel` answer: settle the
+    /// held back run and close. Escape reaches only `on_cancel`, so it drops
+    /// the run just as Cancel does.
+    pub(crate) fn trust_answer(
+        panel: gpui::WeakEntity<Self>,
+        run: bool,
+    ) -> impl Fn(&mut Window, &mut gpui::App) -> bool + 'static {
+        move |_, cx| {
+            panel.update(cx, |p, cx| p.resolve_trust(run, cx)).ok();
+            true
+        }
+    }
 }

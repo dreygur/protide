@@ -30,7 +30,7 @@ impl PresenceManager {
             .bg(theme.colors.bg_elevated)
             .border_1()
             .border_color(theme.colors.team_accent)
-            .shadow(popover_shadow())
+            .shadow(popover_shadow(theme))
             .overflow_hidden()
             .flex()
             .flex_col()

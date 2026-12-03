@@ -72,6 +72,7 @@ pub fn with_context_menu(
     ContextMenu {
         el: Some(el),
         items: Rc::new(items),
+        first: false,
     }
 }
 
@@ -91,6 +92,16 @@ pub fn with_copy_menu(
 pub struct ContextMenu {
     el: Option<Stateful<Div>>,
     items: Items,
+    first: bool,
+}
+
+impl ContextMenu {
+    /// Open before anything inside `el` sees the right press, in place of
+    /// a menu of its own, such as an input's.
+    pub fn first(mut self) -> Self {
+        self.first = true;
+        self
+    }
 }
 
 fn state(id: Option<&GlobalElementId>, window: &mut Window) -> State {
@@ -234,9 +245,16 @@ impl Element for ContextMenu {
         cx: &mut App,
     ) {
         let (state, items, hitbox) = (state(id, window), self.items.clone(), hitbox.clone());
-        // Before the child paints, so a menu nested inside answers first.
+        let first = self.first;
+        // Before the child paints, so a menu nested inside answers first,
+        // unless this one goes `first`, on the way in.
         window.on_mouse_event(move |event: &MouseDownEvent, phase, window, cx| {
-            if !phase.bubble() || event.button != MouseButton::Right || !hitbox.is_hovered(window) {
+            let ours = if first {
+                phase.capture()
+            } else {
+                phase.bubble()
+            };
+            if !ours || event.button != MouseButton::Right || !hitbox.is_hovered(window) {
                 return;
             }
             let items = items(cx);

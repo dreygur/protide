@@ -39,10 +39,14 @@
 //!   calls `begin_popup_frame()` at the top of its render.
 //! - `with_context_menu(el, items)`: a right click menu on `el` of
 //!   `menu_action(label, icon, run)` / `copy_action(label, text)` items;
-//!   `with_copy_menu(el, items)` for (label, text) Copy items.
+//!   `with_copy_menu(el, items)` for (label, text) Copy items; `.first()`
+//!   opens it before anything inside `el` sees the press.
 //!
 //! Dialogs (`dialog`):
-//! - `alert_shell(alert, title, description, cx)`: every gpui-component alert.
+//! - `open_alert(window, cx, build)` / `close_alert(window, cx)`: every
+//!   alert, centred; the window root draws `alert_layer(window, cx)` last.
+//!   Fill one with `alert_shell(alert, title, description, AlertButtons, cx)`;
+//!   `alert_button(id, label, kind, cx)` for an extra.
 //! - `modal_backdrop(cx)` + `dialog_surface(width, cx)` + `dialog_header(title,
 //!   close, cx)` + body + `dialog_footer(cx)`: framed dialogs.
 //!
@@ -70,6 +74,7 @@
 //! `focus_ring(color)`, and the inset accent bars `left_bar` (selected row,
 //! rail button), `bottom_bar` (active tab), `top_bar` (drop target).
 
+mod alert;
 mod button;
 mod chip;
 mod context_menu;
@@ -83,13 +88,14 @@ mod table;
 pub use super::ui_helpers::{
     counted, icon_btn, icon_btn_sized, tab_item, tooltip_keys, tooltip_live, tooltip_text,
 };
+pub use alert::{alert_layer, close_alert, open_alert};
 pub use button::{ButtonKind, button, checkbox};
 pub use chip::{KbdStyle, count_chip, kbd, status_dot};
 pub use context_menu::{MenuAction, copy_action, menu_action, with_context_menu, with_copy_menu};
-/// Tests measure alerts against it; the shell applies it itself.
-#[cfg(test)]
-pub use dialog::ALERT_WIDTH;
-pub use dialog::{alert_shell, dialog_footer, dialog_header, dialog_surface, modal_backdrop};
+pub use dialog::{
+    AlertButtons, alert_button, alert_shell, dialog_footer, dialog_header, dialog_surface,
+    modal_backdrop,
+};
 pub use field::{field, ghost_select, input_field, select_trigger};
 pub use menu::{
     begin_popup_frame, close_popups_on_escape, listbox_option, menu_item, menu_popup,

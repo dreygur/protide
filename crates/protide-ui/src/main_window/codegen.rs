@@ -1,5 +1,5 @@
 use super::*;
-use crate::components::read_only_input;
+use crate::components::read_only_code;
 use crate::components::ui_kit::{ButtonKind, button, icon_btn, tooltip_text};
 use crate::theme::text;
 use gpui::{
@@ -10,7 +10,7 @@ impl MainWindow {
     pub(super) fn render_codegen_panel(&mut self, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = theme::current(cx);
         let panel = self.request_panel.read(cx);
-        let editor = read_only_input(&panel.codegen_editor);
+        let editor = read_only_code(&panel.codegen_editor);
         let current_lang = panel.codegen_language;
         let width = self.codegen_panel_width;
 

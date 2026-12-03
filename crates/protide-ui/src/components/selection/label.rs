@@ -2,10 +2,14 @@
 //! painted line of its surface, the text recorded with the layouts so a
 //! copy reads what was painted and a surface that went stops copying.
 
+use std::ops::Range;
+
 use gpui::{
-    ClickEvent, Context, Div, InteractiveElement, IntoElement, MouseButton, ParentElement,
-    SharedString, Stateful, Styled, div,
+    App, ClickEvent, Context, Div, HighlightStyle, InteractiveElement, IntoElement, MouseButton,
+    ParentElement, SharedString, Stateful, Styled, div,
 };
+use gpui_component::Rope;
+use gpui_component::highlighter::SyntaxHighlighter;
 
 use super::engine::TextSelection;
 use super::host::{SelectionHost, on_press, selection_text};
@@ -28,6 +32,9 @@ pub(crate) const fn site_of(surface: usize) -> u8 {
     (surface & ((1 << SITE_BITS) - 1)) as u8
 }
 
+/// Sorted, apart byte ranges of a whole text and how each is drawn.
+type Styles = [(Range<usize>, HighlightStyle)];
+
 /// One element per line of `text`, painted as the lines of `surface`.
 pub(crate) fn line_rows(
     sel: &TextSelection,
@@ -35,15 +42,44 @@ pub(crate) fn line_rows(
     text: &str,
     colors: &Colors,
 ) -> Vec<Div> {
+    styled_rows(sel, surface, text, &[], colors)
+}
+
+/// `line_rows`, each line coloured by the part of `styles` it holds.
+fn styled_rows(
+    sel: &TextSelection,
+    surface: usize,
+    text: &str,
+    styles: &Styles,
+    colors: &Colors,
+) -> Vec<Div> {
     let lines = TextLines::new(text);
     (0..lines.line_count())
         .map(|i| {
             let paint = sel.paint(surface, i, colors);
-            paint
-                .track(div())
-                .child(paint.text(lines.line_text(i).into_owned(), 0))
+            let line = lines.line_text(i).into_owned();
+            let (start, len) = (lines.start(i), line.len());
+            let own = styles
+                .iter()
+                .filter(|(r, _)| r.end > start && r.start < start + len)
+                .map(|(r, style)| {
+                    (
+                        r.start.max(start) - start..r.end.min(start + len) - start,
+                        *style,
+                    )
+                })
+                .collect();
+            paint.track(div()).child(paint.styled(line, 0, own))
         })
         .collect()
+}
+
+/// How `lang`'s highlighter colours `text`, in the code editors' colours.
+fn code_styles(text: &str, lang: &str, cx: &App) -> Vec<(Range<usize>, HighlightStyle)> {
+    let mut highlighter = SyntaxHighlighter::new(lang);
+    highlighter.update(None, &Rope::from(text), None);
+    let theme = &gpui_component::Theme::global(cx).highlight_theme;
+    highlighter.styles(&(0..text.len()), theme)
 }
 
 /// The selection's text, when it is on `surface`.
@@ -82,9 +118,31 @@ pub(crate) fn selectable_text<V: SelectionHost>(
     text: impl Into<SharedString>,
     cx: &Context<V>,
 ) -> Stateful<Div> {
-    let text = text.into();
+    lines_on(sel, surface, text.into(), &[], cx)
+}
+
+/// `text`, code in `lang`, coloured as the code editors colour it, as
+/// surface `surface` of the host; its right click menu offers Copy.
+pub(crate) fn selectable_code<V: SelectionHost>(
+    sel: &TextSelection,
+    surface: usize,
+    text: SharedString,
+    lang: &str,
+    cx: &Context<V>,
+) -> impl IntoElement + use<V> {
+    let styles = code_styles(&text, lang, cx);
+    copy_menu(lines_on(sel, surface, text, &styles, cx), surface, cx)
+}
+
+fn lines_on<V: SelectionHost>(
+    sel: &TextSelection,
+    surface: usize,
+    text: SharedString,
+    styles: &Styles,
+    cx: &Context<V>,
+) -> Stateful<Div> {
     let theme = crate::theme::current(cx);
-    let rows = line_rows(sel, surface, &text, &theme.colors);
+    let rows = styled_rows(sel, surface, &text, styles, &theme.colors);
     let layouts = sel.layouts.clone();
     div()
         .on_children_prepainted(move |_, _, _| {

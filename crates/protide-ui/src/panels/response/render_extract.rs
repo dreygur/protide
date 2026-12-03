@@ -1,8 +1,9 @@
 use super::json_select::Site;
 use super::render_headers::copy_button;
 use super::*;
+use crate::components::code_input;
 use crate::components::icons::{ICON_ALERT, ICON_SEARCH};
-use crate::components::read_only_input;
+use crate::components::selection::selectable_code;
 use crate::components::ui_kit::{ButtonKind, button, empty_state};
 
 /// The patterns the Quick chips fill in and run.
@@ -33,17 +34,18 @@ impl ResponsePanel {
             .flex()
             .items_center()
             .gap(px(8.0))
+            .text_size(px(theme::text::BODY))
             .child(div().text_color(c.text_soft).child("JSONPath:"))
             .child(
                 div()
                     .flex_1()
                     .h(px(theme::sizes::INPUT_MD))
-                    .child(Input::new(&self.jsonpath_input)),
+                    .child(code_input(&self.jsonpath_input)),
             )
             .child(
                 button("extract-btn", ButtonKind::Primary, cx)
                     .h(px(theme::sizes::INPUT_MD))
-                    .on_click(cx.listener(|this, _, window, cx| this.run_extraction(window, cx)))
+                    .on_click(cx.listener(|this, _, _, cx| this.run_extraction(cx)))
                     .child("Extract"),
             );
 
@@ -70,7 +72,7 @@ impl ResponsePanel {
                         this.jsonpath_input.update(cx, |input, cx| {
                             input.set_value(pattern, window, cx);
                         });
-                        this.run_extraction(window, cx);
+                        this.run_extraction(cx);
                     }))
                     .child(pattern)
             }));
@@ -93,14 +95,16 @@ impl ResponsePanel {
             .into_any_element(),
         };
 
+        // Grows past the view with a long value, which the tab then scrolls.
         div()
-            .size_full()
+            .w_full()
+            .min_h_full()
             .flex()
             .flex_col()
             .gap(px(12.0))
             .child(input_row)
             .child(quick_row)
-            .child(div().w_full().flex_1().child(result))
+            .child(div().w_full().flex_1().flex().flex_col().child(result))
             .into_any_element()
     }
 
@@ -140,21 +144,31 @@ impl ResponsePanel {
                     },
                 )),
             );
+        let shown = self.extraction_text.clone();
         div()
-            .size_full()
+            .w_full()
+            .flex_1()
             .flex()
             .flex_col()
             .border_1()
             .border_color(c.border_control)
             .bg(c.bg_secondary)
-            .overflow_hidden()
             .child(head)
             .child(
                 div()
-                    .id("extract-value")
                     .flex_1()
-                    .overflow_hidden()
-                    .child(read_only_input(&self.extraction_editor)),
+                    .p(px(12.0))
+                    .font_family(theme::MONO_FONT)
+                    .text_size(px(theme::CODE_FONT_SIZE))
+                    .line_height(px(20.0))
+                    .text_color(c.text_primary)
+                    .child(selectable_code(
+                        &self.text_selection,
+                        Site::ExtractValue.key(0),
+                        shown,
+                        "json",
+                        cx,
+                    )),
             )
             .into_any_element()
     }

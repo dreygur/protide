@@ -9,6 +9,7 @@ use gpui::{
     Keystroke, ListState, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, ParentElement,
     Pixels, Point, ScrollHandle, Styled, Task, Window, canvas, div, px,
 };
+use gpui_component::dialog::CancelDialog;
 use gpui_component::input::Copy;
 
 use super::engine::TextSelection;
@@ -95,6 +96,15 @@ fn copy<V: SelectionHost>(host: &mut V, cx: &mut Context<V>) {
     match selection_text(host) {
         Some(text) => cx.write_to_clipboard(ClipboardItem::new_string(text)),
         None => cx.propagate(),
+    }
+}
+
+/// Escape: clears the selection, or with none goes on to what is around.
+fn clear_first<V: SelectionHost>(host: &mut V, cx: &mut Context<V>) {
+    if host.text_selection_mut().clear() {
+        cx.notify();
+    } else {
+        cx.propagate();
     }
 }
 
@@ -221,13 +231,9 @@ pub(crate) fn selection_root<V: SelectionHost>(sel: &TextSelection, cx: &Context
     div()
         .track_focus(&sel.focus)
         .on_action(cx.listener(|host, _: &Copy, _, cx| copy(host, cx)))
-        .on_action(cx.listener(|host: &mut V, _: &DismissOverlay, _, cx| {
-            if host.text_selection_mut().clear() {
-                cx.notify();
-            } else {
-                cx.propagate();
-            }
-        }))
+        .on_action(cx.listener(|host: &mut V, _: &DismissOverlay, _, cx| clear_first(host, cx)))
+        // In an alert Escape is the alert's Cancel: a selection goes first.
+        .on_action(cx.listener(|host: &mut V, _: &CancelDialog, _, cx| clear_first(host, cx)))
         // Only while the selection holds focus: an input inside the root
         // takes Cmd+A for its own text.
         .on_key_down(cx.listener(|host, event: &KeyDownEvent, window, cx| {

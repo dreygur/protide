@@ -105,6 +105,23 @@ async fn a_loaded_script_runs_only_after_the_user_trusts_it(cx: &mut TestAppCont
     assert!(is_trusted(SCRIPT, cx));
 }
 
+// FIXED: Escape closed the trust alert but left the send held forever. The
+// cancel sat in `on_close`, which `AlertDialog` drops for its own button
+// props; Escape and Cancel now answer through `on_cancel`.
+#[gpui::test]
+async fn escaping_the_trust_alert_drops_the_held_send(cx: &mut TestAppContext) {
+    let (panel, explorer, cx) = loaded_panel(cx, SCRIPT);
+    send(&panel, cx);
+    let on_cancel = TestPanel::trust_answer(panel.downgrade(), false);
+    let closes = cx.update(|window, cx| on_cancel(window, cx));
+    cx.run_until_parked();
+    assert!(closes);
+    panel.read_with(cx, |p, _| {
+        assert!(p.pending_trust.is_none() && !p.is_loading())
+    });
+    assert_eq!(env_var(&explorer, cx), None, "a cancelled script ran");
+}
+
 #[gpui::test]
 async fn a_connect_asks_only_about_the_pre_script(cx: &mut TestAppContext) {
     let (panel, _, cx) = loaded_panel(cx, "\n# @post-script\nlet a = 1;\n# @tests\nlet b = 2;");

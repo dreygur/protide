@@ -1,24 +1,34 @@
 //! Shadows and accent bars shared by every raised or selected surface.
 
+use crate::theme;
 use gpui::{BoxShadow, Hsla, hsla, px};
 
-fn drop_shadow(y: f32, blur: f32, alpha: f32) -> Vec<BoxShadow> {
+/// A light ground shows a shadow far more, so it casts this share of the
+/// dark theme's.
+const LIGHT_SHADOW: f32 = 0.28;
+
+fn drop_shadow(y: f32, blur: f32, alpha: f32, theme: &theme::Theme) -> Vec<BoxShadow> {
+    let alpha = if theme.is_dark {
+        alpha
+    } else {
+        alpha * LIGHT_SHADOW
+    };
     vec![BoxShadow::new(px(0.0), px(y), hsla(0.0, 0.0, 0.0, alpha)).blur_radius(px(blur))]
 }
 
 /// Menus, listboxes and popovers.
-pub fn popover_shadow() -> Vec<BoxShadow> {
-    drop_shadow(10.0, 28.0, 0.5)
+pub fn popover_shadow(theme: &theme::Theme) -> Vec<BoxShadow> {
+    drop_shadow(10.0, 28.0, 0.5, theme)
 }
 
 /// Dialogs.
-pub fn dialog_shadow() -> Vec<BoxShadow> {
-    drop_shadow(18.0, 48.0, 0.55)
+pub fn dialog_shadow(theme: &theme::Theme) -> Vec<BoxShadow> {
+    drop_shadow(18.0, 48.0, 0.55, theme)
 }
 
 /// Tooltips.
-pub fn tooltip_shadow() -> Vec<BoxShadow> {
-    drop_shadow(6.0, 16.0, 0.45)
+pub fn tooltip_shadow(theme: &theme::Theme) -> Vec<BoxShadow> {
+    drop_shadow(6.0, 16.0, 0.45, theme)
 }
 
 /// The 3px ring around a focused field, in `color` (the accent or the error colour).

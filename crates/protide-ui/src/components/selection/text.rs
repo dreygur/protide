@@ -18,6 +18,11 @@ impl<'a> TextLines<'a> {
             .collect();
         Self { text, starts }
     }
+
+    /// The byte line `line` starts at.
+    pub(super) fn start(&self, line: usize) -> usize {
+        self.starts.get(line).copied().unwrap_or(self.text.len())
+    }
 }
 
 impl SelectableLines for TextLines<'_> {

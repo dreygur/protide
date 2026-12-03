@@ -5,10 +5,12 @@
 
 use std::cell::RefCell;
 use std::collections::BTreeMap;
+use std::ops::Range;
 use std::rc::Rc;
 
 use gpui::{
     Bounds, Div, HighlightStyle, Hsla, Pixels, Point, SharedString, StyledText, TextLayout,
+    combine_highlights,
 };
 
 use crate::components::selectable_text::floor_char_boundary;
@@ -140,20 +142,28 @@ impl LinePaint {
     /// selected. The text may be cut shorter than the line, so the range is
     /// clamped to it.
     pub(crate) fn text(&self, text: impl Into<SharedString>, at: usize) -> StyledText {
+        self.styled(text, at, Vec::new())
+    }
+
+    /// `text` as `text` paints it, coloured by `styles`: sorted, apart byte
+    /// ranges of the text, such as a syntax highlighter's.
+    pub(crate) fn styled(
+        &self,
+        text: impl Into<SharedString>,
+        at: usize,
+        styles: Vec<(Range<usize>, HighlightStyle)>,
+    ) -> StyledText {
         let text = text.into();
-        let styled = match self.covered {
-            Some((s, e)) => {
-                let s = floor_char_boundary(&text, s.saturating_sub(at));
-                let e = floor_char_boundary(&text, e.saturating_sub(at));
-                let highlight = HighlightStyle {
-                    background_color: Some(self.color),
-                    ..Default::default()
-                };
-                let ranges = (s < e).then_some((s..e, highlight));
-                StyledText::new(text).with_highlights(ranges)
-            }
-            None => StyledText::new(text),
-        };
+        let selected = self.covered.and_then(|(s, e)| {
+            let s = floor_char_boundary(&text, s.saturating_sub(at));
+            let e = floor_char_boundary(&text, e.saturating_sub(at));
+            let highlight = HighlightStyle {
+                background_color: Some(self.color),
+                ..Default::default()
+            };
+            (s < e).then_some((s..e, highlight))
+        });
+        let styled = StyledText::new(text).with_highlights(combine_highlights(styles, selected));
         self.pieces.borrow_mut().push(Piece {
             at,
             layout: styled.layout().clone(),

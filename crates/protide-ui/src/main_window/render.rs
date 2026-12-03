@@ -1,13 +1,14 @@
 use super::*;
 use crate::components::selection::selection_root;
-use crate::components::ui_kit::{alert_shell, begin_popup_frame, resize_handle};
+use crate::components::ui_kit::{
+    AlertButtons, alert_layer, alert_shell, begin_popup_frame, open_alert, resize_handle,
+};
 use crate::panels::collapsed_response_strip;
 use crate::theme::sizes;
 use gpui::{
     AnyElement, App, Axis, Context, IntoElement, MouseButton, ParentElement, Render, Styled,
     Window, canvas, div, prelude::*, px, relative,
 };
-use gpui_component::WindowExt;
 
 /// The request mode whose response panel starts folded.
 const FOLDED_RESPONSE_MODE: &str = "tRPC";
@@ -24,8 +25,9 @@ impl MainWindow {
             return;
         };
         if !is_confirm {
-            window.open_alert_dialog(cx, move |alert, _, cx| {
-                alert_shell(alert, title.clone(), msg.clone(), cx)
+            open_alert(window, cx, move |alert, _, cx| {
+                let buttons = AlertButtons::ok("OK");
+                alert_shell(alert, title.clone(), msg.clone(), buttons, cx)
             });
             return;
         }
@@ -33,16 +35,15 @@ impl MainWindow {
             return;
         };
         let explorer = self.explorer.downgrade();
-        window.open_alert_dialog(cx, move |alert, _, cx| {
+        open_alert(window, cx, move |alert, _, cx| {
             let (explorer, path) = (explorer.clone(), path.clone());
-            alert_shell(alert, title.clone(), msg.clone(), cx)
-                .confirm()
-                .on_ok(move |_, _, cx| {
-                    explorer
-                        .update(cx, |panel, cx| panel.execute_delete(path.clone(), cx))
-                        .ok();
-                    true
-                })
+            let buttons = AlertButtons::confirm("OK");
+            alert_shell(alert, title.clone(), msg.clone(), buttons, cx).on_ok(move |_, cx| {
+                explorer
+                    .update(cx, |panel, cx| panel.execute_delete(path.clone(), cx))
+                    .ok();
+                true
+            })
         });
     }
 
@@ -265,8 +266,7 @@ impl Render for MainWindow {
                     .when(self.show_about, |el| {
                         el.child(self.render_about_overlay(cx))
                     })
-                    // Without this layer open_alert_dialog registers a dialog that never draws.
-                    .children(gpui_component::Root::render_dialog_layer(window, cx)),
+                    .children(alert_layer(window, cx)),
             )
     }
 }

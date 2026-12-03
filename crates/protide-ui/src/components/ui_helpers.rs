@@ -2,10 +2,8 @@ use crate::components::icons::{ICON_LG, icon};
 use crate::components::ui_kit::{ButtonKind, KbdStyle, bottom_bar, button, kbd, tooltip_shadow};
 use crate::theme::{self, sizes, text};
 use gpui::prelude::*;
-use gpui::{
-    App, AppContext, Div, ElementId, Entity, MouseButton, SharedString, Stateful, Window, div, px,
-};
-use gpui_component::input::{Escape, Input, InputState};
+use gpui::{App, AppContext, Div, ElementId, Entity, SharedString, Stateful, Window, div, px};
+use gpui_component::input::{Input, InputState};
 
 /// 28px icon only button: a 16px icon in the secondary text colour that
 /// turns primary on a hover ground. Caller adds `.on_click()` and labels it
@@ -87,29 +85,6 @@ pub fn code_input(state: &Entity<InputState>) -> Input {
         .text_size(px(theme::CODE_FONT_SIZE))
 }
 
-/// A read only viewer of `state`. A disabled input drops the I-beam and
-/// lets Escape pass its selection by, so both come back here. Its right
-/// click opens the input's own menu, which offers Copy, and goes no
-/// further so no menu around it opens too.
-pub fn read_only_input(state: &Entity<InputState>) -> Div {
-    let escaped = state.clone();
-    div()
-        .debug_selector(|| "read-only-input".to_string())
-        .size_full()
-        .cursor_text()
-        .on_mouse_down(MouseButton::Right, |_, _, cx| cx.stop_propagation())
-        .on_action(move |_: &Escape, window, cx| {
-            escaped.update(cx, |state, cx| {
-                if state.selected_range().is_empty() {
-                    cx.propagate();
-                } else {
-                    state.unselect(window, cx);
-                }
-            });
-        })
-        .child(code_input(state).disabled(true).appearance(false).h_full())
-}
-
 /// Tooltip view: 28px, the label and, when the action has a shortcut, its
 /// kbd chips. The text is read on every render, so a tooltip still open
 /// after a click shows what the click changed.
@@ -130,7 +105,7 @@ impl gpui::Render for TooltipText {
             .bg(c.bg_chip)
             .border_1()
             .border_color(c.border_control)
-            .shadow(tooltip_shadow())
+            .shadow(tooltip_shadow(&theme::current(cx)))
             .text_size(px(text::BODY))
             .text_color(c.text_primary)
             .whitespace_nowrap()

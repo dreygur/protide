@@ -18,7 +18,7 @@ use crate::components::icons::{
 use crate::components::json_tree::ROW_FONT;
 use crate::components::selection::TextSelection;
 use crate::theme;
-use gpui_component::input::{Input, InputState};
+use gpui_component::input::InputState;
 use log::{debug, warn};
 use protide_core::chaining;
 use protide_core::scripting::results::TestResult;
@@ -95,8 +95,8 @@ pub struct ResponsePanel {
     pub(super) jsonpath_input: Entity<InputState>,
     /// Result of JSONPath extraction
     pub(super) extraction_result: Option<Result<String, String>>,
-    /// Read-only editor for displaying extracted value with syntax highlighting
-    pub(super) extraction_editor: Entity<InputState>,
+    /// The extracted value as shown: JSON pretty printed.
+    pub(super) extraction_text: SharedString,
     /// Column widths for resizable tables
     pub(super) resp_header_col1_w: f32, // response headers: NAME column
     pub(super) cookie_col1_w: f32, // cookies: NAME column
@@ -113,9 +113,12 @@ impl gpui::EventEmitter<ResponseEvent> for ResponsePanel {}
 
 impl ResponsePanel {
     pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let body_viewer = cx.new(|cx| InputState::new(window, cx).code_editor(""));
+        let body_viewer = cx.new(|cx| {
+            InputState::new(window, cx)
+                .code_editor("")
+                .replaceable(false)
+        });
         let jsonpath_input = cx.new(|cx| InputState::new(window, cx));
-        let extraction_editor = cx.new(|cx| InputState::new(window, cx).multi_line(true));
         Self {
             active_tab: 0,
             response: None,
@@ -140,7 +143,7 @@ impl ResponsePanel {
             test_results: Vec::new(),
             jsonpath_input,
             extraction_result: None,
-            extraction_editor,
+            extraction_text: SharedString::default(),
             resp_header_col1_w: 180.0,
             cookie_col1_w: 150.0,
             cookie_col3_w: 100.0,

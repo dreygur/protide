@@ -9,6 +9,7 @@ use super::{
 use crate::components::FormatCode;
 use crate::components::ui_kit::close_popups_on_escape;
 use gpui::KeyBinding;
+use gpui_component::dialog::CancelDialog;
 
 pub(crate) const SEND_KEYS: &str = "secondary-enter";
 pub(super) const SAVE_KEYS: &str = "secondary-s";
@@ -59,6 +60,9 @@ pub fn register_keybindings(cx: &mut gpui::App) {
         KeyBinding::new(DISMISS_KEYS, DismissOverlay, None),
         KeyBinding::new(QUIT_KEYS, Quit, None),
         KeyBinding::new(FORMAT_KEYS, FormatCode, None),
+        // A binding with no context ties with the focused alert's own at its
+        // depth, and the later one wins: bind the alert's Escape after ours.
+        KeyBinding::new(DISMISS_KEYS, CancelDialog, Some("Dialog")),
     ]);
     close_popups_on_escape(cx);
 }
@@ -84,6 +88,26 @@ mod tests {
     fn plain_keys_are_capitalised() {
         assert_eq!(shortcut_label("f1"), "F1");
         assert_eq!(shortcut_label("escape"), "Escape");
+    }
+
+    // FIXED: the global Escape (no context) tied with an alert's own Escape
+    // at the focused alert's depth and, bound later, won: Escape never
+    // closed an alert such as Confirm Delete or Unsaved changes.
+    #[gpui::test]
+    fn escape_in_an_alert_cancels_the_alert(cx: &mut gpui::TestAppContext) {
+        use gpui::{Action, KeyContext, Keystroke};
+        cx.update(|cx| {
+            gpui_component::init(cx);
+            super::register_keybindings(cx);
+            let stack = ["MainWindow", "Dialog"].map(|c| KeyContext::parse(c).unwrap());
+            let escape = [Keystroke::parse("escape").unwrap()];
+            let (bindings, _) = cx
+                .key_bindings()
+                .borrow()
+                .bindings_for_input(&escape, &stack);
+            let action = bindings.first().expect("Escape is bound").action();
+            assert_eq!(action.name(), gpui_component::dialog::CancelDialog.name());
+        });
     }
 
     #[test]

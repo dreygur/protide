@@ -32,13 +32,14 @@ pub(super) enum Site {
     TestExpected,
     TestActual,
     ExtractError,
+    ExtractValue,
     /// The status row's short form of a request error.
     ErrorSummary,
 }
 
 impl Site {
     /// Every site, in key order.
-    const ALL: [Site; 14] = [
+    const ALL: [Site; 15] = [
         Site::Json,
         Site::Headers,
         Site::Error,
@@ -52,6 +53,7 @@ impl Site {
         Site::TestExpected,
         Site::TestActual,
         Site::ExtractError,
+        Site::ExtractValue,
         Site::ErrorSummary,
     ];
 
@@ -70,7 +72,7 @@ impl Site {
                 Some(COOKIES_TAB)
             }
             Site::TestName | Site::TestExpected | Site::TestActual => Some(TESTS_TAB),
-            Site::ExtractError => Some(EXTRACT_TAB),
+            Site::ExtractError | Site::ExtractValue => Some(EXTRACT_TAB),
         }
     }
 }

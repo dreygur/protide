@@ -17,8 +17,8 @@ pub mod ui_kit;
 pub mod word_select;
 
 pub use action_row::ActionRow;
-pub use code_editor::{FormatCode, code_editor};
-pub use ui_helpers::{code_input, icon_btn, read_only_input, tab_item, toolbar_btn, tooltip_text};
+pub use code_editor::{FormatCode, code_editor, read_only_code};
+pub use ui_helpers::{code_input, icon_btn, tab_item, toolbar_btn, tooltip_text};
 
 pub use text_view::{render_text_view_with_max, render_text_view_with_max_scrolled};
 pub use word_select::{find_word_end, find_word_start};

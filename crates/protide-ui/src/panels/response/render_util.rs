@@ -3,7 +3,7 @@ use crate::components::ui_kit::resize_handle;
 use gpui::Axis;
 
 impl ResponsePanel {
-    pub(super) fn run_extraction(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn run_extraction(&mut self, cx: &mut Context<Self>) {
         let Some(response) = &self.response else {
             return;
         };
@@ -28,10 +28,7 @@ impl ResponsePanel {
             } else {
                 value.clone()
             };
-            self.extraction_editor.update(cx, |s, cx| {
-                s.set_value(&content, window, cx);
-                s.set_highlighter("json", cx);
-            });
+            self.extraction_text = content.into();
         }
         self.extraction_result = Some(result);
         cx.notify();

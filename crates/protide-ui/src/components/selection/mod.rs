@@ -13,8 +13,8 @@ mod text;
 pub(crate) use engine::TextSelection;
 pub(crate) use host::{Scroller, SelectionHost, on_press, selection_root, selection_text};
 pub(crate) use label::{
-    copy_menu, line_rows, plain_click, selectable, selectable_text, selected_on, site_of,
-    surface_of,
+    copy_menu, line_rows, plain_click, selectable, selectable_code, selectable_text, selected_on,
+    site_of, surface_of,
 };
 pub(crate) use layouts::LinePaint;
 pub(crate) use model::{Pos, SelectableLines};

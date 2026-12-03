@@ -60,7 +60,7 @@ pub fn menu_surface(cx: &impl AppContext) -> Div {
         .bg(c.bg_elevated)
         .border_1()
         .border_color(c.border_control)
-        .shadow(popover_shadow())
+        .shadow(popover_shadow(&theme::current(cx)))
 }
 
 /// A 28px menu item. Caller adds an optional 14px icon, the label, an

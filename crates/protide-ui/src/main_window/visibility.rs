@@ -1,10 +1,9 @@
 use super::{DockTab, MainWindow, SidebarView};
-use crate::components::ui_kit::alert_shell;
+use crate::components::ui_kit::{
+    AlertButtons, ButtonKind, alert_button, alert_shell, close_alert, open_alert,
+};
 use crate::panels::ExplorerAction;
-use gpui::{Context, ParentElement, Window};
-use gpui_component::WindowExt;
-use gpui_component::button::{Button, ButtonVariants};
-use gpui_component::dialog::DialogFooter;
+use gpui::{Context, StatefulInteractiveElement, Window};
 use std::cell::RefCell;
 use std::path::PathBuf;
 use std::rc::Rc;
@@ -99,11 +98,11 @@ impl MainWindow {
         let load = Rc::new(RefCell::new(Some(load)));
         let explorer = self.explorer.downgrade();
         let request_panel = self.request_panel.downgrade();
-        window.open_alert_dialog(cx, move |alert, _, cx| {
+        open_alert(window, cx, move |alert, _, cx| {
             let switch = {
                 let (explorer, request_panel, load) =
                     (explorer.clone(), request_panel.clone(), load.clone());
-                move |save: bool, window: &mut Window, cx: &mut gpui::App| {
+                move |save: bool, cx: &mut gpui::App| {
                     let saved = !save
                         || request_panel
                             .update(cx, |p, cx| p.save_request(cx))
@@ -111,36 +110,28 @@ impl MainWindow {
                     if saved && let Some(load) = load.borrow_mut().take() {
                         explorer.update(cx, |e, cx| load(e, cx)).ok();
                     }
-                    window.close_dialog(cx);
                 }
             };
             let discard = switch.clone();
+            let buttons = AlertButtons::confirm("Save").extra(
+                alert_button("discard-discard", "Discard", ButtonKind::Danger, cx).on_click(
+                    move |_, window, cx| {
+                        discard(false, cx);
+                        close_alert(window, cx);
+                    },
+                ),
+            );
             alert_shell(
                 alert,
                 "Unsaved changes",
                 "The open request has unsaved changes.",
+                buttons,
                 cx,
             )
-            .footer(
-                DialogFooter::new()
-                    .child(
-                        Button::new("discard-cancel")
-                            .label("Cancel")
-                            .on_click(|_, window, cx| window.close_dialog(cx)),
-                    )
-                    .child(
-                        Button::new("discard-discard")
-                            .label("Discard")
-                            .danger()
-                            .on_click(move |_, window, cx| discard(false, window, cx)),
-                    )
-                    .child(
-                        Button::new("discard-save")
-                            .label("Save")
-                            .primary()
-                            .on_click(move |_, window, cx| switch(true, window, cx)),
-                    ),
-            )
+            .on_ok(move |_, cx| {
+                switch(true, cx);
+                true
+            })
         });
     }
 

@@ -76,6 +76,7 @@ impl<E: WebSocketExecutor> RequestPanel<E> {
                 .multi_line(true)
                 .code_editor("json")
                 .line_number(true)
+                .replaceable(false)
         });
         let trpc_pg_add_input = cx.new(|cx| InputState::new(window, cx).placeholder("router.name"));
         let trpc_pg_import_url_input =
@@ -95,6 +96,7 @@ impl<E: WebSocketExecutor> RequestPanel<E> {
             InputState::new(window, cx)
                 .code_editor("sh")
                 .line_number(true)
+                .replaceable(false)
         });
         let import_editor = cx.new(|cx| InputState::new(window, cx).multi_line(true));
         Self {

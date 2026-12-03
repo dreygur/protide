@@ -1,49 +1,75 @@
 use super::MainWindow;
-use crate::components::read_only_input;
-use crate::components::ui_kit::alert_shell;
+use crate::components::selection::{
+    Scroller, SelectionHost, TextSelection, selectable, selection_root,
+};
+use crate::components::ui_kit::{AlertButtons, alert_shell, open_alert};
+use crate::panels::RequestPanel;
 use crate::theme;
 use gpui::{
-    App, Context, Div, Entity, ParentElement, Stateful, Styled, Window, div, prelude::*, px,
+    Context, IntoElement, ParentElement, Render, ScrollHandle, SharedString, Styled, Window, div,
+    prelude::*, px,
 };
-use gpui_component::button::{Button, ButtonVariants};
-use gpui_component::dialog::DialogFooter;
-use gpui_component::input::InputState;
-use gpui_component::{Size, WindowExt};
 
 const WARNING: &str = "This request runs a script you have not trusted. It may come from an \
     imported collection or a shared folder. Read it before running it.";
 /// The tallest the script box grows before its script scrolls.
 const SCRIPT_MAX_H: f32 = 320.0;
-const SCRIPT_PAD: f32 = 8.0;
-/// The line height gpui_component's `Input` sets, in rems; the constant is
-/// private there.
-const INPUT_LINE_REMS: f32 = 1.25;
+/// The script's one text surface.
+const SCRIPT: usize = 0;
 
-/// How many lines fit in the script box at its tallest.
-fn script_rows(window: &Window) -> usize {
-    let chrome = 2.0 * (SCRIPT_PAD + f32::from(Size::default().input_py()));
-    let line = f32::from(window.rem_size()) * INPUT_LINE_REMS;
-    ((SCRIPT_MAX_H - chrome) / line).floor().max(1.0) as usize
+/// The scripts, read only and selectable, in a box that fits them up to
+/// `SCRIPT_MAX_H` and scrolls past it.
+pub(super) struct ScriptView {
+    text: SharedString,
+    selection: TextSelection,
+    scroll: ScrollHandle,
 }
 
-/// The script, read only. Auto grow rather than code editor mode, since
-/// only auto grow fits its height to the text. `set_value` rather than
-/// `default_value`, which leaves the row count at its minimum.
-fn script_viewer(text: String, window: &mut Window, cx: &mut Context<InputState>) -> InputState {
-    let mut state = InputState::new(window, cx).auto_grow(1, script_rows(window));
-    state.set_value(text, window, cx);
-    state
+impl ScriptView {
+    pub(super) fn new(text: impl Into<SharedString>, cx: &mut Context<Self>) -> Self {
+        Self {
+            text: text.into(),
+            selection: TextSelection::new(Some(SCRIPT), cx),
+            scroll: ScrollHandle::new(),
+        }
+    }
 }
 
-/// The box holding the script, which `viewer` shows read only.
-fn script_box(viewer: &Entity<InputState>, cx: &App) -> Stateful<Div> {
-    div()
-        .id("untrusted-script")
-        .debug_selector(|| "untrusted-script".to_string())
-        .w_full()
-        .p(px(SCRIPT_PAD))
-        .bg(theme::current(cx).colors.bg_secondary)
-        .child(read_only_input(viewer))
+impl SelectionHost for ScriptView {
+    fn text_selection(&self) -> &TextSelection {
+        &self.selection
+    }
+
+    fn text_selection_mut(&mut self) -> &mut TextSelection {
+        &mut self.selection
+    }
+
+    fn scroller(&self, _surface: usize) -> Scroller {
+        Scroller::Div(self.scroll.clone())
+    }
+}
+
+impl Render for ScriptView {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let c = theme::current(cx).colors;
+        selection_root(&self.selection, cx).w_full().child(
+            div()
+                .id("untrusted-script")
+                .debug_selector(|| "untrusted-script".to_string())
+                .w_full()
+                .max_h(px(SCRIPT_MAX_H))
+                .overflow_scroll()
+                .track_scroll(&self.scroll)
+                .px(px(8.0))
+                .py(px(4.0))
+                .bg(c.bg_secondary)
+                .font_family(theme::MONO_FONT)
+                .text_size(px(theme::CODE_FONT_SIZE))
+                .line_height(px(20.0))
+                .text_color(c.text_primary)
+                .child(selectable(&self.selection, SCRIPT, self.text.clone(), cx)),
+        )
+    }
 }
 
 impl MainWindow {
@@ -54,66 +80,31 @@ impl MainWindow {
         let Some(scripts) = self.request_panel.update(cx, |p, _| p.trust_prompt()) else {
             return;
         };
-        let text = scripts.join("\n\n");
-        let viewer = cx.new(|cx| script_viewer(text, window, cx));
+        let view = cx.new(|cx| ScriptView::new(scripts.join("\n\n"), cx));
         let panel = self.request_panel.downgrade();
-        window.open_alert_dialog(cx, move |alert, _, cx| {
-            let (run, weak) = (panel.clone(), panel.clone());
-            let cancel = move |cx: &mut App| {
-                weak.update(cx, |p, cx| p.resolve_trust(false, cx)).ok();
-            };
-            let on_close = cancel.clone();
-            alert_shell(alert, "Run untrusted script?", WARNING, cx)
-                .on_close(move |_, _, cx| on_close(cx))
-                .width(px(640.0))
-                .child(script_box(&viewer, cx))
-                .footer(
-                    DialogFooter::new()
-                        .child(Button::new("trust-cancel").label("Cancel").on_click(
-                            move |_, window, cx| {
-                                cancel(cx);
-                                window.close_dialog(cx);
-                            },
-                        ))
-                        .child(
-                            Button::new("trust-run")
-                                .label("Run and trust")
-                                .primary()
-                                .on_click(move |_, window, cx| {
-                                    run.update(cx, |p, cx| p.resolve_trust(true, cx)).ok();
-                                    window.close_dialog(cx);
-                                }),
-                        ),
-                )
+        open_alert(window, cx, move |alert, _, cx| {
+            let buttons = AlertButtons::confirm("Run and trust");
+            alert_shell(alert, "Run untrusted script?", WARNING, buttons, cx)
+                .width(640.0)
+                .child(view.clone())
+                .on_ok(RequestPanel::trust_answer(panel.clone(), true))
+                .on_cancel(RequestPanel::trust_answer(panel.clone(), false))
         });
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use gpui::{
-        AppContext, Context, Entity, IntoElement, ParentElement, Pixels, Render, Styled,
-        TestAppContext, Window, div, px,
-    };
-    use gpui_component::input::InputState;
+    use gpui::{AppContext, Modifiers, ParentElement, Pixels, TestAppContext, px};
 
-    use super::script_box;
-    use crate::test_support::{init_theme, painted};
-
-    struct MockDialog(Entity<InputState>);
-
-    impl Render for MockDialog {
-        fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-            div().w(px(640.0)).child(script_box(&self.0, cx))
-        }
-    }
+    use super::ScriptView;
+    use crate::components::ui_kit::{AlertButtons, alert_layer, alert_shell, open_alert};
+    use crate::test_support::{bind_text_keys, init_theme, painted};
 
     fn box_height(cx: &mut TestAppContext, lines: usize) -> Pixels {
         init_theme(cx);
         let text = vec!["run();"; lines].join("\n");
-        let (_, cx) = cx.add_window_view(|window, cx| {
-            MockDialog(cx.new(|cx| super::script_viewer(text, window, cx)))
-        });
+        let (_, cx) = cx.add_window_view(|_, cx| ScriptView::new(text, cx));
         cx.run_until_parked();
         painted(cx, "untrusted-script".to_string()).size.height
     }
@@ -124,6 +115,53 @@ mod tests {
     async fn a_short_script_box_shrinks_to_fit(cx: &mut TestAppContext) {
         let height = box_height(cx, 2);
         assert!(height < px(100.0), "two lines fit in {height:?}");
+    }
+
+    struct Host;
+
+    impl gpui::Render for Host {
+        fn render(
+            &mut self,
+            window: &mut gpui::Window,
+            cx: &mut gpui::Context<Self>,
+        ) -> impl gpui::IntoElement {
+            use gpui::Styled;
+            gpui::div().size_full().children(alert_layer(window, cx))
+        }
+    }
+
+    // FIXED: the script sat in a disabled input, drawn at half strength. As
+    // selectable text it copies, and Escape clears a selection before it
+    // cancels the alert.
+    #[gpui::test]
+    async fn the_script_copies_and_escape_clears_before_cancelling(cx: &mut TestAppContext) {
+        cx.update(gpui_component::init);
+        init_theme(cx);
+        bind_text_keys(cx);
+        let (_, cx) = cx.add_window_view(|_, _| Host);
+        cx.update(|window, cx| {
+            let view = cx.new(|cx| ScriptView::new("trust();", cx));
+            open_alert(window, cx, move |alert, _, cx| {
+                let buttons = AlertButtons::confirm("Run and trust");
+                alert_shell(alert, "Run?", "", buttons, cx).child(view.clone())
+            })
+        });
+        cx.run_until_parked();
+        let script = painted(cx, "untrusted-script".to_string());
+        cx.simulate_click(script.center(), Modifiers::none());
+        cx.simulate_keystrokes("secondary-a secondary-c");
+        let copied = cx.read_from_clipboard().and_then(|c| c.text());
+        assert_eq!(copied.as_deref(), Some("trust();"));
+
+        cx.simulate_keystrokes("escape");
+        cx.run_until_parked();
+        assert!(
+            cx.debug_bounds("alert").is_some(),
+            "the selection went first"
+        );
+        cx.simulate_keystrokes("escape");
+        cx.run_until_parked();
+        assert!(cx.debug_bounds("alert").is_none(), "then the alert");
     }
 
     #[gpui::test]

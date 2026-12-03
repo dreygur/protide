@@ -1,13 +1,13 @@
 use super::shortcuts::*;
 use super::*;
 use crate::components::ui_kit::{
-    ButtonKind, KbdStyle, button, dialog_footer, dialog_header, dialog_surface, icon_btn, kbd,
-    modal_backdrop, tooltip_text,
+    ButtonKind, KbdStyle, button, dialog_footer, dialog_header, dialog_surface, icon_btn_sized,
+    kbd, modal_backdrop, tooltip_text,
 };
 use crate::theme::{sizes, text};
 use gpui::{
     AnyElement, Context, Div, FontWeight, IntoElement, MouseButton, ParentElement, Styled, div,
-    img, prelude::*, px,
+    img, prelude::*, px, relative,
 };
 
 /// Every shortcut the Keyboard Shortcuts dialog lists: group, binding, action.
@@ -46,7 +46,7 @@ impl MainWindow {
                 cx.notify();
             }),
         );
-        let close_btn = icon_btn(id, ICON_CLOSE, cx)
+        let close_btn = icon_btn_sized(id, ICON_CLOSE, ICON_SM, cx)
             .tooltip(tooltip_text("Close"))
             .on_click(cx.listener(move |this, _, _, cx| {
                 close(this);
@@ -124,9 +124,11 @@ impl MainWindow {
             |this| this.show_about = false,
             cx,
         );
+        // Lines set tight, 1.2 times their size, as the board stacks them.
         let line = |size: f32, color, weight, label: AnyElement| {
             div()
                 .text_size(px(size))
+                .line_height(relative(1.2))
                 .text_color(color)
                 .font_weight(weight)
                 .child(label)

@@ -192,7 +192,27 @@ fn install(theme: Theme, cx: &mut App) {
         k.button_foreground,
     ) = (fg, fg, fg);
     t.tokens = gpui_component::ThemeTokens::from(&t.colors);
+    let mut highlight = (*t.highlight_theme).clone();
+    highlight.style.syntax = editor_syntax(c);
+    t.highlight_theme = std::sync::Arc::new(highlight);
     cx.set_global(theme);
+}
+
+/// Code editors colour JSON tokens as the JSON tree does, in both modes.
+fn editor_syntax(c: &Colors) -> gpui_component::highlighter::SyntaxColors {
+    let style = |color: gpui::Hsla| serde_json::json!({ "color": color });
+    serde_json::from_value(serde_json::json!({
+        "property": style(c.info),
+        "string": style(c.success),
+        "number": style(c.method_put),
+        "boolean": style(c.method_patch),
+        "constant": style(c.text_secondary),
+        "comment": style(c.text_muted),
+        "punctuation": style(c.text_secondary),
+        "punctuation.bracket": style(c.text_secondary),
+        "punctuation.delimiter": style(c.text_secondary),
+    }))
+    .expect("syntax colours deserialize")
 }
 
 /// Initialize theme based on the persisted user preference (defaulting to
@@ -269,6 +289,16 @@ mod tests {
             ("GraphQL", c.protocol_graphql),
         ] {
             assert_eq!(theme.method_color(label), colour, "{label}");
+        }
+    }
+
+    // FIXED: light code editors kept gpui_component's own syntax palette,
+    // unlike the JSON tree beside them.
+    #[test]
+    fn editor_keys_take_the_json_tree_key_colour() {
+        for theme in [Theme::dark(), Theme::light()] {
+            let key = editor_syntax(&theme.colors).style("property");
+            assert_eq!(key.and_then(|s| s.color), Some(theme.colors.info));
         }
     }
 

@@ -188,6 +188,9 @@ impl MainWindow {
 
         let join_input =
             cx.new(|cx| InputState::new(window, cx).placeholder("amber otter river tiger 482"));
+        // Shortcuts answer from the first keystroke, before any click.
+        let focus = cx.focus_handle();
+        window.focus(&focus, cx);
 
         let panel_subs = [
             cx.subscribe(&explorer, |this, _, event: &ExplorerEvent, cx| {
@@ -251,7 +254,7 @@ impl MainWindow {
             pending_switch: None,
             show_help: false,
             show_about: false,
-            focus: cx.focus_handle(),
+            focus,
             selection: crate::components::selection::TextSelection::new(None, cx),
             open_menu: None,
             _quit_sub: quit_sub,
@@ -340,6 +343,24 @@ mod tests {
         cx.update(|window, app| window.focus(&focus_handle, app));
         cx.run_until_parked();
         (window, cx)
+    }
+
+    // FIXED: nothing held focus at launch, so Cmd+Enter and every other
+    // shortcut did nothing until the first click in the window.
+    #[gpui::test]
+    fn the_window_takes_focus_when_it_opens(cx: &mut TestAppContext) {
+        crate::test_support::init_theme(cx);
+        cx.update(|cx| cx.set_global(crate::panels::RequestHistory::new()));
+        let (window, cx) = cx.add_window_view(|window, cx| {
+            MainWindow::build(
+                window,
+                cx,
+                std::rc::Rc::new(|_| SyncEngine::new(Default::default())),
+            )
+        });
+        cx.run_until_parked();
+        let focused = cx.update(|w, app| window.read(app).focus.is_focused(w));
+        assert!(focused, "the main window holds focus");
     }
 
     fn click(cx: &mut VisualTestContext, selector: &str) {

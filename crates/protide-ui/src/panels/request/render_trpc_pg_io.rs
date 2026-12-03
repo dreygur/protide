@@ -5,7 +5,7 @@ use super::render_trpc_pg_row::{kind_badge, kind_letter};
 use super::select::{PG_ELAPSED, PG_KIND, PG_NAME, PG_STATUS};
 use crate::components::icons::{ICON_COPY, ICON_LOADER, ICON_PLAY, ICON_SM, icon};
 use crate::components::ui_kit::{ButtonKind, button, tooltip_text};
-use crate::components::{code_editor, read_only_input};
+use crate::components::{code_editor, read_only_code};
 use crate::theme::{self, MONO_FONT, sizes, text};
 use gpui::{
     AppContext, Context, Div, FontWeight, IntoElement, ParentElement, Styled, div, prelude::*, px,
@@ -183,7 +183,7 @@ impl<E: WebSocketExecutor> RequestPanel<E> {
                     .flex_1()
                     .w_full()
                     .overflow_hidden()
-                    .child(read_only_input(&self.trpc_pg_result_viewer)),
+                    .child(read_only_code(&self.trpc_pg_result_viewer)),
             )
             .into_any_element()
     }
