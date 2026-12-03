@@ -1,6 +1,7 @@
 //! GraphQL, gRPC and tRPC: the fields, counts and results each mode shows.
 
 use gpui::{AppContext as _, Entity, TestAppContext, VisualTestContext};
+use protide_core::execution::CANCELLED;
 use protide_core::execution::ws::TungsteniteExecutor;
 
 use crate::panels::request::{GqlSchemaType, GraphqlSchemaState, RequestPanel};
@@ -160,6 +161,32 @@ async fn a_trpc_result_lands_in_the_playground_and_the_response_panel(cx: &mut T
         assert_eq!(p.trpc_pg_response.as_deref(), Some(r#"{"id":42}"#));
         let summary = p.response_panel.read(cx).last_response_summary();
         assert_eq!(summary.map(|(status, ..)| status), Some(200));
-        assert!(!p.loading && !p.trpc_pg_loading);
+        assert!(!p.is_loading() && !p.trpc_pg_loading);
+    });
+}
+
+/// Cancel puts the panel back to idle at once, and the cancelled request's
+/// result, arriving late, never reaches the response panel.
+#[gpui::test]
+async fn a_result_arriving_after_cancel_is_dropped(cx: &mut TestAppContext) {
+    let (p, cx) = panel(cx);
+    p.update(cx, |p, cx| {
+        p.set_request_mode(RequestMode::Trpc, cx);
+        p.trpc_pg_loading = true;
+        let token = p.begin_request(cx);
+        assert!(p.is_loading());
+        p.cancel(cx);
+        let late = Ok(("{}".into(), std::time::Duration::ZERO, 200));
+        p.finish_request(&token, late, TestPanel::apply_trpc_result, cx);
+    });
+    cx.run_until_parked();
+
+    p.read_with(cx, |p, cx| {
+        assert!(!p.is_loading() && !p.trpc_pg_loading);
+        assert_eq!(p.trpc_pg_status, None);
+        let response = p.response_panel.read(cx);
+        assert!(response.last_response_summary().is_none());
+        assert_eq!(response.last_error(), Some(CANCELLED));
+        assert!(!response.is_loading());
     });
 }

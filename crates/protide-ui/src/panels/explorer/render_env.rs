@@ -1,333 +1,204 @@
+use super::render::aside_header;
 use super::*;
-use gpui::{Context, IntoElement, MouseButton, ParentElement, SharedString, Styled, div, px};
+use crate::components::ui_kit::{count_chip, counted, icon_btn_sized, status_dot};
+use crate::theme::{sizes, text};
+use gpui::{
+    Context, Div, FontWeight, IntoElement, MouseButton, ParentElement, SharedString, Stateful,
+    Styled, div, px,
+};
+
+/// Side of the environment dot.
+pub(super) const ENV_DOT: f32 = 6.0;
+
+/// Where an environment row is drawn, which sets its spacing and marks.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum EnvRowPlace {
+    /// The Environments view: "N vars" in a chip, a 24px edit button.
+    View,
+    /// The title bar picker's menu: plain "N vars", a faint 20px edit button.
+    Menu,
+}
 
 impl ExplorerPanel {
-    pub(super) fn render_environment_section(
-        &mut self,
-        cx: &mut Context<Self>,
-    ) -> impl IntoElement {
+    /// The Environments view: the list, then the create form or the active
+    /// environment's editor, then the `{{var}}` hint.
+    pub(super) fn render_environments_view(&mut self, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = theme::current(cx);
-        let active_env_name = self
-            .env_state
-            .active()
-            .map(|e| e.name.clone())
-            .unwrap_or_else(|| "No Environment".to_string());
-        let env_dropdown_open = self.env_dropdown_open;
-        let env_editor_open = self.env_editor_open;
-        let has_active_env = self.env_state.active_index.is_some();
-        let var_count = self
-            .env_state
-            .active()
-            .map(|e| e.variables.len())
-            .unwrap_or(0);
+        let body = if self.show_new_env_input {
+            self.render_new_env_form(cx).into_any_element()
+        } else if self.env_state.active_index.is_some() {
+            self.render_env_editor(cx).into_any_element()
+        } else {
+            self.render_env_no_selection_hint(cx).into_any_element()
+        };
 
         div()
-            .w_full()
+            .size_full()
             .flex()
             .flex_col()
-            .border_t_1()
-            .border_color(theme.colors.border)
-            .bg(theme.colors.bg_tertiary.opacity(0.3))
+            .child(aside_header(cx).child(SidebarView::Environments.label()))
             .child(
                 div()
-                    .h(px(32.0))
+                    .id("env-editor")
+                    .flex_1()
+                    .min_h(px(0.0))
                     .w_full()
-                    .flex()
-                    .items_center()
-                    .justify_between()
-                    .px(px(12.0))
-                    .border_b_1()
-                    .border_color(theme.colors.border.opacity(0.5))
+                    .overflow_scroll()
                     .child(
                         div()
+                            .w_full()
                             .flex()
-                            .items_center()
-                            .child(icon(ICON_SETTINGS, ICON_MD, theme.colors.text_muted))
-                            .child(div().w(px(crate::theme::sizes::ICON_TEXT_GAP)))
-                            .child(
-                                div()
-                                    .text_size(px(12.0))
-                                    .font_weight(gpui::FontWeight::MEDIUM)
-                                    .text_color(theme.colors.text_secondary)
-                                    .child("ENVIRONMENT"),
-                            ),
-                    )
-                    .when(var_count > 0, |el| {
-                        el.child(
-                            div()
-                                .px(px(6.0))
-                                .py(px(2.0))
-                                .bg(theme.colors.status_success.opacity(0.12))
-                                .text_size(px(9.0))
-                                .font_weight(gpui::FontWeight::MEDIUM)
-                                .text_color(theme.colors.status_success)
-                                .child(format!("{} vars", var_count)),
-                        )
-                    }),
-            )
-            .child(
-                div()
-                    .h(px(40.0))
-                    .w_full()
-                    .flex()
-                    .items_center()
-                    .justify_between()
-                    .px(px(12.0))
-                    .child(
-                        div()
-                            .id("env-selector")
-                            .flex_1()
-                            .h(px(32.0))
-                            .flex()
-                            .items_center()
-                            .justify_between()
-                            .px(px(10.0))
-                            .cursor_pointer()
-                            .bg(theme.colors.bg_primary)
-                            .border_1()
-                            .border_color(if env_dropdown_open {
-                                theme.colors.accent
-                            } else {
-                                theme.colors.border
-                            })
-                            .hover(|s| s.border_color(theme.colors.text_muted))
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                this.toggle_env_dropdown(cx);
-                            }))
-                            .child(
-                                div()
-                                    .flex()
-                                    .items_center()
-                                    .gap(px(8.0))
-                                    .child(div().size(px(6.0)).bg(if has_active_env {
-                                        theme.colors.status_success
-                                    } else {
-                                        theme.colors.text_muted.opacity(0.5)
-                                    }))
-                                    .child(
-                                        div()
-                                            .text_size(px(11.0))
-                                            .font_weight(gpui::FontWeight::MEDIUM)
-                                            .text_color(if has_active_env {
-                                                theme.colors.text_primary
-                                            } else {
-                                                theme.colors.text_muted
-                                            })
-                                            .child(active_env_name.clone()),
-                                    ),
-                            )
-                            .child(if env_dropdown_open {
-                                icon(ICON_CHEVRON_UP, ICON_SM, theme.colors.text_muted)
-                            } else {
-                                icon(ICON_CHEVRON_DOWN, ICON_SM, theme.colors.text_muted)
-                            }),
-                    )
-                    .child(
-                        div()
-                            .id("env-edit-btn")
-                            .ml(px(8.0))
-                            .size(px(28.0))
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .cursor_pointer()
-                            .text_size(px(12.0))
-                            .when(env_editor_open, |el| {
-                                el.bg(theme.colors.accent.opacity(0.12))
-                                    .text_color(theme.colors.accent)
-                            })
-                            .when(!env_editor_open, |el| {
-                                el.text_color(theme.colors.text_muted).hover(|s| {
-                                    s.bg(theme.colors.bg_tertiary)
-                                        .text_color(theme.colors.text_primary)
-                                })
-                            })
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                this.toggle_env_editor(cx);
-                            }))
-                            .child(if env_editor_open {
-                                icon(ICON_EDIT, ICON_MD, theme.colors.accent)
-                            } else {
-                                icon(ICON_EDIT, ICON_MD, theme.colors.text_muted)
-                            }),
+                            .flex_col()
+                            .child(self.render_env_list(EnvRowPlace::View, cx).pb(px(4.0)))
+                            .child(div().h(px(1.0)).bg(theme.colors.border))
+                            .child(body),
                     ),
             )
-            .when(env_dropdown_open, |el| {
-                el.child(self.render_env_dropdown(cx))
-            })
-            .when(env_editor_open, |el| el.child(self.render_env_editor(cx)))
+            .child(self.render_env_usage_hint(cx))
     }
 
-    pub(super) fn render_env_dropdown(&mut self, cx: &mut Context<Self>) -> impl IntoElement {
-        let theme = theme::current(cx);
-        let active_index = self.env_state.active_index;
-        let envs: Vec<(usize, String, usize)> = self
+    /// "No Environment", one row per environment and "New Environment".
+    pub(super) fn render_env_list(&self, place: EnvRowPlace, cx: &Context<Self>) -> Div {
+        let c = theme::current(cx).colors;
+        let rows: Vec<_> = self
             .env_state
             .environments
             .iter()
             .enumerate()
-            .map(|(i, e)| (i, e.name.clone(), e.variables.len()))
+            .map(|(i, env)| (Some(i), env.name.clone().into(), Some(env.variables.len())))
             .collect();
+        let last = rows.len();
+        let in_menu = place == EnvRowPlace::Menu;
 
         div()
-            .id("env-dropdown")
-            .max_h(px(200.0))
-            .overflow_scroll()
-            .mx(px(12.0))
-            .mb(px(8.0))
-            .border_1()
-            .border_color(theme.colors.border)
-            .bg(theme.colors.bg_primary)
             .flex()
             .flex_col()
+            .child(self.env_row(None, "No Environment".into(), None, place, cx))
+            .children(rows.into_iter().map(|(index, name, vars)| {
+                self.env_row(index, name, vars, place, cx)
+                    .when(in_menu && index == Some(last - 1), |el| el.border_b_0())
+            }))
             .child(
                 div()
-                    .id("env-option-none")
-                    .w_full()
-                    .px(px(12.0))
-                    .py(px(8.0))
-                    .cursor_pointer()
-                    .flex()
-                    .items_center()
-                    .gap(px(8.0))
-                    .border_b_1()
-                    .border_color(theme.colors.border.opacity(0.5))
-                    .when(active_index.is_none(), |el| {
-                        el.bg(theme.colors.accent.opacity(0.08))
+                    .id(match place {
+                        EnvRowPlace::View => "env-add-btn",
+                        EnvRowPlace::Menu => "env-picker-add-btn",
                     })
-                    .when(active_index.is_some(), |el| {
-                        el.hover(|s| s.bg(theme.colors.bg_tertiary))
-                    })
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        this.select_environment(None, cx);
-                    }))
-                    .child(div().size(px(6.0)).bg(theme.colors.text_muted.opacity(0.4)))
-                    .child(
-                        div()
-                            .text_size(px(11.0))
-                            .text_color(theme.colors.text_muted)
-                            .child("No Environment"),
-                    ),
-            )
-            .children(
-                envs.into_iter()
-                    .enumerate()
-                    .map(|(idx, (i, name, var_count))| {
-                        let is_active = active_index == Some(i);
-                        let is_last = idx == self.env_state.environments.len() - 1;
-                        div()
-                            .id(SharedString::from(format!("env-option-{}", i)))
-                            .w_full()
-                            .px(px(12.0))
-                            .py(px(8.0))
-                            .cursor_pointer()
-                            .flex()
-                            .items_center()
-                            .justify_between()
-                            .when(!is_last, |el| {
-                                el.border_b_1()
-                                    .border_color(theme.colors.border.opacity(0.5))
-                            })
-                            .when(is_active, |el| el.bg(theme.colors.accent.opacity(0.08)))
-                            .when(!is_active, |el| {
-                                el.hover(|s| s.bg(theme.colors.bg_tertiary))
-                            })
-                            .on_click(cx.listener(move |this, _, _, cx| {
-                                this.select_environment(Some(i), cx);
-                            }))
-                            .child(
-                                div()
-                                    .flex()
-                                    .items_center()
-                                    .gap(px(8.0))
-                                    .child(div().size(px(6.0)).bg(theme.colors.status_success))
-                                    .child(
-                                        div()
-                                            .text_size(px(11.0))
-                                            .font_weight(if is_active {
-                                                gpui::FontWeight::MEDIUM
-                                            } else {
-                                                gpui::FontWeight::NORMAL
-                                            })
-                                            .text_color(if is_active {
-                                                theme.colors.text_primary
-                                            } else {
-                                                theme.colors.text_secondary
-                                            })
-                                            .child(name),
-                                    ),
-                            )
-                            .child(
-                                div()
-                                    .flex()
-                                    .items_center()
-                                    .gap(px(6.0))
-                                    .when(var_count > 0, |el| {
-                                        el.child(
-                                            div()
-                                                .text_size(px(10.0))
-                                                .text_color(theme.colors.text_muted)
-                                                .child(format!("{} vars", var_count)),
-                                        )
-                                    })
-                                    .child(
-                                        div()
-                                            .id(SharedString::from(format!("env-edit-{}", i)))
-                                            .size(px(18.0))
-                                            .flex()
-                                            .items_center()
-                                            .justify_center()
-                                            .cursor_pointer()
-                                            .opacity(0.4)
-                                            .hover(|s| s.opacity(1.0))
-                                            .on_mouse_down(
-                                                MouseButton::Left,
-                                                cx.listener(move |this, _, _, cx| {
-                                                    cx.stop_propagation();
-                                                    this.open_env_editor_for(i, cx);
-                                                }),
-                                            )
-                                            .child(icon(
-                                                ICON_EDIT,
-                                                ICON_SM,
-                                                theme.colors.text_secondary,
-                                            ))
-                                            .tooltip(tooltip_text("Edit environment")),
-                                    ),
-                            )
-                    }),
-            )
-            .child(
-                div()
-                    .id("env-add-btn")
-                    .w_full()
-                    .px(px(12.0))
-                    .py(px(8.0))
-                    .cursor_pointer()
+                    .h(px(sizes::INPUT_MD))
                     .flex()
                     .items_center()
                     .gap(px(6.0))
-                    .border_t_1()
-                    .border_color(theme.colors.border)
-                    .bg(theme.colors.bg_tertiary.opacity(0.3))
-                    .hover(|s| s.bg(theme.colors.bg_tertiary))
+                    .px(px(12.0))
+                    .text_size(px(text::BODY))
+                    .text_color(c.accent)
+                    .cursor_pointer()
+                    .when(in_menu, |el| {
+                        el.border_t_1()
+                            .border_color(c.border_control)
+                            .bg(c.menu_hover.opacity(0.4))
+                    })
+                    .hover(|s| s.bg(c.menu_hover))
                     .on_click(cx.listener(|this, _, _, cx| {
                         this.env_dropdown_open = false;
-                        this.env_editor_open = true;
                         this.start_new_env(cx);
+                        this.show_view(SidebarView::Environments, cx);
                     }))
-                    .child(
-                        div()
-                            .text_size(px(11.0))
-                            .text_color(theme.colors.accent)
-                            .child("+"),
-                    )
-                    .child(
-                        div()
-                            .text_size(px(11.0))
-                            .text_color(theme.colors.accent)
-                            .child("New Environment"),
-                    ),
+                    .child(icon(ICON_PLUS, ICON_MD, c.accent))
+                    .child("New Environment"),
             )
+    }
+
+    /// One 32px environment row; `index` `None` is "No Environment". A click
+    /// makes it active; its edit button opens its editor.
+    fn env_row(
+        &self,
+        index: Option<usize>,
+        name: SharedString,
+        vars: Option<usize>,
+        place: EnvRowPlace,
+        cx: &Context<Self>,
+    ) -> Stateful<Div> {
+        let c = theme::current(cx).colors;
+        let in_menu = place == EnvRowPlace::Menu;
+        let is_active = self.env_state.active_index == index;
+        let prefix = if in_menu { "env-picker" } else { "env" };
+        let id = match index {
+            Some(i) => SharedString::from(format!("{prefix}-option-{i}")),
+            None => SharedString::from(format!("{prefix}-option-none")),
+        };
+        let dot = match index {
+            Some(_) => c.accent,
+            None => c.text_muted.opacity(0.4),
+        };
+        let name_color = match (index, is_active) {
+            (None, _) => c.text_muted,
+            (_, true) => c.text_primary,
+            (_, false) if in_menu => c.text_soft,
+            (_, false) => c.text_primary,
+        };
+
+        div()
+            .id(id)
+            .flex_none()
+            .h(px(sizes::INPUT_MD))
+            .flex()
+            .items_center()
+            .gap(px(8.0))
+            .pl(px(12.0))
+            .pr(px(if in_menu { 8.0 } else { 6.0 }))
+            .text_size(px(text::BODY))
+            .cursor_pointer()
+            .when(in_menu, |el| {
+                el.border_b_1().border_color(c.border_control.opacity(0.5))
+            })
+            .when(is_active, |el| el.bg(c.accent.opacity(0.08)))
+            .when(!is_active, |el| el.hover(|s| s.bg(c.menu_hover)))
+            .on_click(cx.listener(move |this, _, _, cx| {
+                this.select_environment(index, cx);
+            }))
+            .child(status_dot(ENV_DOT, dot, true))
+            .child(
+                div()
+                    .flex_1()
+                    .min_w(px(0.0))
+                    .truncate()
+                    .text_color(name_color)
+                    .when(is_active && index.is_some(), |el| {
+                        el.font_weight(FontWeight::MEDIUM)
+                    })
+                    .child(name),
+            )
+            .when_some(vars, |el, vars| {
+                let label = counted(vars, "var");
+                el.child(if in_menu {
+                    div()
+                        .text_size(px(text::META))
+                        .text_color(c.text_muted)
+                        .child(label)
+                } else {
+                    count_chip(label, None, cx)
+                })
+            })
+            .when_some(index, |el, i| {
+                let size = if in_menu { 20.0 } else { 24.0 };
+                el.child(
+                    icon_btn_sized(
+                        SharedString::from(format!("{prefix}-edit-{i}")),
+                        ICON_EDIT,
+                        ICON_SM,
+                        cx,
+                    )
+                    .size(px(size))
+                    .when(in_menu, |el| el.opacity(0.4).hover(|s| s.opacity(1.0)))
+                    .tooltip(tooltip_text("Edit environment"))
+                    .on_mouse_down(
+                        MouseButton::Left,
+                        cx.listener(move |this, _, _, cx| {
+                            cx.stop_propagation();
+                            this.open_env_editor_for(i, cx);
+                        }),
+                    ),
+                )
+            })
     }
 }

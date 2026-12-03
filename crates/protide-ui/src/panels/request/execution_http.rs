@@ -11,11 +11,9 @@ impl<E: WebSocketExecutor> RequestPanel<E> {
     }
 
     fn send_trusted_request(&mut self, cx: &mut Context<Self>) {
-        if self.loading || self.url.is_empty() {
+        if self.is_loading() || self.url.is_empty() {
             return;
         }
-        self.loading = true;
-        cx.notify();
 
         let body_content = self.body_editor.read(cx).value().to_string();
         let is_graphql_mode = self.request_mode == RequestMode::GraphQL;
@@ -54,9 +52,7 @@ impl<E: WebSocketExecutor> RequestPanel<E> {
 
         let url = substitute(&self.url);
         let method = self.method.clone();
-        let response_panel = self.response_panel.clone();
         let variable_extractions = self.variable_extractions.clone();
-        let explorer_panel = self.explorer_panel.clone();
 
         let written_headers: Vec<(String, String)> = self
             .headers
@@ -127,10 +123,9 @@ impl<E: WebSocketExecutor> RequestPanel<E> {
                 )
             });
 
-        let console_panel = self.console_panel.clone();
         let undefined = undefined.into_inner();
         if !undefined.is_empty()
-            && let Some(console) = &console_panel
+            && let Some(console) = &self.console_panel
         {
             let names = undefined.into_iter().collect::<Vec<_>>().join(", ");
             let message = format!("Undefined variables sent literally: {names}");
@@ -176,122 +171,105 @@ impl<E: WebSocketExecutor> RequestPanel<E> {
             impersonate_browser,
         };
 
-        cx.spawn(
-            async move |this: gpui::WeakEntity<Self>, cx: &mut gpui::AsyncApp| {
-                let result = run_blocking(cx, move || protide_core::execution::execute(req))
-                    .await
-                    .unwrap_or_else(|_| Err("Request thread panicked".to_string()));
-
-                match result {
-                    Ok(data) => {
-                        log::info!(
-                            "[{}] ← {} {} in {}ms",
-                            log_protocol,
-                            data.status,
-                            data.status_text,
-                            data.time.as_millis()
-                        );
-                        cx.update(|cx| {
-                            cx.update_global::<super::super::history::RequestHistory, _>(
-                                |history, _| {
-                                    history.update_response(history_id, data.status, data.time);
-                                },
-                            );
-                            if (!data.extracted_vars.is_empty() || !data.env_changes.is_empty())
-                                && let Some(explorer) = &explorer_panel
-                            {
-                                explorer.update(cx, |panel, cx| {
-                                    for (name, value) in
-                                        data.extracted_vars.iter().chain(data.env_changes.iter())
-                                    {
-                                        panel.set_env_variable(name, value, cx);
-                                    }
-                                });
-                            }
-                            if let Some(console) = &console_panel {
-                                let duration_ms = data.time.as_millis() as u64;
-                                let status = data.status;
-                                let body_preview = data.body.clone();
-                                let extraction_errors = data.extraction_errors.clone();
-                                console.update(cx, |panel, cx| {
-                                    panel.log(
-                                        ConsoleEntry {
-                                            timestamp: chrono::Local::now(),
-                                            level: LogLevel::Info,
-                                            source: ConsoleEntrySource::Request,
-                                            protocol: log_protocol.to_string(),
-                                            method: log_method.clone(),
-                                            url: log_url.clone(),
-                                            status,
-                                            duration_ms,
-                                            error: None,
-                                            response_body: body_preview,
-                                            troubleshoot_hint: None,
-                                        },
-                                        cx,
-                                    );
-                                    for err in extraction_errors {
-                                        panel.log(ConsoleEntry::extraction_error(err), cx);
-                                    }
-                                });
-                            }
-                            response_panel.update(cx, |panel, cx| {
-                                panel.set_response(
-                                    ResponseData {
-                                        status: data.status,
-                                        status_text: data.status_text,
-                                        headers: data.headers,
-                                        body: data.body,
-                                        time: data.time,
-                                        size: data.size,
-                                    },
-                                    cx,
-                                );
-                                if !data.test_results.is_empty() {
-                                    panel.set_test_results(data.test_results, cx);
-                                }
-                            });
-                        });
-                    }
-                    Err(e) => {
-                        log::error!("[{}] Request failed {}: {}", log_protocol, log_url, e);
-                        cx.update(|cx| {
-                            if let Some(console) = &console_panel {
-                                let err = e.clone();
-                                let hint = dns_troubleshoot_hint(&err);
-                                console.update(cx, |panel, cx| {
-                                    panel.log(
-                                        ConsoleEntry {
-                                            timestamp: chrono::Local::now(),
-                                            level: LogLevel::Error,
-                                            source: ConsoleEntrySource::Request,
-                                            protocol: log_protocol.to_string(),
-                                            method: log_method.clone(),
-                                            url: log_url.clone(),
-                                            status: 0,
-                                            duration_ms: 0,
-                                            error: Some(err),
-                                            response_body: String::new(),
-                                            troubleshoot_hint: hint,
-                                        },
-                                        cx,
-                                    );
-                                });
-                            }
-                            response_panel.update(cx, |panel, cx| {
-                                panel.set_error(e, cx);
-                            });
-                        });
-                    }
-                }
-                cx.update(|cx| {
-                    let _ = this.update(cx, |this, cx| {
-                        this.loading = false;
-                        cx.notify();
+        self.spawn_request(
+            move |cancel| protide_core::execution::execute(req, cancel),
+            move |this, result, cx| match result {
+                Ok(data) => {
+                    log::info!(
+                        "[{}] ← {} {} in {}ms",
+                        log_protocol,
+                        data.status,
+                        data.status_text,
+                        data.time.as_millis()
+                    );
+                    cx.update_global::<super::super::history::RequestHistory, _>(|history, _| {
+                        history.update_response(history_id, data.status, data.time);
                     });
-                });
+                    if (!data.extracted_vars.is_empty() || !data.env_changes.is_empty())
+                        && let Some(explorer) = &this.explorer_panel
+                    {
+                        explorer.update(cx, |panel, cx| {
+                            for (name, value) in
+                                data.extracted_vars.iter().chain(data.env_changes.iter())
+                            {
+                                panel.set_env_variable(name, value, cx);
+                            }
+                        });
+                    }
+                    if let Some(console) = &this.console_panel {
+                        let duration_ms = data.time.as_millis() as u64;
+                        let status = data.status;
+                        let body_preview = data.body.clone();
+                        let extraction_errors = data.extraction_errors.clone();
+                        console.update(cx, |panel, cx| {
+                            panel.log(
+                                ConsoleEntry {
+                                    timestamp: chrono::Local::now(),
+                                    level: LogLevel::Info,
+                                    source: ConsoleEntrySource::Request,
+                                    protocol: log_protocol.to_string(),
+                                    method: log_method.clone(),
+                                    url: log_url.clone(),
+                                    status,
+                                    duration_ms,
+                                    error: None,
+                                    response_body: body_preview,
+                                    troubleshoot_hint: None,
+                                },
+                                cx,
+                            );
+                            for err in extraction_errors {
+                                panel.log(ConsoleEntry::extraction_error(err), cx);
+                            }
+                        });
+                    }
+                    this.response_panel.update(cx, |panel, cx| {
+                        panel.set_response(
+                            ResponseData {
+                                status: data.status,
+                                status_text: data.status_text,
+                                headers: data.headers,
+                                body: data.body,
+                                time: data.time,
+                                size: data.size,
+                            },
+                            cx,
+                        );
+                        if !data.test_results.is_empty() {
+                            panel.set_test_results(data.test_results, cx);
+                        }
+                    });
+                }
+                Err(e) => {
+                    log::error!("[{}] Request failed {}: {}", log_protocol, log_url, e);
+                    if let Some(console) = &this.console_panel {
+                        let err = e.clone();
+                        let hint = dns_troubleshoot_hint(&err);
+                        console.update(cx, |panel, cx| {
+                            panel.log(
+                                ConsoleEntry {
+                                    timestamp: chrono::Local::now(),
+                                    level: LogLevel::Error,
+                                    source: ConsoleEntrySource::Request,
+                                    protocol: log_protocol.to_string(),
+                                    method: log_method.clone(),
+                                    url: log_url.clone(),
+                                    status: 0,
+                                    duration_ms: 0,
+                                    error: Some(err),
+                                    response_body: String::new(),
+                                    troubleshoot_hint: hint,
+                                },
+                                cx,
+                            );
+                        });
+                    }
+                    this.response_panel.update(cx, |panel, cx| {
+                        panel.set_error(e, cx);
+                    });
+                }
             },
-        )
-        .detach();
+            cx,
+        );
     }
 }

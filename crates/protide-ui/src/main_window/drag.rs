@@ -1,99 +1,49 @@
 use super::*;
-use gpui::{Context, IntoElement, MouseButton, ParentElement, Styled, div, prelude::*, px};
+use crate::components::ui_kit::resize_handle;
+use gpui::{
+    Axis, Context, ElementId, IntoElement, MouseButton, MouseDownEvent, ParentElement, Styled,
+    deferred, div, prelude::*, px,
+};
+
+/// Narrowest the request or the response may get when dragging the split.
+const MIN_SPLIT_SIDE: f32 = 280.0;
 
 impl MainWindow {
-    pub(super) fn render_collapsed_sidebar(&mut self, cx: &mut Context<Self>) -> impl IntoElement {
-        let theme = theme::current(cx);
-        div()
-            .id("sidebar-collapsed-strip")
-            .w(px(32.0))
-            .h_full()
-            .flex_shrink_0()
-            .bg(theme.colors.bg_secondary)
-            .border_r_1()
-            .border_color(theme.colors.border)
-            .flex()
-            .flex_col()
-            .items_center()
-            .gap(px(2.0))
-            .pt(px(8.0))
-            .child(
-                div()
-                    .id("collapse-toggle")
-                    .w(px(28.0))
-                    .h(px(28.0))
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .rounded(px(4.0))
-                    .cursor_pointer()
-                    .hover(|s| s.bg(theme.colors.bg_tertiary))
-                    .on_click(cx.listener(|this, _, _, cx| this.toggle_sidebar(cx)))
-                    .child(icon(ICON_MENU, ICON_MD, theme.colors.text_muted)),
-            )
-            .child(
-                div()
-                    .w_full()
-                    .h(px(1.0))
-                    .bg(theme.colors.border)
-                    .mx_auto()
-                    .mt(px(2.0))
-                    .mb(px(2.0)),
-            )
-            .child({
-                let explorer = self.explorer.clone();
-                div()
-                    .id("collapsed-collections")
-                    .w(px(28.0))
-                    .h(px(28.0))
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .rounded(px(4.0))
-                    .cursor_pointer()
-                    .hover(|s| s.bg(theme.colors.bg_tertiary))
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        this.toggle_sidebar(cx);
-                        explorer.update(cx, |p, cx| p.expand_section_collections(cx));
-                    }))
-                    .child(icon(ICON_FOLDER, ICON_MD, theme.colors.text_muted))
-            })
-            .child({
-                let explorer = self.explorer.clone();
-                div()
-                    .id("collapsed-history")
-                    .w(px(28.0))
-                    .h(px(28.0))
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .rounded(px(4.0))
-                    .cursor_pointer()
-                    .hover(|s| s.bg(theme.colors.bg_tertiary))
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        this.toggle_sidebar(cx);
-                        explorer.update(cx, |p, cx| p.expand_section_history(cx));
-                    }))
-                    .child(icon(ICON_REFRESH, ICON_MD, theme.colors.text_muted))
-            })
-            .child({
-                let explorer = self.explorer.clone();
-                div()
-                    .id("collapsed-env")
-                    .w(px(28.0))
-                    .h(px(28.0))
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .rounded(px(4.0))
-                    .cursor_pointer()
-                    .hover(|s| s.bg(theme.colors.bg_tertiary))
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        this.toggle_sidebar(cx);
-                        explorer.update(cx, |p, cx| p.expand_section_env(cx));
-                    }))
-                    .child(icon(ICON_SETTINGS, ICON_MD, theme.colors.text_muted))
-            })
+    /// A 1px divider that drags: `Axis::Horizontal` between columns,
+    /// `Axis::Vertical` between rows. Its 4px grab area straddles the line
+    /// and lies over both neighbours; `on_down` starts the drag.
+    pub(super) fn split_handle(
+        &self,
+        id: impl Into<ElementId>,
+        axis: Axis,
+        active: bool,
+        on_down: impl Fn(&mut Self, &MouseDownEvent) + 'static,
+        cx: &Context<Self>,
+    ) -> impl IntoElement {
+        let line = div()
+            .relative()
+            .flex_none()
+            .bg(theme::current(cx).colors.border);
+        let grab = resize_handle(id, axis, active, cx)
+            .absolute()
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(move |this, event: &MouseDownEvent, _, cx| {
+                    on_down(this, event);
+                    cx.notify();
+                }),
+            );
+        let offset = px((1.0 - crate::theme::sizes::RESIZE_HANDLE) / 2.0);
+        match axis {
+            Axis::Horizontal => line
+                .w(px(1.0))
+                .h_full()
+                .child(deferred(grab.top_0().left(offset))),
+            Axis::Vertical => line
+                .h(px(1.0))
+                .w_full()
+                .child(deferred(grab.left_0().top(offset))),
+        }
     }
 
     pub(super) fn render_drag_overlay(
@@ -115,52 +65,41 @@ impl MainWindow {
                     let mouse_x = f32::from(event.position.x);
                     let mouse_y = f32::from(event.position.y);
                     if let Some((start_x, start_w)) = this.drag_sidebar {
-                        this.sidebar_width = (start_w + mouse_x - start_x).clamp(150.0, 600.0);
-                        cx.notify();
+                        this.aside_widths[this.sidebar_view as usize] =
+                            (start_w + mouse_x - start_x).clamp(180.0, 720.0);
                     }
-                    if let Some((start_y, start_h)) = this.drag_response {
-                        this.request_height = (start_h + mouse_y - start_y).clamp(150.0, 800.0);
-                        cx.notify();
-                    }
-                    if let Some((start_x, start_w)) = this.drag_mock_server {
-                        this.mock_server_width =
-                            (start_w - (mouse_x - start_x)).clamp(200.0, 700.0);
-                        cx.notify();
+                    if let Some((start_x, start_ratio)) = this.drag_response
+                        && this.split_width > 2.0 * MIN_SPLIT_SIDE
+                    {
+                        let min = MIN_SPLIT_SIDE / this.split_width;
+                        this.request_ratio = (start_ratio + (mouse_x - start_x) / this.split_width)
+                            .clamp(min, 1.0 - min);
                     }
                     if let Some((start_x, start_w)) = this.drag_codegen {
                         this.codegen_panel_width =
                             (start_w - (mouse_x - start_x)).clamp(250.0, 800.0);
-                        cx.notify();
                     }
-                    if let Some((start_x, start_w)) = this.drag_docs {
-                        this.docs_width = (start_w - (mouse_x - start_x)).clamp(260.0, 800.0);
-                        cx.notify();
+                    if let Some((start_y, start_h)) = this.drag_dock {
+                        this.dock_heights[this.dock_tab as usize] =
+                            (start_h - (mouse_y - start_y)).clamp(120.0, 700.0);
                     }
-                    if let Some((start_y, start_h)) = this.drag_console {
-                        this.console_height = (start_h - (mouse_y - start_y)).clamp(80.0, 500.0);
-                        cx.notify();
-                    }
+                    cx.notify();
                 }),
             )
             .on_mouse_up(
                 MouseButton::Left,
                 cx.listener(|this, _, _window, cx| {
                     if this.drag_sidebar.take().is_some() {
-                        crate::prefs::set_f32("main.sidebar_width", this.sidebar_width);
+                        let view = this.sidebar_view;
+                        crate::prefs::set_f32(&aside_pref(view), this.aside_widths[view as usize]);
                     }
                     if this.drag_response.take().is_some() {
-                        crate::prefs::set_f32("main.request_height", this.request_height);
-                    }
-                    if this.drag_mock_server.take().is_some() {
-                        crate::prefs::set_f32("main.mock_server_width", this.mock_server_width);
+                        crate::prefs::set_f32(REQUEST_RATIO_PREF, this.request_ratio);
                     }
                     if this.drag_codegen.take().is_some() {
                         crate::prefs::set_f32("main.codegen_panel_width", this.codegen_panel_width);
                     }
-                    if this.drag_docs.take().is_some() {
-                        crate::prefs::set_f32("main.docs_width", this.docs_width);
-                    }
-                    this.drag_console.take();
+                    this.drag_dock.take();
                     cx.notify();
                 }),
             )

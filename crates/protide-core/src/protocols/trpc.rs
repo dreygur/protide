@@ -10,7 +10,7 @@ use std::time::Duration;
 /// `procedure`: "mutation.users.login" → POST base_url/users.login
 ///              "query.users.get"      → GET  base_url/users.get?input={"json":params}
 ///              "proc.name"            → defaults to query (GET)
-pub fn execute_trpc(
+pub async fn execute_trpc(
     base_url: &str,
     procedure: &str,
     params: &str,
@@ -31,7 +31,7 @@ pub fn execute_trpc(
 
     let url = format!("{}/{}", base_url.trim_end_matches('/'), proc_name);
 
-    let client = reqwest::blocking::Client::builder()
+    let client = reqwest::Client::builder()
         .timeout(Duration::from_secs(30))
         .build()
         .map_err(|e| format!("Failed to build HTTP client: {}", e))?;
@@ -46,7 +46,9 @@ pub fn execute_trpc(
         for (k, v) in &headers {
             req = req.header(k.as_str(), v.as_str());
         }
-        req.send().map_err(|e| format!("Request failed: {}", e))?
+        req.send()
+            .await
+            .map_err(|e| format!("Request failed: {}", e))?
     } else {
         // tRPC v10: GET ?input={"json":params}
         let input = serde_json::json!({"json": params_value});
@@ -56,13 +58,16 @@ pub fn execute_trpc(
         for (k, v) in &headers {
             req = req.header(k.as_str(), v.as_str());
         }
-        req.send().map_err(|e| format!("Request failed: {}", e))?
+        req.send()
+            .await
+            .map_err(|e| format!("Request failed: {}", e))?
     };
 
     let elapsed = start.elapsed();
     let status = response.status().as_u16();
     let body = response
         .text()
+        .await
         .map_err(|e| format!("Failed to read response: {}", e))?;
 
     let response_json: serde_json::Value = serde_json::from_str(&body).map_err(|e| {

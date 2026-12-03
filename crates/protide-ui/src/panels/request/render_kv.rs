@@ -1,25 +1,28 @@
-//! Key-value table helpers for RequestPanel
+//! Key-value table pieces shared by Params, Headers, gRPC metadata and the
+//! form body, built on the kit's table pieces.
 
-use gpui::{Context, IntoElement, ParentElement, SharedString, Styled, div, prelude::*, px};
+use gpui::{Axis, Context, ParentElement, SharedString, Stateful, Styled, div, prelude::*, px};
 
 use super::super::request_types::KvList;
 use super::RequestPanel;
-use crate::components::icons::{ICON_CHECK, ICON_CLOSE, ICON_MENU, ICON_SM, icon};
-use crate::theme;
+use crate::components::icons::{ICON_CLOSE, ICON_SM, icon};
+use crate::components::ui_kit::{
+    checkbox, column_label, count_chip, grip_handle, kv_header, remove_btn, resize_handle,
+    tooltip_text,
+};
+use crate::theme::{self, sizes, text};
 use protide_core::execution::ws::WebSocketExecutor;
 
 impl<E: WebSocketExecutor> RequestPanel<E> {
     /// Drag handle between KEY and VALUE column headers in KV tables
-    pub(super) fn render_kv_col_drag_handle(&self, cx: &Context<Self>) -> impl IntoElement {
-        let theme = theme::current(cx);
+    pub(super) fn render_kv_col_drag_handle(&self, cx: &Context<Self>) -> Stateful<gpui::Div> {
+        let c = theme::current(cx).colors;
         let start_w = self.kv_col_key_w;
-        div()
-            .id("kv-col-drag-handle")
-            .w(px(4.0))
+        let active = self.kv_col_drag.is_some();
+        resize_handle("kv-col-drag-handle", Axis::Horizontal, active, cx)
             .self_stretch()
-            .cursor_col_resize()
-            .bg(theme.colors.border.opacity(0.6))
-            .hover(|s| s.bg(theme.colors.accent.opacity(0.6)))
+            .when(!active, |el| el.bg(c.border_control))
+            .tooltip(tooltip_text("Drag to resize"))
             .on_mouse_down(
                 gpui::MouseButton::Left,
                 cx.listener(move |this, event: &gpui::MouseDownEvent, _, cx| {
@@ -29,28 +32,24 @@ impl<E: WebSocketExecutor> RequestPanel<E> {
             )
     }
 
+    /// "N active": accent once anything counts, neutral at zero.
     pub(super) fn render_count_badge(
         &self,
         count: usize,
         suffix: &str,
         cx: &Context<Self>,
-    ) -> impl IntoElement {
-        let theme = theme::current(cx);
+    ) -> gpui::Div {
+        let c = theme::current(cx).colors;
         let tone = if count == 0 {
-            theme.colors.text_secondary
+            c.text_secondary
         } else {
-            theme.colors.accent
+            c.accent
         };
-        div()
+        count_chip(format!("{count} {suffix}"), Some(tone), cx)
             .px(px(6.0))
-            .py(px(2.0))
-            .bg(tone.opacity(0.12))
+            .font_weight(gpui::FontWeight::MEDIUM)
             .border_1()
             .border_color(tone.opacity(0.35))
-            .text_size(px(10.0))
-            .font_weight(gpui::FontWeight::MEDIUM)
-            .text_color(tone)
-            .child(format!("{} {}", count, suffix))
     }
 
     pub(super) fn render_kv_row_drag_handle(
@@ -58,106 +57,70 @@ impl<E: WebSocketExecutor> RequestPanel<E> {
         list: KvList,
         row: usize,
         cx: &Context<Self>,
-    ) -> impl IntoElement {
-        let theme = theme::current(cx);
-        div()
-            .id(SharedString::from(format!("kv-grip-{:?}-{}", list, row)))
-            .w(px(12.0))
-            .h(px(28.0))
-            .flex()
-            .items_center()
-            .justify_center()
-            .cursor_grab()
-            .on_mouse_down(
-                gpui::MouseButton::Left,
-                cx.listener(move |this, event: &gpui::MouseDownEvent, _, cx| {
-                    this.kv_row_drag = Some((list, row, f32::from(event.position.y)));
-                    this.kv_row_drag_over = Some(row);
-                    cx.notify();
-                }),
-            )
-            .child(icon(
-                ICON_MENU,
-                ICON_SM,
-                theme.colors.text_muted.opacity(0.3),
-            ))
-            .hover(|s| s.opacity(0.8))
+    ) -> Stateful<gpui::Div> {
+        let dragging = self
+            .kv_row_drag
+            .is_some_and(|(l, r, _)| l == list && r == row);
+        grip_handle(format!("kv-grip-{list:?}-{row}"), dragging, cx).on_mouse_down(
+            gpui::MouseButton::Left,
+            cx.listener(move |this, event: &gpui::MouseDownEvent, _, cx| {
+                this.kv_row_drag = Some((list, row, f32::from(event.position.y)));
+                this.kv_row_drag_over = Some(row);
+                cx.notify();
+            }),
+        )
     }
 
     pub(super) fn render_form_row_drag_handle(
         &self,
         row: usize,
         cx: &Context<Self>,
-    ) -> impl IntoElement {
-        let theme = theme::current(cx);
-        div()
-            .id(SharedString::from(format!("form-grip-{}", row)))
-            .w(px(12.0))
-            .h(px(28.0))
-            .flex()
-            .items_center()
-            .justify_center()
-            .cursor_grab()
-            .on_mouse_down(
-                gpui::MouseButton::Left,
-                cx.listener(move |this, event: &gpui::MouseDownEvent, _, cx| {
-                    this.form_row_drag = Some((row, f32::from(event.position.y)));
-                    this.form_row_drag_over = Some(row);
-                    cx.notify();
-                }),
-            )
-            .child(icon(
-                ICON_MENU,
-                ICON_SM,
-                theme.colors.text_muted.opacity(0.3),
-            ))
-            .hover(|s| s.opacity(0.8))
+    ) -> Stateful<gpui::Div> {
+        let dragging = self.form_row_drag.is_some_and(|(r, _)| r == row);
+        grip_handle(format!("form-grip-{row}"), dragging, cx).on_mouse_down(
+            gpui::MouseButton::Left,
+            cx.listener(move |this, event: &gpui::MouseDownEvent, _, cx| {
+                this.form_row_drag = Some((row, f32::from(event.position.y)));
+                this.form_row_drag_over = Some(row);
+                cx.notify();
+            }),
+        )
     }
 
+    /// The header over a key/value table: grip and checkbox space, the key
+    /// label at the key column's width, its resize handle, the value label
+    /// with "N active", and the remove button's space.
     pub(super) fn render_kv_table_header(
         &self,
         key_label: &'static str,
         value_label: &'static str,
         count: usize,
         cx: &Context<Self>,
-    ) -> impl IntoElement {
-        let theme = theme::current(cx);
+    ) -> gpui::Div {
+        kv_header(cx)
+            .mb(px(4.0))
+            .child(div().flex_none().w(px(12.0)))
+            .child(div().flex_none().w(px(16.0)))
+            .child(column_label(key_label, cx).w(px(self.kv_col_key_w)))
+            .child(self.render_kv_col_drag_handle(cx))
+            .child(self.render_value_label(value_label, count, cx))
+            .child(div().flex_none().w(px(sizes::ICON_BUTTON)))
+    }
+
+    /// The value column label with the "N active" chip at its right.
+    pub(super) fn render_value_label(
+        &self,
+        label: &'static str,
+        count: usize,
+        cx: &Context<Self>,
+    ) -> gpui::Div {
         div()
-            .w_full()
+            .flex_1()
             .flex()
             .items_center()
-            .gap(px(8.0))
-            .py(px(6.0))
-            .border_b_1()
-            .border_color(theme.colors.border)
-            .mb(px(4.0))
-            .child(div().w(px(12.0)))
-            .child(div().size(px(16.0)))
-            .child(
-                div()
-                    .w(px(self.kv_col_key_w))
-                    .text_size(px(10.0))
-                    .font_weight(gpui::FontWeight::SEMIBOLD)
-                    .text_color(theme.colors.text_secondary)
-                    .child(key_label),
-            )
-            .child(self.render_kv_col_drag_handle(cx))
-            .child(
-                div()
-                    .flex_1()
-                    .flex()
-                    .items_center()
-                    .justify_between()
-                    .child(
-                        div()
-                            .text_size(px(10.0))
-                            .font_weight(gpui::FontWeight::SEMIBOLD)
-                            .text_color(theme.colors.text_secondary)
-                            .child(value_label),
-                    )
-                    .child(self.render_count_badge(count, "active", cx)),
-            )
-            .child(div().size(px(28.0)))
+            .justify_between()
+            .child(column_label(label, cx))
+            .child(self.render_count_badge(count, "active", cx))
     }
 
     pub(super) fn render_kv_checkbox(
@@ -165,84 +128,56 @@ impl<E: WebSocketExecutor> RequestPanel<E> {
         id: SharedString,
         is_enabled: bool,
         cx: &Context<Self>,
-    ) -> gpui::Stateful<gpui::Div> {
-        let theme = theme::current(cx);
-        div()
-            .id(id)
-            .size(px(16.0))
-            .border_1()
-            .cursor_pointer()
-            .when(is_enabled, |el| {
-                el.bg(theme.colors.accent).border_color(theme.colors.accent)
-            })
-            .when(!is_enabled, |el| {
-                el.border_color(theme.colors.border)
-                    .hover(|s| s.border_color(theme.colors.text_muted))
-            })
-            .flex()
-            .items_center()
-            .justify_center()
-            .when(is_enabled, |el| {
-                el.child(div().flex().items_center().justify_center().child(icon(
-                    ICON_CHECK,
-                    ICON_SM,
-                    theme.colors.bg_primary,
-                )))
-            })
+    ) -> Stateful<gpui::Div> {
+        checkbox(id, is_enabled, cx)
     }
 
+    /// The row's X. An empty last row has nothing to remove, so its X is
+    /// drawn dim and inert.
     pub(super) fn render_kv_remove_btn(
         &self,
         id: SharedString,
         can_remove: bool,
         cx: &Context<Self>,
-    ) -> gpui::Stateful<gpui::Div> {
-        let theme = theme::current(cx);
+    ) -> Stateful<gpui::Div> {
+        if can_remove {
+            return remove_btn(id, cx).tooltip(tooltip_text("Remove"));
+        }
+        let c = theme::current(cx).colors;
         div()
             .id(id)
-            .size(px(28.0))
+            .flex_none()
+            .size(px(sizes::ICON_BUTTON))
             .flex()
             .items_center()
             .justify_center()
-            .text_size(px(14.0))
-            .when(can_remove, |el| {
-                el.cursor_pointer()
-                    .text_color(theme.colors.text_muted)
-                    .hover(|s| {
-                        s.bg(theme.colors.status_client_error.opacity(0.1))
-                            .text_color(theme.colors.status_client_error)
-                    })
-            })
-            .when(!can_remove, |el| {
-                el.cursor(gpui::CursorStyle::Arrow)
-                    .text_color(theme.colors.border)
-            })
-            .child(icon(ICON_CLOSE, ICON_SM, theme.colors.text_muted))
+            .child(icon(ICON_CLOSE, ICON_SM, c.border_strong))
     }
 
+    /// The full width 32px "+ Add ..." button under a table.
     pub(super) fn render_kv_add_btn(
         &self,
         id: &'static str,
         label: &'static str,
         cx: &Context<Self>,
-    ) -> gpui::Stateful<gpui::Div> {
-        let theme = theme::current(cx);
+    ) -> Stateful<gpui::Div> {
+        let c = theme::current(cx).colors;
         div()
             .id(id)
             .w_full()
-            .py(px(8.0))
+            .h(px(sizes::INPUT_MD))
             .border_1()
-            .border_color(theme.colors.border.opacity(0.5))
+            .border_color(c.border_control.opacity(0.7))
             .flex()
             .items_center()
             .justify_center()
             .cursor_pointer()
-            .text_size(px(12.0))
-            .text_color(theme.colors.text_muted)
+            .text_size(px(text::BODY))
+            .text_color(c.text_muted)
             .hover(|s| {
-                s.bg(theme.colors.bg_tertiary)
-                    .border_color(theme.colors.border)
-                    .text_color(theme.colors.text_secondary)
+                s.bg(c.hover)
+                    .border_color(c.border_control)
+                    .text_color(c.text_secondary)
             })
             .child(label)
     }

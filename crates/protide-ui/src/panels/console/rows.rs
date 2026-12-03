@@ -1,93 +1,105 @@
 use super::select::{Column, columns};
 use super::*;
 
-use gpui::{Div, Hsla, MouseButton, SharedString, div, prelude::*, px};
+use gpui::{App, BoxShadow, Div, Hsla, MouseButton, SharedString, div, prelude::*, px};
 
 use crate::components::selection::{LinePaint, selection_text};
+use crate::theme::{self, text};
 
-/// A small bold label ahead of a column, such as TEAM or DBG.
-fn badge(label: &'static str, color: Hsla) -> Div {
-    div()
-        .px(px(4.0))
-        .py(px(1.0))
-        .flex_shrink_0()
-        .bg(color.opacity(0.12))
-        .text_size(px(9.0))
-        .font_weight(gpui::FontWeight::BOLD)
-        .text_color(color)
-        .child(label)
-}
+const ROW_H: f32 = 24.0;
 
-fn hint_badge(theme: &crate::theme::Theme) -> Div {
+/// Every column in row order: its header label and fixed width (`None` flexes).
+const COLUMNS: [(Column, &str, Option<f32>); 6] = [
+    (Column::Time, "Time", Some(64.0)),
+    (Column::Protocol, "Protocol", Some(64.0)),
+    (Column::Method, "Method", Some(40.0)),
+    (Column::Url, "URL", None),
+    (Column::Status, "Status", Some(48.0)),
+    (Column::Duration, "Duration", Some(56.0)),
+];
+
+/// A row's frame: 24px, the columns 16px apart, `bar` drawn 3px wide
+/// inside the left edge.
+fn frame(bar: Hsla) -> Div {
     div()
-        .w(px(14.0))
-        .h(px(14.0))
-        .flex_shrink_0()
+        .w_full()
+        .h(px(ROW_H))
+        .flex_none()
         .flex()
         .items_center()
-        .justify_center()
-        .bg(theme.colors.warning.opacity(0.2))
-        .text_size(px(9.0))
-        .font_weight(gpui::FontWeight::BOLD)
-        .text_color(theme.colors.warning)
-        .child("?")
+        .gap(px(16.0))
+        .pl(px(13.0))
+        .pr(px(16.0))
+        .whitespace_nowrap()
+        .shadow(vec![BoxShadow::new(px(3.0), px(0.0), bar).inset()])
 }
 
-/// The cell column `column` of row `i` sits in, before its text.
-fn cell(
-    column: Column,
-    i: usize,
-    entry: &ConsoleEntry,
-    row_color: Hsla,
-    theme: &crate::theme::Theme,
-) -> Div {
-    match column {
-        Column::Time => div()
-            .w(px(56.0))
-            .flex_shrink_0()
-            .text_size(px(10.0))
-            .text_color(theme.colors.text_muted),
-        Column::Protocol => div()
-            .px(px(4.0))
-            .py(px(1.0))
-            .min_w(px(36.0))
-            .flex_shrink_0()
-            .flex()
-            .justify_center()
-            .bg(theme.colors.accent.opacity(0.1))
-            .text_size(px(9.0))
-            .font_weight(gpui::FontWeight::BOLD)
-            .text_color(theme.colors.accent),
-        Column::Method => div()
-            .w(px(46.0))
-            .flex_shrink_0()
-            .text_size(px(10.0))
-            .font_weight(gpui::FontWeight::BOLD)
-            .text_color(theme.method_color(&entry.method)),
-        Column::Url => div()
-            .debug_selector(move || format!("console-url-{i}"))
-            .flex_1()
-            .min_w(px(0.0))
-            .overflow_hidden()
-            .text_size(px(11.5))
-            .text_color(theme.colors.text_primary)
-            .whitespace_nowrap(),
-        Column::Status => div()
-            .w(px(54.0))
-            .flex_shrink_0()
-            .text_size(px(11.0))
-            .font_weight(gpui::FontWeight::SEMIBOLD)
-            .text_color(row_color),
-        Column::Duration => div()
-            .w(px(54.0))
-            .flex_shrink_0()
-            .pr(px(8.0))
-            .text_size(px(10.5))
-            .text_color(theme.colors.text_muted),
+/// The cell of `column`: its width, and Duration set to the right.
+fn cell(column: Column, width: Option<f32>) -> Div {
+    let cell = match width {
+        Some(w) => div().w(px(w)).flex_none(),
+        None => div().flex_1().min_w(px(0.0)).overflow_hidden(),
+    };
+    cell.when(column == Column::Duration, |el| el.flex().justify_end())
+}
+
+/// The header row over the entries.
+pub(super) fn render_header(cx: &App) -> Div {
+    let c = theme::current(cx).colors;
+    COLUMNS.iter().fold(
+        frame(gpui::transparent_black())
+            .text_size(px(text::META))
+            .text_color(c.text_muted),
+        |row, &(column, label, width)| row.child(cell(column, width).child(label)),
+    )
+}
+
+/// The colour of a status code, a socket's 101 reading as success.
+fn status_color(entry: &ConsoleEntry, theme: &crate::theme::Theme) -> Hsla {
+    match entry.status {
+        _ if entry.error.is_some() => theme.colors.error,
+        0 => theme.colors.text_muted,
+        s if s < 300 => theme.colors.status_success,
+        s => theme.status_color(s),
     }
 }
 
-/// Row `i`, every column's text selectable through `paint`.
+/// The 3px level bar: a team event, or the entry's level when it is not Info.
+fn level_bar(entry: &ConsoleEntry, theme: &crate::theme::Theme) -> Hsla {
+    if entry.source == ConsoleEntrySource::Team {
+        return theme.colors.team_accent;
+    }
+    match entry.level {
+        LogLevel::Error => theme.colors.error,
+        LogLevel::Warn => theme.colors.warning,
+        LogLevel::Debug => theme.colors.info,
+        LogLevel::Info => gpui::transparent_black(),
+    }
+}
+
+/// The URL column's text colour: a warning or error message (an entry with
+/// no protocol) reads in its level's colour.
+fn url_color(entry: &ConsoleEntry, theme: &crate::theme::Theme) -> Hsla {
+    match entry.level {
+        LogLevel::Error if entry.protocol.is_empty() => theme.colors.error,
+        LogLevel::Warn if entry.protocol.is_empty() => theme.colors.warning,
+        _ => theme.colors.text_primary,
+    }
+}
+
+/// A small tag set after the text it marks, such as TEAM.
+fn tag(label: &'static str, fg: Hsla, bg: Hsla) -> Div {
+    div()
+        .flex_none()
+        .px(px(5.0))
+        .bg(bg)
+        .text_size(px(text::META))
+        .text_color(fg)
+        .child(label)
+}
+
+/// Row `i`, every column's text selectable through `paint`. A column the
+/// entry does not have keeps its width, so every row lines up.
 pub(super) fn render_entry_row(
     i: usize,
     entry: &ConsoleEntry,
@@ -95,56 +107,16 @@ pub(super) fn render_entry_row(
     paint: &LinePaint,
     cx: &mut gpui::Context<ConsolePanel>,
 ) -> impl gpui::IntoElement + use<> {
-    let status = entry.status;
+    let c = &theme.colors;
     let is_team = entry.source == ConsoleEntrySource::Team;
-
-    let row_color = if is_team {
-        theme.colors.team_accent
-    } else {
-        match entry.level {
-            LogLevel::Error => theme.colors.error,
-            LogLevel::Warn => theme.colors.warning,
-            LogLevel::Debug => theme.colors.info,
-            LogLevel::Info => {
-                if entry.error.is_some() || status >= 500 {
-                    theme.colors.error
-                } else if status >= 400 {
-                    theme.colors.method_delete
-                } else if status >= 300 {
-                    theme.colors.method_patch
-                } else if status == 0 {
-                    theme.colors.text_muted
-                } else {
-                    theme.colors.status_success
-                }
-            }
-        }
-    };
-
-    let level_bar = if is_team {
-        theme.colors.team_accent
-    } else {
-        match entry.level {
-            LogLevel::Error => theme.colors.error,
-            LogLevel::Warn => theme.colors.warning,
-            LogLevel::Debug => theme.colors.info,
-            LogLevel::Info => theme.colors.success.opacity(0.0),
-        }
-    };
-
+    let texts = columns(entry);
     let row = paint
-        .track(div())
-        .id(SharedString::from(format!("console-entry-{}", i)))
+        .track(frame(level_bar(entry, theme)))
+        .id(SharedString::from(format!("console-entry-{i}")))
         .debug_selector(move || format!("console-row-{i}"))
-        .w_full()
-        .h(px(24.0))
-        .flex()
-        .items_center()
-        .gap(px(10.0))
+        .text_size(px(text::BODY))
         .cursor_text()
-        .border_b_1()
-        .border_color(theme.colors.border.opacity(0.4))
-        .hover(|s| s.bg(theme.colors.hover_overlay))
+        .hover(|s| s.bg(c.row_hover))
         .on_mouse_down(
             MouseButton::Right,
             cx.listener(move |this, event: &gpui::MouseDownEvent, _, cx| {
@@ -152,21 +124,33 @@ pub(super) fn render_entry_row(
                 cx.stop_propagation();
                 cx.notify();
             }),
-        )
-        .child(div().w(px(3.0)).h(px(24.0)).flex_shrink_0().bg(level_bar));
-
-    let row = columns(entry)
-        .into_iter()
-        .fold(row, |row, (column, text, at)| {
-            let row = match column {
-                Column::Url if is_team => row.child(badge("TEAM", theme.colors.team_accent)),
-                Column::Protocol if entry.level == LogLevel::Debug => {
-                    row.child(badge("DBG", theme.colors.info))
-                }
-                Column::Status if entry.troubleshoot_hint.is_some() => row.child(hint_badge(theme)),
-                _ => row,
-            };
-            row.child(cell(column, i, entry, row_color, theme).child(paint.text(text, at)))
-        });
-    row.when(is_team, |el| el.child(div().w(px(108.0)).flex_shrink_0()))
+        );
+    COLUMNS.iter().fold(row, |row, &(column, _, width)| {
+        let cell = cell(column, width);
+        let Some((_, text, at)) = texts.iter().find(|(col, ..)| *col == column) else {
+            return row.child(cell);
+        };
+        let cell = match column {
+            Column::Url => cell
+                .debug_selector(move || format!("console-url-{i}"))
+                .flex()
+                .items_center()
+                .gap(px(8.0))
+                .text_color(url_color(entry, theme)),
+            Column::Method => cell.text_color(theme.method_color(&entry.method)),
+            Column::Status => cell
+                .flex()
+                .items_center()
+                .gap(px(4.0))
+                .text_color(status_color(entry, theme))
+                .when(entry.troubleshoot_hint.is_some(), |el| {
+                    el.child(tag("?", c.warning, c.warning.opacity(0.2)))
+                }),
+            _ => cell.text_color(c.text_secondary),
+        };
+        let cell = cell.child(paint.text(text.clone(), *at));
+        row.child(cell.when(column == Column::Url && is_team, |el| {
+            el.child(tag("TEAM", c.team_tag_fg, c.team_tag_bg))
+        }))
+    })
 }

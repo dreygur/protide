@@ -11,7 +11,7 @@ use super::engine::TextSelection;
 use super::host::{SelectionHost, on_press, selection_text};
 use super::model::SelectableLines;
 use super::text::TextLines;
-use crate::components::json_tree::with_copy_menu;
+use crate::components::ui_kit::with_copy_menu;
 use crate::theme::Colors;
 
 /// Low bits of a surface key that name the site, the rest naming the row.

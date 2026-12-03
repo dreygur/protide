@@ -22,6 +22,7 @@ impl<E: WebSocketExecutor> RequestPanel<E> {
 
     fn apply_sio_events(&mut self, batch: Vec<SioUiEvent>, cx: &mut Context<Self>) {
         let mut events = Vec::new();
+        let mut failure = None;
         for event in batch {
             match event {
                 SioUiEvent::Connected { namespace } => self.sio_connected(namespace),
@@ -33,7 +34,7 @@ impl<E: WebSocketExecutor> RequestPanel<E> {
                 SioUiEvent::Error(e) => {
                     log::error!("SIO error: {}", e);
                     self.sio_closed();
-                    events.push(SioEvent {
+                    failure = Some(SioEvent {
                         direction: SioDirection::Received,
                         namespace: self.sio_namespace.clone(),
                         event_name: "error".into(),
@@ -45,7 +46,13 @@ impl<E: WebSocketExecutor> RequestPanel<E> {
                 }
             }
         }
-        self.sio_log.update(cx, |log, cx| log.push(events, cx));
+        // `cut_at_close` leaves an error last in its batch.
+        self.sio_log.update(cx, |log, cx| {
+            log.push(events, cx);
+            if let Some(failure) = failure {
+                log.push_error(failure, cx);
+            }
+        });
         cx.notify();
     }
 

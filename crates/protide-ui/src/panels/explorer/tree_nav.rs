@@ -50,12 +50,6 @@ impl ExplorerPanel {
         );
     }
 
-    /// Toggle collections section expanded/collapsed
-    pub(super) fn toggle_collections(&mut self, cx: &mut Context<Self>) {
-        self.collections_expanded = !self.collections_expanded;
-        cx.notify();
-    }
-
     /// Toggle a folder's expanded state
     pub(super) fn toggle_collection_folder(&mut self, path: PathBuf, cx: &mut Context<Self>) {
         fn toggle_in_items(items: &mut [CollectionItem], target: &PathBuf) -> bool {

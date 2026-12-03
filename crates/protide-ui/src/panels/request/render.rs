@@ -5,7 +5,7 @@ use super::RequestPanel;
 use crate::components::selection::selection_root;
 use gpui::{
     Context, IntoElement, KeyDownEvent, MouseButton, MouseMoveEvent, ParentElement, Render, Styled,
-    Window, deferred, div, prelude::*, px,
+    Window, deferred, div, prelude::*,
 };
 use protide_core::execution::ws::WebSocketExecutor;
 
@@ -22,28 +22,6 @@ impl<E: WebSocketExecutor> Render for RequestPanel<E> {
             .relative()
             .track_focus(&self.body_focus)
             .capture_key_down(cx.listener(|this, event: &KeyDownEvent, _, cx| {
-                if event.keystroke.key == "escape" {
-                    if this.mode_dropdown_open {
-                        this.mode_dropdown_open = false;
-                        cx.notify();
-                        return;
-                    }
-                    if this.method_dropdown_open {
-                        this.method_dropdown_open = false;
-                        cx.notify();
-                        return;
-                    }
-                    if this.grpc_service_picker_open {
-                        this.grpc_service_picker_open = false;
-                        cx.notify();
-                        return;
-                    }
-                    if this.grpc_method_picker_open {
-                        this.grpc_method_picker_open = false;
-                        cx.notify();
-                        return;
-                    }
-                }
                 if this.active_edit.is_some() {
                     this.handle_edit_key(event, cx);
                 }
@@ -55,25 +33,8 @@ impl<E: WebSocketExecutor> Render for RequestPanel<E> {
                         this.active_edit = None;
                         cx.notify();
                     }
-                    if this.method_dropdown_open {
-                        this.method_dropdown_open = false;
-                        cx.notify();
-                    }
-                    if this.mode_dropdown_open {
-                        this.mode_dropdown_open = false;
-                        cx.notify();
-                    }
-                    if this.grpc_service_picker_open {
-                        this.grpc_service_picker_open = false;
-                        cx.notify();
-                    }
-                    if this.grpc_method_picker_open {
-                        this.grpc_method_picker_open = false;
-                        cx.notify();
-                    }
                 }),
             )
-            .child(self.render_url_bar(window, cx))
             .child(self.render_tabs(cx))
             .child({
                 let base = selection_root(&self.texts.selection, cx)
@@ -83,23 +44,9 @@ impl<E: WebSocketExecutor> Render for RequestPanel<E> {
                 if self.shows_playground() {
                     base.overflow_hidden()
                 } else {
-                    base.p(px(12.0))
-                        .overflow_scroll()
-                        .track_scroll(&self.texts.tab_scroll)
+                    base.overflow_scroll().track_scroll(&self.texts.tab_scroll)
                 }
-                .child(self.render_tab_content(cx))
-            })
-            .when(self.method_dropdown_open, |el| {
-                el.child(deferred(self.render_method_dropdown_overlay(window, cx)).with_priority(1))
-            })
-            .when(self.mode_dropdown_open, |el| {
-                el.child(deferred(self.render_mode_dropdown_overlay(cx)).with_priority(1))
-            })
-            .when(self.grpc_service_picker_open, |el| {
-                el.child(deferred(self.render_grpc_service_dropdown_overlay(cx)).with_priority(1))
-            })
-            .when(self.grpc_method_picker_open, |el| {
-                el.child(deferred(self.render_grpc_method_dropdown_overlay(cx)).with_priority(1))
+                .child(self.render_tab_content(window, cx))
             })
             .when(self.kv_col_drag.is_some(), |el| {
                 el.child(

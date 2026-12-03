@@ -1,6 +1,8 @@
 use super::json_select::Site;
 use super::*;
+use crate::components::icons::ICON_INBOX;
 use crate::components::selection::selectable_text;
+use crate::components::ui_kit::empty_state;
 
 impl ResponsePanel {
     pub(super) fn render_tests_tab(&self, cx: &Context<Self>) -> gpui::AnyElement {
@@ -10,43 +12,34 @@ impl ResponsePanel {
         let failed_count = test_count - passed_count;
 
         if test_count == 0 {
-            return div()
-                .size_full()
+            return empty_state(
+                ICON_INBOX,
+                "No tests have been run yet",
+                "Add tests in the Scripts tab and send a request",
+                None,
+                cx,
+            )
+            .into_any_element();
+        }
+        let pill = |tone: gpui::Hsla, mark: &'static str, label: String| {
+            div()
+                .px(px(10.0))
+                .py(px(6.0))
                 .flex()
                 .items_center()
-                .justify_center()
-                .child(
-                    div()
-                        .flex()
-                        .flex_col()
-                        .items_center()
-                        .gap(px(8.0))
-                        .child(div().flex().items_center().child(icon(
-                            ICON_CHECK,
-                            ICON_MD,
-                            theme.colors.text_muted.opacity(0.5),
-                        )))
-                        .child(
-                            div()
-                                .text_size(px(12.0))
-                                .text_color(theme.colors.text_muted)
-                                .child("No tests have been run yet"),
-                        )
-                        .child(
-                            div()
-                                .text_size(px(11.0))
-                                .text_color(theme.colors.text_muted.opacity(0.7))
-                                .child("Add tests in the Scripts tab and send a request"),
-                        ),
-                )
-                .into_any_element();
-        }
+                .gap(px(6.0))
+                .bg(tone.opacity(0.12))
+                .text_size(px(theme::text::BODY))
+                .font_weight(gpui::FontWeight::MEDIUM)
+                .text_color(tone)
+                .child(icon(mark, ICON_SM, tone))
+                .child(label)
+        };
 
         div()
             .size_full()
             .flex()
             .flex_col()
-            // Summary bar
             .child(
                 div()
                     .w_full()
@@ -54,49 +47,17 @@ impl ResponsePanel {
                     .items_center()
                     .gap(px(12.0))
                     .pb(px(12.0))
-                    .child(
-                        div()
-                            .px(px(10.0))
-                            .py(px(6.0))
-                            .bg(theme.colors.status_success.opacity(0.12))
-                            .flex()
-                            .items_center()
-                            .gap(px(6.0))
-                            .child(div().flex().items_center().child(icon(
-                                ICON_CHECK,
-                                ICON_SM,
-                                theme.colors.status_success,
-                            )))
-                            .child(
-                                div()
-                                    .text_size(px(12.0))
-                                    .font_weight(gpui::FontWeight::MEDIUM)
-                                    .text_color(theme.colors.status_success)
-                                    .child(format!("{} passed", passed_count)),
-                            ),
-                    )
+                    .child(pill(
+                        theme.colors.success,
+                        ICON_CHECK,
+                        format!("{passed_count} passed"),
+                    ))
                     .when(failed_count > 0, |el| {
-                        el.child(
-                            div()
-                                .px(px(10.0))
-                                .py(px(6.0))
-                                .bg(theme.colors.status_client_error.opacity(0.12))
-                                .flex()
-                                .items_center()
-                                .gap(px(6.0))
-                                .child(div().flex().items_center().child(icon(
-                                    ICON_CLOSE,
-                                    ICON_SM,
-                                    theme.colors.status_client_error,
-                                )))
-                                .child(
-                                    div()
-                                        .text_size(px(12.0))
-                                        .font_weight(gpui::FontWeight::MEDIUM)
-                                        .text_color(theme.colors.status_client_error)
-                                        .child(format!("{} failed", failed_count)),
-                                ),
-                        )
+                        el.child(pill(
+                            theme.colors.error,
+                            ICON_CLOSE,
+                            format!("{failed_count} failed"),
+                        ))
                     }),
             )
             // Test results list
@@ -107,8 +68,8 @@ impl ResponsePanel {
                     .w_full()
                     .overflow_scroll()
                     .border_1()
-                    .border_color(theme.colors.border)
-                    .bg(theme.colors.bg_tertiary)
+                    .border_color(theme.colors.border_control)
+                    .bg(theme.colors.bg_secondary)
                     .children(self.test_results.iter().enumerate().map(|(i, result)| {
                         let is_last = i == test_count - 1;
                         let text = |site: Site, value: String| {
@@ -123,7 +84,7 @@ impl ResponsePanel {
                             .gap(px(10.0))
                             .when(!is_last, |el| {
                                 el.border_b_1()
-                                    .border_color(theme.colors.border.opacity(0.5))
+                                    .border_color(theme.colors.border.opacity(0.6))
                             })
                             // Status icon
                             .child(
@@ -133,18 +94,18 @@ impl ResponsePanel {
                                     .items_center()
                                     .justify_center()
                                     .when(result.passed, |el| {
-                                        el.bg(theme.colors.status_success.opacity(0.15)).child(
-                                            icon(ICON_CHECK, ICON_SM, theme.colors.status_success),
-                                        )
+                                        el.bg(theme.colors.success.opacity(0.15)).child(icon(
+                                            ICON_CHECK,
+                                            ICON_SM,
+                                            theme.colors.success,
+                                        ))
                                     })
                                     .when(!result.passed, |el| {
-                                        el.bg(theme.colors.status_client_error.opacity(0.15)).child(
-                                            icon(
-                                                ICON_CLOSE,
-                                                ICON_SM,
-                                                theme.colors.status_client_error,
-                                            ),
-                                        )
+                                        el.bg(theme.colors.error.opacity(0.15)).child(icon(
+                                            ICON_CLOSE,
+                                            ICON_SM,
+                                            theme.colors.error,
+                                        ))
                                     }),
                             )
                             // Test name
@@ -168,8 +129,8 @@ impl ResponsePanel {
                                                 .gap(px(8.0))
                                                 .child(
                                                     div()
-                                                        .text_size(px(10.0))
-                                                        .text_color(theme.colors.text_muted)
+                                                        .text_size(px(theme::text::META))
+                                                        .text_color(theme.colors.text_secondary)
                                                         .child(text(
                                                             Site::TestExpected,
                                                             format!(
@@ -180,8 +141,8 @@ impl ResponsePanel {
                                                 )
                                                 .child(
                                                     div()
-                                                        .text_size(px(10.0))
-                                                        .text_color(theme.colors.text_muted)
+                                                        .text_size(px(theme::text::META))
+                                                        .text_color(theme.colors.text_secondary)
                                                         .child(text(
                                                             Site::TestActual,
                                                             format!("Actual: {}", result.actual),

@@ -1,7 +1,9 @@
 use super::json_select::Site;
 use super::*;
 use crate::components::clip::clip_body;
+use crate::components::icons::ICON_FILE;
 use crate::components::selection::selectable_text;
+use crate::components::ui_kit::empty_state;
 
 #[derive(Debug, Clone, PartialEq)]
 pub(super) enum HtmlStyle {
@@ -226,19 +228,7 @@ impl ResponsePanel {
         let blocks = extract_blocks(body);
 
         if blocks.is_empty() {
-            return div()
-                .flex_1()
-                .w_full()
-                .flex()
-                .items_center()
-                .justify_center()
-                .child(
-                    div()
-                        .text_size(px(12.0))
-                        .text_color(theme.colors.text_muted)
-                        .child("No readable content"),
-                )
-                .into_any_element();
+            return empty_state(ICON_FILE, "No readable content", "", None, cx).into_any_element();
         }
 
         let rendered: Vec<gpui::AnyElement> = blocks
@@ -276,16 +266,16 @@ impl ResponsePanel {
                         .pt(px(8.0))
                         .text_size(px(13.0))
                         .font_weight(gpui::FontWeight::MEDIUM)
-                        .text_color(theme.colors.text_secondary),
+                        .text_color(theme.colors.text_soft),
                     HtmlStyle::Code => div()
                         .w_full()
                         .my(px(4.0))
                         .p(px(6.0))
-                        .bg(theme.colors.bg_tertiary)
+                        .bg(theme.colors.bg_elevated)
                         .border_l_4()
                         .border_color(theme.colors.accent.opacity(0.4))
                         .text_size(px(11.5))
-                        .text_color(theme.colors.text_secondary),
+                        .text_color(theme.colors.text_soft),
                     HtmlStyle::Dim => div()
                         .w_full()
                         .py(px(4.0))
@@ -295,7 +285,7 @@ impl ResponsePanel {
                         .w_full()
                         .py(px(2.0))
                         .text_size(px(12.5))
-                        .text_color(theme.colors.text_secondary),
+                        .text_color(theme.colors.text_soft),
                 };
                 block.child(text).into_any_element()
             })

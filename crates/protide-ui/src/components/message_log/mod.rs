@@ -11,12 +11,15 @@ mod select;
 use std::collections::{HashSet, VecDeque};
 
 use gpui::{
-    Context, FollowMode, Hsla, IntoElement, ListAlignment, ListState, Render, Styled, Window, list,
+    Context, FollowMode, IntoElement, ListAlignment, ListState, Render, Styled, Window, list,
     prelude::*, px,
 };
 use protide_core::execution::ring_buffer::RingBuffer;
 
+use crate::components::icons::ICON_INBOX;
 use crate::components::selection::{TextSelection, selection_root};
+use crate::components::ui_kit::empty_state;
+use crate::theme::space;
 
 pub(crate) use header::{HeaderItem, Tint, direction_label, meta_label};
 pub(crate) use intake::{cut_at_close, spawn_batches, yield_now};
@@ -31,11 +34,17 @@ const LIST_OVERDRAW: f32 = 2048.0;
 
 /// What differs between the entries of one log and another.
 pub(crate) trait LogEntry: 'static {
+    /// What an empty log says.
+    const EMPTY: &'static str;
+    /// What a log says when the filter hides every entry.
+    const NO_MATCH: &'static str = "Nothing matches the filter.";
     /// The text a card shows, previews when folded, and parses as JSON.
     fn body(&self) -> &str;
     /// Header items between the fold chevron and the folded preview.
     fn header(&self) -> Vec<HeaderItem>;
-    fn card_bg(&self, theme: &crate::theme::Theme) -> Hsla;
+    /// The hue a sent or ack card is tinted with; `None` for a plain
+    /// received one. `card::card_bg` turns it into the card's colour.
+    fn card_tint(&self) -> Option<Tint>;
     /// Whether the log filter `filter` shows this entry.
     fn matches(&self, _filter: &str) -> bool {
         true
@@ -53,6 +62,8 @@ pub(crate) struct MessageLog<T> {
     pub(crate) list: ListState,
     /// Seqs of folded cards.
     pub(crate) folded: HashSet<usize>,
+    /// Seqs of entries that report a failure, drawn as error cards.
+    errors: HashSet<usize>,
     pub(crate) json: JsonCache,
     /// Over every message's header and body, each a surface (see `select`).
     selection: TextSelection,
@@ -69,14 +80,10 @@ impl<T: LogEntry> MessageLog<T> {
             filter: String::new(),
             list,
             folded: HashSet::new(),
+            errors: HashSet::new(),
             json: JsonCache::new(),
             selection: TextSelection::new(None, cx),
         }
-    }
-
-    /// Rows the list shows.
-    pub(crate) fn shown_len(&self) -> usize {
-        self.shown.len()
     }
 
     /// Pushes `items` and mirrors the ring buffer's evictions and the
@@ -99,6 +106,7 @@ impl<T: LogEntry> MessageLog<T> {
         }
         if first > old_first {
             self.folded.retain(|seq| *seq >= first);
+            self.errors.retain(|seq| *seq >= first);
             self.json.retain(|seq, _| *seq >= first);
             self.selection
                 .retain_surfaces(|surface| seq_of(surface) >= first);
@@ -117,10 +125,18 @@ impl<T: LogEntry> MessageLog<T> {
         cx.notify();
     }
 
+    /// Pushes `item` as an error card: its body reads as a failure.
+    pub(crate) fn push_error(&mut self, item: T, cx: &mut Context<Self>) {
+        self.push(vec![item], cx);
+        let last = self.entries.first_seq() + self.entries.len() - 1;
+        self.errors.insert(last);
+    }
+
     pub(crate) fn clear(&mut self, cx: &mut Context<Self>) {
         self.entries.clear();
         self.shown.clear();
         self.folded.clear();
+        self.errors.clear();
         self.json.clear();
         self.selection.retain_surfaces(|_| false);
         self.list.reset(0);
@@ -157,13 +173,25 @@ impl<T: LogEntry> MessageLog<T> {
 
 impl<T: LogEntry> Render for MessageLog<T> {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        selection_root(&self.selection, cx).size_full().child(
-            list(
-                self.list.clone(),
-                cx.processor(|log, ix, _, cx| log.render_row(ix, cx)),
-            )
+        if self.shown.is_empty() {
+            let text = if self.entries.is_empty() {
+                T::EMPTY
+            } else {
+                T::NO_MATCH
+            };
+            return empty_state(ICON_INBOX, "", text, None, cx).into_any_element();
+        }
+        selection_root(&self.selection, cx)
             .size_full()
-            .p(px(8.0)),
-        )
+            .child(
+                list(
+                    self.list.clone(),
+                    cx.processor(|log, ix, _, cx| log.render_row(ix, cx)),
+                )
+                .size_full()
+                .px(px(space::XL))
+                .py(px(space::LG)),
+            )
+            .into_any_element()
     }
 }

@@ -65,7 +65,7 @@ impl ResponsePanel {
                     .debug_selector(|| "json-tree".to_string())
                     .size_full()
                     .overflow_scroll()
-                    .font_family(SharedString::from("JetBrains Mono"))
+                    .font_family(theme::MONO_FONT)
                     .text_size(px(ROW_FONT))
                     .track_scroll(&self.json_scroll_handle_div)
                     .children(rows)
@@ -83,7 +83,7 @@ impl ResponsePanel {
                             .collect::<Vec<_>>()
                     }),
                 )
-                .font_family(SharedString::from("JetBrains Mono"))
+                .font_family(theme::MONO_FONT)
                 .text_size(px(ROW_FONT))
                 .size_full()
                 .track_scroll(&self.json_scroll_handle)

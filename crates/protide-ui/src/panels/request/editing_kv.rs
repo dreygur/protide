@@ -38,11 +38,6 @@ impl<E: WebSocketExecutor> RequestPanel<E> {
         }
     }
 
-    pub(super) fn add_grpc_meta(&mut self, cx: &mut Context<Self>) {
-        self.grpc_metadata.push(KeyValuePair::default());
-        cx.notify();
-    }
-
     pub(super) fn remove_grpc_meta(&mut self, index: usize, cx: &mut Context<Self>) {
         if index < self.grpc_metadata.len() && self.grpc_metadata.len() > 1 {
             self.grpc_metadata.remove(index);

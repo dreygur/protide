@@ -1,13 +1,17 @@
-//! Socket.IO namespaces row: chips of connected namespaces, the selected one
-//! is where Emit sends, plus a field to connect another.
+//! Socket.IO namespaces section: a field to connect another namespace, then
+//! chips of the connected ones; the selected one is where Emit sends.
 
 use gpui::{Context, IntoElement, ParentElement, SharedString, Styled, div, prelude::*, px};
 
 use super::super::request_types::EditTarget;
 use super::RequestPanel;
-use super::render_socketio_helpers::{sio_action_button, sio_chip, sio_chip_remove};
-use crate::theme;
+use super::render_compose::{action_button, section_title};
+use super::render_socketio_helpers::{sio_chip, sio_chip_remove};
+use crate::theme::{self, space};
 use protide_core::execution::ws::WebSocketExecutor;
+
+/// Between a section's title, fields and chips.
+pub(super) const SECTION_GAP: f32 = 10.0;
 
 impl<E: WebSocketExecutor> RequestPanel<E> {
     pub(super) fn render_socketio_namespaces(
@@ -21,29 +25,21 @@ impl<E: WebSocketExecutor> RequestPanel<E> {
         div()
             .flex()
             .flex_col()
-            .gap(px(4.0))
+            .gap(px(SECTION_GAP))
+            .child(section_title("Namespaces", cx))
             .child(
                 div()
                     .flex()
-                    .gap(px(6.0))
-                    .items_end()
+                    .gap(px(space::SM))
+                    .child(self.render_input(EditTarget::SioNamespaceInput, "/another", cx))
                     .child(
-                        self.render_field(
-                            "CONNECTED NAMESPACES",
-                            EditTarget::SioNamespaceInput,
-                            "/another",
-                            cx,
-                        )
-                        .flex_1(),
-                    )
-                    .child(
-                        sio_action_button(&theme, "sio-ns-add-btn", "Add", is_connected).on_click(
+                        action_button("sio-ns-add-btn", "Add", is_connected, cx).on_click(
                             cx.listener(|this, _, _, cx| this.connect_socketio_namespace(cx)),
                         ),
                     ),
             )
             .when(!namespaces.is_empty(), |el| {
-                el.child(div().flex().flex_wrap().gap(px(4.0)).children(
+                el.child(div().flex().flex_wrap().gap(px(space::SM)).children(
                     namespaces.into_iter().enumerate().map(|(i, ns)| {
                         let chip_id = SharedString::from(format!("sio-ns-{ns}"));
                         let selected = ns.clone();

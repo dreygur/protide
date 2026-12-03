@@ -1,15 +1,15 @@
-//! Socket.IO rooms row: room name, the join and leave event names, and the
-//! chips of joined rooms.
+//! Socket.IO rooms section: room name, the join and leave event names, Join,
+//! and the chips of joined rooms.
 
 use gpui::{Context, IntoElement, ParentElement, SharedString, Styled, div, prelude::*, px};
 
 use super::super::request_types::EditTarget;
 use super::RequestPanel;
-use super::render_socketio_helpers::{sio_action_button, sio_chip, sio_chip_remove};
-use crate::theme;
+use super::render_compose::{action_button, section_title};
+use super::render_socketio_helpers::{sio_chip, sio_chip_remove};
+use super::render_socketio_namespaces::SECTION_GAP;
+use crate::theme::{self, space};
 use protide_core::execution::ws::WebSocketExecutor;
-
-const EVENT_NAME_W: f32 = 90.0;
 
 impl<E: WebSocketExecutor> RequestPanel<E> {
     pub(super) fn render_socketio_rooms(
@@ -22,36 +22,33 @@ impl<E: WebSocketExecutor> RequestPanel<E> {
         div()
             .flex()
             .flex_col()
-            .gap(px(4.0))
+            .gap(px(SECTION_GAP))
+            .child(section_title("Rooms", cx))
+            .child(self.render_field("Room", EditTarget::SioRoomName, "room-name", cx))
             .child(
                 div()
                     .flex()
-                    .gap(px(6.0))
-                    .items_end()
+                    .gap(px(space::SM))
                     .child(
-                        self.render_field("ROOMS", EditTarget::SioRoomName, "room-name", cx)
+                        self.render_field("Join event", EditTarget::SioJoinEvent, "join", cx)
                             .flex_1(),
                     )
                     .child(
-                        self.render_field("JOIN EVENT", EditTarget::SioJoinEvent, "join", cx)
-                            .w(px(EVENT_NAME_W)),
-                    )
-                    .child(
-                        self.render_field("LEAVE EVENT", EditTarget::SioLeaveEvent, "leave", cx)
-                            .w(px(EVENT_NAME_W)),
-                    )
-                    .child(
-                        sio_action_button(&theme, "sio-join-btn", "Join", is_connected).on_click(
-                            cx.listener(move |this, _, _, cx| {
-                                if is_connected {
-                                    this.join_socketio_room(cx);
-                                }
-                            }),
-                        ),
+                        self.render_field("Leave event", EditTarget::SioLeaveEvent, "leave", cx)
+                            .flex_1(),
                     ),
             )
+            .child(div().flex().child(
+                action_button("sio-join-btn", "Join", is_connected, cx).on_click(cx.listener(
+                    move |this, _, _, cx| {
+                        if is_connected {
+                            this.join_socketio_room(cx);
+                        }
+                    },
+                )),
+            ))
             .when(!active_rooms.is_empty(), |el| {
-                el.child(div().flex().flex_wrap().gap(px(4.0)).children(
+                el.child(div().flex().flex_wrap().gap(px(space::SM)).children(
                     active_rooms.into_iter().map(|room| {
                         let remove_id = SharedString::from(format!("leave-room-{room}"));
                         let chip_id = SharedString::from(format!("sio-room-{room}"));

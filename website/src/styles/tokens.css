@@ -1,4 +1,4 @@
-/* Design tokens — exact values from the app's theme.rs (Colors::dark() / Colors::light()).
+/* Design tokens: exact values from the app's theme/colors.rs (Colors::dark() / Colors::light()).
    light-dark() picks per mode from `color-scheme`: the system preference on the landing
    page, and next-themes' explicit `color-scheme` on docs pages, so one declaration
    covers both modes and the docs light/dark toggle. */
@@ -7,9 +7,9 @@
 
   /* ── Backgrounds ── */
   --color-bg-primary:   light-dark(#ffffff, #0d0d0f);
-  --color-bg-secondary: light-dark(#f3f3f3, #111113);
-  --color-bg-tertiary:  light-dark(#e8e8e8, #131315);
-  --color-bg-elevated:  light-dark(#ffffff, #1b1b1e);
+  --color-bg-secondary: light-dark(#f3f3f3, #0f0f12);
+  --color-bg-tertiary:  light-dark(#e8e8e8, #131316);
+  --color-bg-elevated:  light-dark(#ffffff, #18181d);
 
   /* ── Text ── */
   --color-text-primary:   light-dark(#1e1e1e, #e4e4ed);
@@ -17,30 +17,30 @@
   --color-text-muted:     light-dark(#686868, #818195);
 
   /* ── Borders & accent ── */
-  --color-border:       light-dark(#d4d4d4, #252529);
+  --color-border:       light-dark(#d4d4d4, #222227);
   --color-accent:       light-dark(#006bb2, #4ade80);
   --color-accent-hover: light-dark(#005a96, #6ee7a0);
 
   /* ── HTTP method colors ── */
-  --color-method-get:     light-dark(#157739, #4ade80);
-  --color-method-post:    light-dark(#0763d4, #60a5fa);
-  --color-method-put:     light-dark(#876203, #fbbf24);
-  --color-method-patch:   light-dark(#a84e04, #fb923c);
-  --color-method-delete:  light-dark(#d10b0b, #f87171);
-  --color-method-head:    light-dark(#460bf4, #a78bfa);
-  --color-method-options: light-dark(#576982, #94a3b8);
+  --color-method-get:     light-dark(#15763a, #6fd897);
+  --color-method-post:    light-dark(#0762d5, #7cb4fb);
+  --color-method-put:     light-dark(#895f03, #f5c55a);
+  --color-method-patch:   light-dark(#a94c04, #f9a86a);
+  --color-method-delete:  light-dark(#d10b0b, #f58b8b);
+  --color-method-head:    light-dark(#852ef6, #c9a5f8);
+  --color-method-options: light-dark(#626293, #a8a8b8);
 
   /* ── Protocol colors ── */
-  --color-proto-ws:      light-dark(#047653, #34d399);
-  --color-proto-grpc:    light-dark(#4338ca, #818cf8);
-  --color-proto-graphql: light-dark(#c5216a, #f472b6);
-  --color-proto-trpc:    light-dark(#4338ca, #818cf8);
-  --color-proto-sio:     light-dark(#047653, #34d399);
+  --color-proto-ws:      light-dark(#047653, #5fd3b0);
+  --color-proto-grpc:    light-dark(#4338ca, #9ba3fa);
+  --color-proto-graphql: light-dark(#c5216a, #f58fc4);
+  --color-proto-trpc:    light-dark(#4338ca, #9ba3fa);
+  --color-proto-sio:     light-dark(#047653, #5fd3b0);
 
   /* ── Status codes ── */
-  --color-status-2xx: light-dark(#2c7730, #4ade80);
+  --color-status-2xx: light-dark(#2c7730, #86e0a6);
   --color-status-3xx: light-dark(#aa4d00, #fbbf24);
-  --color-status-4xx: light-dark(#c62828, #fb923c);
+  --color-status-4xx: light-dark(#c62828, #f58b8b);
 
   /* ── Typography (JetBrains Mono, as in the app; loaded via next/font) ── */
   --font-family-mono: var(--font-jetbrains-mono), ui-monospace, SFMono-Regular, Menlo, monospace;

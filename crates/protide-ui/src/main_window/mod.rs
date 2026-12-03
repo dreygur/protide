@@ -1,12 +1,13 @@
 //! Main application window
 
 mod codegen;
+mod dock;
 mod drag;
 mod help;
+mod layout;
 mod overlays;
+mod rail;
 mod render;
-mod render_response_strip;
-mod render_sidebar;
 mod select;
 pub(crate) mod shortcuts;
 mod statusbar;
@@ -20,7 +21,8 @@ mod visibility;
 use std::path::PathBuf;
 use std::rc::Rc;
 
-use gpui::{Context, Entity, FocusHandle, WeakEntity, Window, prelude::*};
+use gpui::{Context, Entity, FocusHandle, Subscription, WeakEntity, Window, prelude::*};
+pub use layout::{DockTab, SidebarView};
 pub use shortcuts::register_keybindings;
 
 gpui::actions!(
@@ -41,15 +43,12 @@ gpui::actions!(
 
 use super::panels::presence::{ConnectionStatus, PeerSource, PresenceManager};
 use super::panels::{
-    ConsoleEntry, ConsolePanel, DocsPanel, ExplorerPanel, MockServerPanel, RequestPanel,
-    ResponsePanel, RunnerPanel,
+    ConsoleEntry, ConsolePanel, DocsPanel, ExplorerEvent, ExplorerPanel, MockServerPanel,
+    RequestPanel, ResponseEvent, ResponsePanel, RunnerPanel,
 };
-use crate::components::icons::{
-    ICON_CLOSE, ICON_COPY, ICON_FOLDER, ICON_MAXIMIZE, ICON_MD, ICON_MENU, ICON_MINIMIZE,
-    ICON_MOON, ICON_REFRESH, ICON_SETTINGS, ICON_SM, ICON_SUN, ICON_WINDOW_CLOSE, icon,
-};
+use crate::components::icons::{ICON_CLOSE, ICON_COPY, ICON_SM, icon};
 use crate::theme;
-use gpui_component::input::{Input, InputState};
+use gpui_component::input::InputState;
 use protide_core::sync::{SyncEngine, SyncEvent};
 
 /// Builds a started sync engine, syncing through the folder given if any.
@@ -57,32 +56,44 @@ use protide_core::sync::{SyncEngine, SyncEvent};
 /// it listens on the network.
 pub type StartSync = Rc<dyn Fn(Option<std::path::PathBuf>) -> SyncEngine>;
 
+/// Pref key of the request share of the request and response row.
+const REQUEST_RATIO_PREF: &str = "main.request_ratio";
+
+/// Pref key of the aside width for `view`.
+fn aside_pref(view: SidebarView) -> String {
+    format!("main.aside_width.{}", view as usize)
+}
+
 /// Main window containing the application layout
 pub struct MainWindow {
     pub(super) explorer: Entity<ExplorerPanel>,
     pub(super) runner_panel: Entity<RunnerPanel>,
-    pub(super) show_runner: bool,
     pub(super) request_panel: Entity<RequestPanel>,
     pub(super) response_panel: Entity<ResponsePanel>,
     pub(super) mock_server_panel: Entity<MockServerPanel>,
     pub(super) console_panel: Entity<ConsolePanel>,
     pub(super) docs_panel: Entity<DocsPanel>,
-    pub(super) show_console: bool,
-    pub(super) console_height: f32,
-    pub(super) drag_console: Option<(f32, f32)>,
-    pub(super) show_mock_server: bool,
-    pub(super) show_docs: bool,
-    pub(super) docs_width: f32,
-    pub(super) drag_docs: Option<(f32, f32)>,
+    /// Cmd+B hides the aside; the rail stays.
     pub(super) sidebar_collapsed: bool,
-    pub(super) response_collapsed: bool,
-    pub(super) sidebar_width: f32,
-    pub(super) request_height: f32,
-    pub(super) mock_server_width: f32,
-    pub(super) codegen_panel_width: f32,
+    /// What the rail puts in the aside.
+    pub(super) sidebar_view: SidebarView,
+    /// Aside width per `SidebarView`, in its declaration order.
+    pub(super) aside_widths: [f32; 4],
     pub(super) drag_sidebar: Option<(f32, f32)>,
+    pub(super) response_collapsed: bool,
+    /// Share of the request and response row the request takes.
+    pub(super) request_ratio: f32,
+    /// Width of that row in the last frame, for dragging the split.
+    pub(super) split_width: f32,
     pub(super) drag_response: Option<(f32, f32)>,
-    pub(super) drag_mock_server: Option<(f32, f32)>,
+    /// Request mode the layout last saw; tRPC folds the response on entry.
+    pub(super) shown_mode: &'static str,
+    pub(super) dock_open: bool,
+    pub(super) dock_tab: DockTab,
+    /// Dock height per `DockTab`, in its declaration order.
+    pub(super) dock_heights: [f32; 3],
+    pub(super) drag_dock: Option<(f32, f32)>,
+    pub(super) codegen_panel_width: f32,
     pub(super) drag_codegen: Option<(f32, f32)>,
     pub(super) pending_alert: Option<(String, String, bool)>,
     pub(super) pending_delete: Option<PathBuf>,
@@ -92,13 +103,15 @@ pub struct MainWindow {
     pub(super) show_about: bool,
     pub(super) focus: FocusHandle,
     selection: crate::components::selection::TextSelection,
-    /// Which title-bar menu is open (0=Protide, 1=Request, 2=View, 3=Help)
+    /// Which title bar menu is open (0=Protide, 1=Request, 2=View, 3=Help)
     pub(super) open_menu: Option<u8>,
     /// Keeps the on_app_quit subscription alive for the lifetime of the window.
     pub(super) _quit_sub: gpui::Subscription,
     /// Keeps the appearance-change subscription alive so the theme keeps
     /// tracking the OS light/dark setting for the lifetime of the window.
     pub(super) _appearance_sub: gpui::Subscription,
+    /// The explorer's view requests and the response panel's collapse button.
+    _panel_subs: [Subscription; 2],
     /// Collaboration presence manager
     pub(super) presence: PresenceManager,
     /// Sync engine for peer discovery and CRDT sync, present only while
@@ -176,6 +189,18 @@ impl MainWindow {
         let join_input =
             cx.new(|cx| InputState::new(window, cx).placeholder("amber otter river tiger 482"));
 
+        let panel_subs = [
+            cx.subscribe(&explorer, |this, _, event: &ExplorerEvent, cx| {
+                let ExplorerEvent::ShowView(view) = *event;
+                this.show_sidebar_view(view, cx);
+            }),
+            cx.subscribe(&response_panel, |this, _, event: &ResponseEvent, cx| {
+                let ResponseEvent::ToggleCollapse = event;
+                this.response_collapsed = !this.response_collapsed;
+                cx.notify();
+            }),
+        ];
+
         let sync_folder = crate::prefs::sync_folder();
         let sync_engine =
             crate::prefs::collaboration_enabled().then(|| start_sync(sync_folder.clone()));
@@ -200,28 +225,26 @@ impl MainWindow {
         Self {
             explorer,
             runner_panel,
-            show_runner: false,
             request_panel,
             response_panel,
             mock_server_panel,
             console_panel,
             docs_panel,
-            show_console: false,
-            console_height: 160.0,
-            drag_console: None,
-            show_mock_server: false,
-            show_docs: false,
-            docs_width: crate::prefs::get_f32("main.docs_width", 420.0),
-            drag_docs: None,
             sidebar_collapsed: false,
-            response_collapsed: false,
-            sidebar_width: crate::prefs::get_f32("main.sidebar_width", 250.0),
-            request_height: crate::prefs::get_f32("main.request_height", 320.0),
-            mock_server_width: crate::prefs::get_f32("main.mock_server_width", 320.0),
-            codegen_panel_width: crate::prefs::get_f32("main.codegen_panel_width", 400.0),
+            sidebar_view: SidebarView::default(),
+            aside_widths: SidebarView::ALL
+                .map(|v| crate::prefs::get_f32(&aside_pref(v), v.width())),
             drag_sidebar: None,
+            response_collapsed: false,
+            request_ratio: crate::prefs::get_f32(REQUEST_RATIO_PREF, 0.5),
+            split_width: 0.0,
             drag_response: None,
-            drag_mock_server: None,
+            shown_mode: "",
+            dock_open: false,
+            dock_tab: DockTab::default(),
+            dock_heights: DockTab::ALL.map(DockTab::height),
+            drag_dock: None,
+            codegen_panel_width: crate::prefs::get_f32("main.codegen_panel_width", 400.0),
             drag_codegen: None,
             pending_alert: None,
             pending_delete: None,
@@ -233,6 +256,7 @@ impl MainWindow {
             open_menu: None,
             _quit_sub: quit_sub,
             _appearance_sub: appearance_sub,
+            _panel_subs: panel_subs,
             presence,
             sync_engine,
             start_sync,
@@ -249,17 +273,10 @@ impl MainWindow {
         env_vars: std::collections::HashMap<String, String>,
         cx: &mut Context<Self>,
     ) {
-        self.close_all_overlays();
-        self.show_runner = true;
+        self.show_dock(DockTab::Runner, cx);
         self.runner_panel.update(cx, |panel, cx| {
             panel.start(collection_path, env_vars, cx);
         });
-        cx.notify();
-    }
-
-    pub fn close_runner(&mut self, cx: &mut Context<Self>) {
-        self.show_runner = false;
-        cx.notify();
     }
 
     /// Forward a local workspace file change to the sync engine for P2P broadcast.
@@ -299,10 +316,87 @@ impl MainWindow {
 
 #[cfg(test)]
 mod tests {
-    use super::{MainWindow, ShowHelp, SyncEngine};
-    use gpui::{AppContext as _, TestAppContext};
+    use super::{
+        DockTab, MainWindow, ShowHelp, SidebarView, SyncEngine, ToggleConsole, ToggleMockServer,
+    };
+    use gpui::{AppContext as _, Entity, Modifiers, TestAppContext, VisualTestContext};
 
-    /// Counter entity used as a lightweight stand-in — does not need Render.
+    /// A main window with the global keys bound and its root focused, as the
+    /// real app has on activation (a headless window never focuses itself).
+    fn open_window(cx: &mut TestAppContext) -> (Entity<MainWindow>, &mut VisualTestContext) {
+        crate::test_support::init_theme(cx);
+        cx.update(|cx| {
+            cx.set_global(crate::panels::RequestHistory::new());
+            super::register_keybindings(cx);
+        });
+        let (window, cx) = cx.add_window_view(|window, cx| {
+            MainWindow::build(
+                window,
+                cx,
+                std::rc::Rc::new(|_| SyncEngine::new(Default::default())),
+            )
+        });
+        let focus_handle = window.read_with(cx, |mw, _| mw.focus.clone());
+        cx.update(|window, app| window.focus(&focus_handle, app));
+        cx.run_until_parked();
+        (window, cx)
+    }
+
+    fn click(cx: &mut VisualTestContext, selector: &str) {
+        let at = crate::test_support::painted(cx, selector.to_string()).center();
+        cx.simulate_click(at, Modifiers::none());
+        cx.run_until_parked();
+    }
+
+    /// A rail button switches the aside to its view; the lit one hides the
+    /// aside and shows it again.
+    #[gpui::test]
+    fn the_rail_switches_the_aside_and_the_lit_button_hides_it(cx: &mut TestAppContext) {
+        let (window, cx) = open_window(cx);
+        let aside = |cx: &mut VisualTestContext| {
+            window.read_with(cx, |mw, cx| {
+                (
+                    mw.sidebar_collapsed,
+                    mw.sidebar_view,
+                    mw.explorer.read(cx).view(),
+                )
+            })
+        };
+
+        click(cx, "rail-History");
+        let history = SidebarView::History;
+        assert_eq!(aside(cx), (false, history, history));
+        click(cx, "rail-History");
+        assert_eq!(aside(cx), (true, history, history), "the lit button hides");
+        click(cx, "rail-History");
+        assert_eq!(aside(cx), (false, history, history), "and shows again");
+    }
+
+    /// The console and mock server toggles open the dock on their tab and
+    /// close it when it already shows that tab.
+    #[gpui::test]
+    fn the_dock_toggles_open_and_close_it_on_their_tab(cx: &mut TestAppContext) {
+        let (window, cx) = open_window(cx);
+        let dock = |cx: &mut VisualTestContext| {
+            window.read_with(cx, |mw, _| mw.dock_open.then_some(mw.dock_tab))
+        };
+
+        cx.dispatch_action(ToggleConsole);
+        cx.run_until_parked();
+        assert_eq!(dock(cx), Some(DockTab::Console));
+        cx.dispatch_action(ToggleMockServer);
+        cx.run_until_parked();
+        assert_eq!(dock(cx), Some(DockTab::MockServer), "switches the tab");
+        click(cx, "dock-tab-Runner");
+        assert_eq!(dock(cx), Some(DockTab::Runner));
+        click(cx, "toggle-console-btn");
+        assert_eq!(dock(cx), Some(DockTab::Console));
+        cx.dispatch_action(ToggleConsole);
+        cx.run_until_parked();
+        assert_eq!(dock(cx), None, "closes on its own tab");
+    }
+
+    /// Counter entity used as a lightweight stand in; it needs no Render.
     struct Counter(u32);
 
     /// Validates the C1 invariant: `WeakEntity::update` returns `Err` after all
@@ -319,41 +413,22 @@ mod tests {
         // Drop the only strong reference.
         drop(entity);
 
-        // Weak update must now return Err — the C1 loop-break relies on this.
+        // Weak update must now return Err: the poll loop's exit relies on this.
         assert!(weak.update(cx, |c, _| c.0).is_err());
     }
 
     /// Drives the real `ShowHelp` action through GPUI's action-dispatch
     /// system (in-process, no OS input) to prove `close_all_overlays()` is
     /// actually wired into the on_action handler registered in render() -
-    /// opening Help while the Test Runner is up must close the Runner, not
+    /// opening Help while a top menu is open must close the menu, not
     /// stack both overlays as it used to.
     #[gpui::test]
     fn test_show_help_action_closes_other_open_overlays(cx: &mut TestAppContext) {
-        cx.update(|cx| {
-            cx.set_global(gpui_component::Theme::default());
-            crate::theme::init(cx);
-            cx.set_global(crate::panels::RequestHistory::new());
-        });
-        let (window, cx) = cx.add_window_view(|window, cx| {
-            MainWindow::build(
-                window,
-                cx,
-                std::rc::Rc::new(|_| SyncEngine::new(Default::default())),
-            )
-        });
-
+        let (window, cx) = open_window(cx);
         window.update(cx, |mw, _| {
             assert!(!mw.show_help);
-            mw.show_runner = true;
+            mw.open_menu = Some(2);
         });
-        cx.run_until_parked();
-
-        // Actions dispatch from the currently focused node; the real app
-        // focuses the root on window activation, which a headless test
-        // window never does automatically.
-        let focus_handle = window.read_with(cx, |mw, _| mw.focus.clone());
-        cx.update(|window, app| window.focus(&focus_handle, app));
         cx.run_until_parked();
 
         cx.dispatch_action(ShowHelp);
@@ -362,40 +437,9 @@ mod tests {
         window.read_with(cx, |mw, _| {
             assert!(mw.show_help, "ShowHelp action should open the Help overlay");
             assert!(
-                !mw.show_runner,
-                "opening Help must close the already-open Test Runner overlay"
+                mw.open_menu.is_none(),
+                "opening Help must close the already open top menu"
             );
-        });
-    }
-
-    #[gpui::test]
-    fn the_response_strip_error_selects_without_folding(cx: &mut TestAppContext) {
-        crate::test_support::init_theme(cx);
-        cx.update(|cx| {
-            gpui_component::init(cx);
-            cx.set_global(crate::panels::RequestHistory::new());
-        });
-        crate::test_support::bind_text_keys(cx);
-        let (window, cx) = cx.add_window_view(|window, cx| {
-            MainWindow::build(
-                window,
-                cx,
-                std::rc::Rc::new(|_| SyncEngine::new(Default::default())),
-            )
-        });
-        // Folded, so the response panel's own copy of the error stays away.
-        window.update(cx, |mw, cx| {
-            mw.response_collapsed = true;
-            let error = "connection refused".to_string();
-            mw.response_panel.update(cx, |p, cx| p.set_error(error, cx));
-        });
-        cx.run_until_parked();
-
-        let (keyed, menu) = crate::test_support::copy_selectable(cx, super::select::RESPONSE_ERROR);
-        assert_eq!(keyed.as_deref(), Some("connection refused"));
-        assert_eq!(menu, keyed);
-        window.read_with(cx, |mw, _| {
-            assert!(mw.response_collapsed, "the strip stays folded")
         });
     }
 
@@ -404,23 +448,7 @@ mod tests {
     /// modifier: cmd on macOS, ctrl elsewhere.
     #[gpui::test]
     fn global_shortcuts_use_the_platform_modifier(cx: &mut TestAppContext) {
-        cx.update(|cx| {
-            cx.set_global(gpui_component::Theme::default());
-            crate::theme::init(cx);
-            cx.set_global(crate::panels::RequestHistory::new());
-            super::register_keybindings(cx);
-        });
-        let (window, cx) = cx.add_window_view(|window, cx| {
-            MainWindow::build(
-                window,
-                cx,
-                std::rc::Rc::new(|_| SyncEngine::new(Default::default())),
-            )
-        });
-        let focus_handle = window.read_with(cx, |mw, _| mw.focus.clone());
-        cx.update(|window, app| window.focus(&focus_handle, app));
-        cx.run_until_parked();
-
+        let (window, cx) = open_window(cx);
         let about = if cfg!(target_os = "macos") {
             "cmd-shift-a"
         } else {

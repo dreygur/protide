@@ -1,6 +1,9 @@
 use super::json_select::Site;
 use super::*;
+use crate::components::icons::ICON_INBOX;
 use crate::components::selection::selectable_text;
+use crate::components::ui_kit::counted;
+use crate::components::ui_kit::{count_chip, data_head, data_table, empty_state};
 
 impl ResponsePanel {
     pub(super) fn render_cookies_tab(
@@ -21,120 +24,43 @@ impl ResponsePanel {
         let cookie_count = cookies.len();
 
         if cookie_count == 0 {
-            return div()
-                .size_full()
-                .flex()
-                .items_center()
-                .justify_center()
-                .child(
-                    div()
-                        .flex()
-                        .flex_col()
-                        .items_center()
-                        .gap(px(8.0))
-                        .child(div().flex().items_center().child(icon(
-                            ICON_GLOBE,
-                            ICON_MD,
-                            theme.colors.text_muted.opacity(0.5),
-                        )))
-                        .child(
-                            div()
-                                .text_size(px(12.0))
-                                .text_color(theme.colors.text_muted)
-                                .child("No cookies in response"),
-                        ),
-                )
+            return empty_state(ICON_INBOX, "No cookies in response", "", None, cx)
                 .into_any_element();
         }
+        let head = |label: &'static str| div().px(px(12.0)).py(px(10.0)).child(label);
 
         div()
             .size_full()
             .flex()
             .flex_col()
-            // Toolbar
             .child(
-                div()
-                    .w_full()
-                    .flex()
-                    .items_center()
-                    .justify_between()
-                    .pb(px(12.0))
-                    .child(
-                        div().flex().items_center().gap(px(8.0)).child(
-                            div()
-                                .px(px(8.0))
-                                .py(px(4.0))
-                                .bg(theme.colors.accent.opacity(0.12))
-                                .text_size(px(11.0))
-                                .font_weight(gpui::FontWeight::MEDIUM)
-                                .text_color(theme.colors.accent)
-                                .child(format!("{} cookies", cookie_count)),
-                        ),
-                    ),
+                div().flex().pb(px(12.0)).child(
+                    count_chip(
+                        counted(cookie_count, "cookie"),
+                        Some(theme.colors.accent),
+                        cx,
+                    )
+                    .px(px(8.0))
+                    .py(px(4.0))
+                    .font_weight(gpui::FontWeight::MEDIUM),
+                ),
             )
-            // Cookie table
             .child(
-                div()
+                data_table(cx)
                     .flex_1()
                     .w_full()
-                    .border_1()
-                    .border_color(theme.colors.border)
-                    .bg(theme.colors.bg_tertiary)
+                    .bg(theme.colors.bg_secondary)
                     .overflow_hidden()
-                    // Header row
                     .child(
-                        div()
+                        data_head(cx)
                             .w_full()
-                            .flex()
-                            .bg(theme.colors.bg_secondary)
-                            .border_b_1()
-                            .border_color(theme.colors.border)
-                            .child(
-                                div()
-                                    .w(px(self.cookie_col1_w))
-                                    .min_w(px(60.0))
-                                    .px(px(12.0))
-                                    .py(px(10.0))
-                                    .text_size(px(10.0))
-                                    .font_weight(gpui::FontWeight::SEMIBOLD)
-                                    .text_color(theme.colors.text_muted)
-                                    .child("NAME"),
-                            )
+                            .child(head("NAME").w(px(self.cookie_col1_w)).min_w(px(60.0)))
                             .child(self.render_col_drag_handle(1, cx))
-                            .child(
-                                div()
-                                    .flex_1()
-                                    .px(px(12.0))
-                                    .py(px(10.0))
-                                    .text_size(px(10.0))
-                                    .font_weight(gpui::FontWeight::SEMIBOLD)
-                                    .text_color(theme.colors.text_muted)
-                                    .child("VALUE"),
-                            )
+                            .child(head("VALUE").flex_1())
                             .child(self.render_col_drag_handle(2, cx))
-                            .child(
-                                div()
-                                    .w(px(self.cookie_col3_w))
-                                    .min_w(px(60.0))
-                                    .px(px(12.0))
-                                    .py(px(10.0))
-                                    .text_size(px(10.0))
-                                    .font_weight(gpui::FontWeight::SEMIBOLD)
-                                    .text_color(theme.colors.text_muted)
-                                    .child("PATH"),
-                            )
+                            .child(head("PATH").w(px(self.cookie_col3_w)).min_w(px(60.0)))
                             .child(self.render_col_drag_handle(3, cx))
-                            .child(
-                                div()
-                                    .w(px(self.cookie_col4_w))
-                                    .min_w(px(60.0))
-                                    .px(px(12.0))
-                                    .py(px(10.0))
-                                    .text_size(px(10.0))
-                                    .font_weight(gpui::FontWeight::SEMIBOLD)
-                                    .text_color(theme.colors.text_muted)
-                                    .child("FLAGS"),
-                            ),
+                            .child(head("FLAGS").w(px(self.cookie_col4_w)).min_w(px(60.0))),
                     )
                     // Cookie rows
                     .children(cookies.into_iter().enumerate().map(|(i, cookie)| {
@@ -159,9 +85,9 @@ impl ResponsePanel {
                             .flex()
                             .when(has_border, |el| {
                                 el.border_t_1()
-                                    .border_color(theme.colors.border.opacity(0.5))
+                                    .border_color(theme.colors.border.opacity(0.6))
                             })
-                            .hover(|s| s.bg(theme.colors.bg_secondary.opacity(0.3)))
+                            .hover(|s| s.bg(theme.colors.row_hover))
                             .child(
                                 div()
                                     .w(px(col1))
@@ -181,7 +107,7 @@ impl ResponsePanel {
                                     .px(px(12.0))
                                     .py(px(8.0))
                                     .text_size(px(12.0))
-                                    .font_family("JetBrains Mono")
+                                    .font_family(theme::MONO_FONT)
                                     .text_color(theme.colors.text_primary)
                                     .overflow_hidden()
                                     .child(text(Site::CookieValue, cookie.value)),
@@ -193,8 +119,8 @@ impl ResponsePanel {
                                     .min_w(px(60.0))
                                     .px(px(12.0))
                                     .py(px(8.0))
-                                    .text_size(px(11.0))
-                                    .text_color(theme.colors.text_muted)
+                                    .text_size(px(theme::text::META))
+                                    .text_color(theme.colors.text_secondary)
                                     .overflow_hidden()
                                     .child(text(
                                         Site::CookiePath,
@@ -208,7 +134,7 @@ impl ResponsePanel {
                                     .min_w(px(60.0))
                                     .px(px(12.0))
                                     .py(px(8.0))
-                                    .text_size(px(10.0))
+                                    .text_size(px(theme::text::META))
                                     .text_color(if flags_str.is_empty() {
                                         theme.colors.text_muted.opacity(0.5)
                                     } else {

@@ -1,4 +1,5 @@
-use gpui::{Hsla, StyledText, TextRun, div, font, prelude::*, px};
+use super::text_tints::{Tints, styled};
+use gpui::{Hsla, div, prelude::*, px};
 /// Order a selection low-to-high and clamp it to the text.
 ///
 /// `selection` is a **character** range (that is what `index_for_x`,
@@ -42,6 +43,7 @@ pub fn render_text_view_with_max(
         max_chars,
         selection_bg,
         0.0,
+        &[],
     )
 }
 
@@ -56,6 +58,7 @@ pub fn render_text_view_with_max_scrolled(
     max_chars: Option<usize>,
     selection_bg: Hsla,
     scroll_offset_x: f32,
+    tints: Tints,
 ) -> gpui::AnyElement {
     // Use default chars_per_line based on max_chars for multi-line when focused
     let chars_per_line = max_chars.map(|m| m.max(10));
@@ -71,6 +74,7 @@ pub fn render_text_view_with_max_scrolled(
         chars_per_line,
         selection_bg,
         scroll_offset_x,
+        tints,
     )
 }
 
@@ -90,6 +94,7 @@ pub fn render_text_view_multiline(
     chars_per_line: Option<usize>,
     selection_bg: Hsla,
     scroll_offset_x: f32,
+    tints: Tints,
 ) -> gpui::AnyElement {
     use gpui::IntoElement;
 
@@ -121,16 +126,14 @@ pub fn render_text_view_multiline(
 
     // Unfocused: show truncated text with ellipsis (single line)
     if !is_focused {
-        let display_text = if let Some(max) = max_chars {
-            if text.chars().count() > max {
-                let truncated: String = text.chars().take(max.saturating_sub(1)).collect();
-                format!("{}…", truncated)
-            } else {
-                text.to_string()
-            }
-        } else {
-            text.to_string()
-        };
+        let cut = max_chars
+            .filter(|&max| text.chars().count() > max)
+            .map(|max| {
+                text.char_indices()
+                    .nth(max.saturating_sub(1))
+                    .map_or(text.len(), |(i, _)| i)
+            });
+        let shown = &text[..cut.unwrap_or(text.len())];
 
         return div()
             .flex()
@@ -138,7 +141,8 @@ pub fn render_text_view_multiline(
             .text_size(px(font_size))
             .font_family("JetBrains Mono")
             .text_color(text_color)
-            .child(display_text)
+            .child(styled(shown.to_string(), 0, text_color, tints))
+            .when(cut.is_some(), |el| el.child("…"))
             .into_any_element();
     }
 
@@ -185,16 +189,12 @@ pub fn render_text_view_multiline(
                         .w(px(2.0))
                         .bg(text_color),
                 )
-                .child(div().text_size(px(font_size)).child(
-                    StyledText::new(text.to_string()).with_runs(vec![TextRun {
-                        len: text.len(),
-                        font: font("JetBrains Mono"),
-                        color: text_color,
-                        background_color: None,
-                        underline: None,
-                        strikethrough: None,
-                    }]),
-                ))
+                .child(div().text_size(px(font_size)).child(styled(
+                    text.to_string(),
+                    0,
+                    text_color,
+                    tints,
+                )))
                 .into_any_element();
         }
     };
@@ -217,6 +217,15 @@ pub fn render_text_view_multiline(
     if lines.is_empty() {
         lines.push(String::new());
     }
+    // The byte each line starts at, where its tints are found.
+    let line_offsets: Vec<usize> = lines
+        .iter()
+        .scan(0, |at, line| {
+            let start = *at;
+            *at += line.len();
+            Some(start)
+        })
+        .collect();
 
     // Build multi-line display with fixed-width character rendering
     let line_height = font_size + 4.0;
@@ -287,16 +296,12 @@ pub fn render_text_view_multiline(
                         )
                     },
                 )
-                .child(div().text_size(px(font_size)).child(
-                    StyledText::new(line_text.clone()).with_runs(vec![TextRun {
-                        len: line_text.len(),
-                        font: font("JetBrains Mono"),
-                        color: text_color,
-                        background_color: None,
-                        underline: None,
-                        strikethrough: None,
-                    }]),
-                ))
+                .child(div().text_size(px(font_size)).child(styled(
+                    line_text.clone(),
+                    line_offsets[line_idx],
+                    text_color,
+                    tints,
+                )))
         }))
         .into_any_element()
 }
@@ -329,6 +334,7 @@ mod tests {
                         chars_per_line,
                         gpui::white(),
                         0.0,
+                        &[(0..text.len(), gpui::red())],
                     );
                 }
             }

@@ -24,12 +24,7 @@ mod tests {
 
     #[gpui::test]
     async fn test_mode_dropdown_click_opens_and_selects(cx: &mut TestAppContext) {
-        init_theme(cx);
-        let (panel, cx) = cx.add_window_view(|window, cx| {
-            let response_panel = cx.new(|cx| ResponsePanel::new(window, cx));
-            TestPanel::new(window, cx, response_panel)
-        });
-        cx.run_until_parked();
+        let (panel, cx) = crate::panels::request::tests_url_row::with_url_row(cx);
 
         panel.read_with(cx, |p, _| assert_eq!(p.request_mode, RequestMode::Http));
         panel.read_with(cx, |p, _| assert!(!p.mode_dropdown_open));
@@ -703,6 +698,7 @@ mod mode_and_tab_tests {
 #[cfg(test)]
 mod url_double_click_tests {
     use crate::panels::request::RequestPanel;
+    use crate::panels::request::tests_url_row::with_url_row;
     use crate::panels::request::url_metrics::URL_CHAR_WIDTH;
     use crate::panels::response::ResponsePanel;
     use crate::test_support::init_theme;
@@ -726,11 +722,7 @@ mod url_double_click_tests {
         url: &str,
         char_index: usize,
     ) -> Range<usize> {
-        init_theme(cx);
-        let (panel, cx) = cx.add_window_view(|window, cx| {
-            let response_panel = cx.new(|cx| ResponsePanel::new(window, cx));
-            TestPanel::new(window, cx, response_panel)
-        });
+        let (panel, cx) = with_url_row(cx);
         panel.update(cx, |p, cx| {
             p.url = url.to_string();
             cx.notify();
@@ -788,11 +780,7 @@ mod url_double_click_tests {
     async fn a_click_on_a_scrolled_url_hits_the_character_under_the_cursor(
         cx: &mut TestAppContext,
     ) {
-        init_theme(cx);
-        let (panel, cx) = cx.add_window_view(|window, cx| {
-            let response_panel = cx.new(|cx| ResponsePanel::new(window, cx));
-            TestPanel::new(window, cx, response_panel)
-        });
+        let (panel, cx) = with_url_row(cx);
         panel.update(cx, |p, cx| {
             p.url = format!("https://api.example.com/{}", "segment/".repeat(30));
             cx.notify();
@@ -836,37 +824,6 @@ mod url_double_click_tests {
                 "clicking the leftmost visible cell must select the character painted there"
             );
         });
-    }
-
-    /// Holds the panel in a narrow column, as side panels leave it.
-    struct Narrow(gpui::Entity<TestPanel>);
-
-    impl gpui::Render for Narrow {
-        fn render(
-            &mut self,
-            _window: &mut gpui::Window,
-            _cx: &mut gpui::Context<Self>,
-        ) -> impl gpui::IntoElement {
-            use gpui::{ParentElement, Styled};
-            gpui::div()
-                .flex()
-                .size_full()
-                .child(gpui::div().w(gpui::px(600.0)).child(self.0.clone()))
-        }
-    }
-
-    #[gpui::test]
-    async fn url_bar_buttons_collapse_when_side_panels_take_the_width(cx: &mut TestAppContext) {
-        init_theme(cx);
-        let (narrow, cx) = cx.add_window_view(|window, cx| {
-            let response_panel = cx.new(|cx| ResponsePanel::new(window, cx));
-            Narrow(cx.new(|cx| TestPanel::new(window, cx, response_panel)))
-        });
-        cx.simulate_resize(gpui::size(gpui::px(1600.0), gpui::px(900.0)));
-        cx.run_until_parked();
-
-        let panel = narrow.read_with(cx, |n, _| n.0.clone());
-        panel.read_with(cx, |p, _| assert!(p.url_bar_compact));
     }
 
     #[gpui::test]

@@ -9,8 +9,7 @@ use crate::components::selection::{Scroller, SelectionHost, TextSelection, selec
 /// Text surfaces, none of which scrolls.
 pub(super) const PAIRING_CODE: usize = 0;
 pub(super) const SYNC_ERROR: usize = 1;
-pub(super) const RESPONSE_ERROR: usize = 2;
-pub(super) const SYNC_FOLDER: usize = 3;
+pub(super) const SYNC_FOLDER: usize = 2;
 
 impl MainWindow {
     /// `value` as text surface `surface`, selectable.

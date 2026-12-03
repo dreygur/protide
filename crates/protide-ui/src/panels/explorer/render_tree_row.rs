@@ -1,8 +1,27 @@
 use super::*;
-use gpui::{Context, IntoElement, MouseDownEvent, ParentElement, SharedString, Styled, div, px};
+use crate::theme::{sizes, text};
+use gpui::{
+    Context, FontWeight, IntoElement, MouseDownEvent, ParentElement, SharedString, Styled, div, px,
+};
 
-/// Method badge width: fits the longest method, OPTIONS, at the badge font.
-const BADGE_W: f32 = 46.0;
+/// Method label width: four mono characters at the label size.
+const METHOD_W: f32 = 34.0;
+/// Left padding of a top level row, and the indent per tree level.
+const ROW_PAD: f32 = 10.0;
+const LEVEL_INDENT: f32 = 20.0;
+/// The square marking a request with unsaved edits.
+const DIRTY_DOT: f32 = 6.0;
+/// Side of the hover buttons on a folder row.
+const FOLDER_BUTTON: f32 = 22.0;
+
+/// The tree's method label: the longest names shortened to fit `METHOD_W`.
+fn method_label(method: &str) -> &str {
+    match method {
+        "DELETE" => "DEL",
+        "OPTIONS" => "OPT",
+        other => other,
+    }
+}
 
 impl ExplorerPanel {
     /// Render a single collection item row (non-recursive)
@@ -14,14 +33,13 @@ impl ExplorerPanel {
         cx: &Context<Self>,
     ) -> impl IntoElement {
         let theme = theme::current(cx);
-        let indent = px((depth * 16 + 8) as f32);
+        let c = &theme.colors;
         let path = item.path.clone();
         let path_for_right_click = item.path.clone();
         let path_for_select = item.path.clone();
         let path_for_action = item.path.clone();
         let is_folder = item.is_folder;
         let is_expandable = item.is_expandable();
-        let is_expanded = item.expanded;
         let request_index = item.request_index;
         let is_request_row = request_index.is_some();
         let display_name = if is_request_row {
@@ -29,8 +47,6 @@ impl ExplorerPanel {
         } else {
             item.name.trim_end_matches(".http").to_string()
         };
-        let method = item.method.clone();
-        let has_badge = method.is_some();
         let is_selected = self.selected_item.as_ref() == Some(&item.path)
             && self.selected_request == request_index;
         let is_renaming = !is_request_row && self.renaming_item.as_ref() == Some(&item.path);
@@ -39,14 +55,13 @@ impl ExplorerPanel {
             .as_ref()
             .and_then(|rp| rp.read(cx).dirty_location())
             .is_some_and(|(file, i)| file == item.path && request_index.is_none_or(|r| r == i));
-        let has_watcher = self.workspace_watcher.is_some();
-        let guide_color = theme.colors.text_muted.opacity(0.12);
 
         let mut row = ActionRow::new(
             SharedString::from(format!("collection-item-{}", idx)),
             SharedString::from(format!("coll-row-{}", idx)),
             &theme,
         )
+        .height(px(sizes::TREE_ROW))
         .selected(is_selected)
         .on_click(cx.listener(move |this, _, _, cx| {
             if is_expandable {
@@ -64,122 +79,114 @@ impl ExplorerPanel {
             cx.notify();
         }));
 
-        for level in 0..depth {
-            row = row.child(
-                div()
-                    .absolute()
-                    .left(px(8.0 + level as f32 * 16.0 + 7.5))
-                    .top(px(0.0))
-                    .h(px(28.0))
-                    .w(px(1.0))
-                    .bg(guide_color),
-            );
-        }
-
         // `min_w(0)` lets the row shrink below its text so the name can
         // truncate instead of running past the sidebar edge.
         let content = div()
             .flex_1()
             .min_w(px(0.0))
+            .h_full()
             .flex()
             .items_center()
-            .pl(indent)
-            .pr(px(4.0))
+            .gap(px(6.0))
+            .pl(px(ROW_PAD + depth as f32 * LEVEL_INDENT))
+            .text_size(px(text::BODY))
+            .text_color(c.text_primary)
             .when(is_expandable, |el| {
-                el.child(
-                    div()
-                        .w(px(10.0))
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .child(if is_expanded {
-                            icon(ICON_CHEVRON_DOWN, ICON_SM, theme.colors.text_muted)
-                        } else {
-                            icon(ICON_CHEVRON_RIGHT, ICON_SM, theme.colors.text_muted)
-                        }),
-                )
+                el.child(icon(
+                    if item.expanded {
+                        ICON_CHEVRON_DOWN
+                    } else {
+                        ICON_CHEVRON_RIGHT
+                    },
+                    ICON_SM,
+                    c.text_secondary,
+                ))
             })
-            .when(!is_expandable, |el| el.child(div().w(px(10.0))))
-            .child(div().w(px(crate::theme::sizes::CHEVRON_ICON_GAP)))
             .when(!is_request_row, |el| {
                 el.child(if is_folder {
-                    icon(ICON_FOLDER, ICON_MD, theme.colors.text_muted)
+                    let folder = if item.expanded {
+                        ICON_FOLDER_OPEN
+                    } else {
+                        ICON_FOLDER
+                    };
+                    icon(folder, ICON_MD, c.text_secondary)
                 } else {
-                    icon(ICON_FILE, ICON_MD, theme.colors.accent)
+                    icon(ICON_FILE, ICON_MD, c.accent)
                 })
-                .child(div().w(px(crate::theme::sizes::ICON_TEXT_GAP)))
             })
-            .when_some(method, |el, method| {
-                let color = theme.method_color(&method);
+            .when_some(item.method, |el, method| {
                 el.child(
-                    // Fixed width so names line up whatever the method.
                     div()
                         .flex_none()
-                        .w(px(BADGE_W))
-                        .h(px(16.0))
+                        .w(px(METHOD_W))
                         .overflow_hidden()
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .bg(color.opacity(0.12))
-                        .border_1()
-                        .border_color(color.opacity(0.6))
-                        .child(
-                            div()
-                                .text_size(px(9.0))
-                                .font_weight(gpui::FontWeight::BOLD)
-                                .font_family("JetBrains Mono")
-                                .text_color(color)
-                                .child(method),
-                        ),
+                        .font_family(theme::MONO_FONT)
+                        .text_size(px(text::META))
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .text_color(theme.method_color(&method))
+                        .child(method_label(&method).to_string()),
                 )
             })
-            .when(has_badge, |el| el.child(div().w(px(4.0))))
             .when(!is_renaming, |el| {
                 el.child(
                     div()
                         .flex_1()
                         .min_w(px(0.0))
                         .truncate()
-                        .text_size(px(12.0))
-                        .text_color(theme.colors.text_primary)
-                        .when(is_folder, |el| el.font_weight(gpui::FontWeight::SEMIBOLD))
+                        .when(is_folder, |el| el.font_weight(FontWeight::SEMIBOLD))
                         .child(display_name),
                 )
             })
+            .when(is_renaming, |el| el.child(self.render_rename_input(cx)))
             .when(is_dirty, |el| {
                 el.child(
                     div()
                         .id(SharedString::from(format!("coll-dirty-{}", idx)))
-                        .pl(px(4.0))
-                        .text_size(px(10.0))
-                        .text_color(theme.colors.warning)
-                        .tooltip(tooltip_text("Unsaved changes"))
-                        .child("●"),
+                        .flex_none()
+                        .mr(px(14.0))
+                        .size(px(DIRTY_DOT))
+                        .bg(c.warning)
+                        .tooltip(tooltip_text("Unsaved changes")),
                 )
-            })
-            .when(is_renaming, |el| el.child(self.render_rename_input(cx)));
+            });
 
+        // One 1px guide per ancestor level, under the centre of its chevron.
+        for level in 0..depth {
+            row = row.child(
+                div()
+                    .absolute()
+                    .top_0()
+                    .left(px(ROW_PAD + level as f32 * LEVEL_INDENT + ICON_SM / 2.0))
+                    .h_full()
+                    .w(px(1.0))
+                    .bg(c.border),
+            );
+        }
         row = row.child(content);
 
         // Revealed on hover like the "+" action, not shown permanently.
-        if is_folder && has_watcher {
+        if is_folder && self.workspace_watcher.is_some() {
             row = row.action(
                 div()
                     .id(SharedString::from(format!("watched-{}", idx)))
-                    .px(px(4.0))
+                    .size(px(FOLDER_BUTTON))
+                    .flex()
+                    .items_center()
+                    .justify_center()
                     .tooltip(tooltip_text("Watched for changes"))
-                    .child(icon(ICON_LINK, ICON_SM, theme.colors.team_accent)),
+                    .child(icon(ICON_LINK, ICON_MD, c.team_accent)),
             );
         }
 
         if is_folder {
             row = row.action(
-                ghost_action_btn(
+                icon_btn(
                     SharedString::from(format!("new-in-folder-{}", idx)),
                     ICON_PLUS,
                     cx,
                 )
+                .size(px(FOLDER_BUTTON))
+                .tooltip(tooltip_text("New request in folder"))
                 .on_click(cx.listener(move |this, _, _, cx| {
                     cx.stop_propagation();
                     this.create_new_file_in_folder(path_for_action.clone(), cx);

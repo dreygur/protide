@@ -25,7 +25,8 @@ pub fn bind_text_keys(cx: &mut TestAppContext) {
         cx.bind_keys([
             KeyBinding::new("secondary-c", gpui_component::input::Copy, None),
             KeyBinding::new("escape", crate::DismissOverlay, None),
-        ])
+        ]);
+        crate::components::ui_kit::close_popups_on_escape(cx);
     });
 }
 
@@ -54,6 +55,22 @@ fn copied(cx: &mut VisualTestContext, copy: impl FnOnce(&mut VisualTestContext))
     cx.read_from_clipboard()
         .and_then(|item| item.text())
         .filter(|text| !text.is_empty())
+}
+
+/// Whether the open right click menu has an item `label`.
+pub fn menu_has(cx: &mut VisualTestContext, label: &str) -> bool {
+    cx.debug_bounds(Box::leak(format!("menu-item-{label}").into_boxed_str()))
+        .is_some()
+}
+
+/// Clicks the open menu's item `label` and says what it copied; `None` when
+/// the menu has no such item or it copied nothing.
+pub fn copy_from_menu(cx: &mut VisualTestContext, label: &str) -> Option<String> {
+    if !menu_has(cx, label) {
+        return None;
+    }
+    let item = painted(cx, format!("menu-item-{label}"));
+    copied(cx, |cx| cx.simulate_click(item.center(), Modifiers::none()))
 }
 
 /// Drags across the plain text painted as `surface` and copies it with

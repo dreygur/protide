@@ -10,9 +10,11 @@ use super::select::{Part, surface};
 use super::{LogEntry, MessageLog};
 use crate::components::icons::{ICON_CHEVRON_DOWN, ICON_CHEVRON_RIGHT, ICON_SM, icon};
 use crate::components::selection::{LinePaint, copy_menu, on_press, plain_click};
-use crate::theme::{Colors, Theme};
+use crate::theme::{Colors, Theme, space, text};
 
 const PREVIEW_CHARS: usize = 120;
+/// A header is one 20px line.
+const HEAD_H: f32 = 20.0;
 /// Between two header items in the header's line.
 const ITEM_SEP: &str = " ";
 
@@ -95,26 +97,40 @@ fn text_cell(at: usize) -> Stateful<Div> {
         .on_click(|_, _, cx| cx.stop_propagation())
 }
 
-fn render_item(item: HeaderItem, at: usize, paint: &LinePaint, colors: &Colors) -> Div {
-    let text = paint.text(item.text, at);
+/// One header item. An error card's lead is neutral, its body carrying the
+/// red.
+fn render_item(
+    item: HeaderItem,
+    at: usize,
+    error: bool,
+    paint: &LinePaint,
+    colors: &Colors,
+) -> Div {
+    let label = paint.text(item.text, at);
     match item.look {
         Look::Lead {
             arrow,
             arrow_tint,
             text_tint,
-        } => div()
-            .flex()
-            .items_center()
-            .gap(px(4.0))
-            .text_size(px(10.0))
-            .font_weight(gpui::FontWeight::MEDIUM)
-            .text_color(text_tint(colors))
-            .child(icon(arrow, ICON_SM, arrow_tint(colors)))
-            .child(text_cell(at).child(text)),
+        } => {
+            let (arrow_color, text_color) = if error {
+                (colors.text_soft, colors.text_soft)
+            } else {
+                (arrow_tint(colors), text_tint(colors))
+            };
+            div()
+                .flex()
+                .items_center()
+                .gap(px(space::XS))
+                .font_weight(gpui::FontWeight::MEDIUM)
+                .text_color(text_color)
+                .child(icon(arrow, ICON_SM, arrow_color))
+                .child(text_cell(at).child(label))
+        }
         Look::Meta => div()
-            .text_size(px(9.0))
-            .text_color(colors.text_muted)
-            .child(text_cell(at).child(text)),
+            .text_size(px(text::META))
+            .text_color(colors.text_secondary)
+            .child(text_cell(at).child(label)),
     }
 }
 
@@ -147,14 +163,19 @@ impl<T: LogEntry> MessageLog<T> {
         let preview_at = starts.get(items.len()).copied();
         let paint = self.selection.paint(head, 0, &theme.colors);
         let colors = &theme.colors;
+        let error = self.errors.contains(&seq);
 
         let header = paint
             .track(div())
             .id(SharedString::from(format!("{prefix}-msg-head-{seq}")))
             .debug_selector(move || format!("{prefix}-msg-head-{seq}"))
+            .h(px(HEAD_H))
             .flex()
             .items_center()
-            .gap(px(6.0))
+            .gap(px(space::MD))
+            .text_size(px(text::BODY))
+            .whitespace_nowrap()
+            .min_w(px(0.0))
             .cursor_pointer()
             .on_mouse_down(MouseButton::Left, on_press(head, cx))
             // Reached only from the chevron or the space between items.
@@ -174,14 +195,14 @@ impl<T: LogEntry> MessageLog<T> {
                             ICON_CHEVRON_DOWN
                         },
                         ICON_SM,
-                        colors.text_muted,
+                        colors.text_secondary,
                     )),
             )
             .children(
                 items
                     .into_iter()
                     .zip(starts)
-                    .map(|(item, at)| render_item(item, at, &paint, colors)),
+                    .map(|(item, at)| render_item(item, at, error, &paint, colors)),
             )
             .when_some(preview_at, |el, at| {
                 el.child(
@@ -189,10 +210,8 @@ impl<T: LogEntry> MessageLog<T> {
                         .flex_1()
                         .min_w(px(0.0))
                         .overflow_hidden()
-                        .whitespace_nowrap()
-                        .text_size(px(10.0))
                         .font_family("JetBrains Mono")
-                        .text_color(colors.text_muted)
+                        .text_color(colors.text_secondary)
                         .child(paint.text(preview(entry.body()), at)),
                 )
             });

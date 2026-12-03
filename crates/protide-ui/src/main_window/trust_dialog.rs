@@ -1,5 +1,6 @@
 use super::MainWindow;
 use crate::components::read_only_input;
+use crate::components::ui_kit::alert_shell;
 use crate::theme;
 use gpui::{
     App, Context, Div, Entity, ParentElement, Stateful, Styled, Window, div, prelude::*, px,
@@ -41,7 +42,6 @@ fn script_box(viewer: &Entity<InputState>, cx: &App) -> Stateful<Div> {
         .debug_selector(|| "untrusted-script".to_string())
         .w_full()
         .p(px(SCRIPT_PAD))
-        .rounded_md()
         .bg(theme::current(cx).colors.bg_secondary)
         .child(read_only_input(viewer))
 }
@@ -63,18 +63,10 @@ impl MainWindow {
                 weak.update(cx, |p, cx| p.resolve_trust(false, cx)).ok();
             };
             let on_close = cancel.clone();
-            alert
+            alert_shell(alert, "Run untrusted script?", WARNING, cx)
                 .on_close(move |_, _, cx| on_close(cx))
                 .width(px(640.0))
-                .title("Run untrusted script?")
-                .description(
-                    div()
-                        .flex()
-                        .flex_col()
-                        .gap_2()
-                        .child(WARNING)
-                        .child(script_box(&viewer, cx)),
-                )
+                .child(script_box(&viewer, cx))
                 .footer(
                     DialogFooter::new()
                         .child(Button::new("trust-cancel").label("Cancel").on_click(

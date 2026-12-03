@@ -1,5 +1,6 @@
 //! The request panel as a selection host: the texts its tabs show, such as
-//! the GraphQL types, the tRPC procedures and the data run results, are its
+//! the GraphQL types, the tRPC procedures, the proto definition and the
+//! data run results, are its
 //! surfaces.
 
 use gpui::{Context, IntoElement, ScrollHandle, SharedString};
@@ -25,6 +26,7 @@ pub(super) const PG_ELAPSED: u8 = 9;
 pub(super) const PG_SCHEMA_ERROR: u8 = 10;
 pub(super) const PG_LEAF: u8 = 11;
 pub(super) const PG_GROUP: u8 = 12;
+pub(super) const GRPC_PROTO: u8 = 13;
 
 /// What the panel's texts select through, and the scrolls a drag past
 /// their edge moves.
@@ -33,6 +35,7 @@ pub(super) struct TextSurfaces {
     pub(super) tab_scroll: ScrollHandle,
     pub(super) gql_types_scroll: ScrollHandle,
     pub(super) pg_procs_scroll: ScrollHandle,
+    pub(super) proto_scroll: ScrollHandle,
 }
 
 impl TextSurfaces {
@@ -42,6 +45,7 @@ impl TextSurfaces {
             tab_scroll: ScrollHandle::new(),
             gql_types_scroll: ScrollHandle::new(),
             pg_procs_scroll: ScrollHandle::new(),
+            proto_scroll: ScrollHandle::new(),
         }
     }
 }
@@ -77,6 +81,7 @@ impl<E: WebSocketExecutor> SelectionHost for RequestPanel<E> {
         match site_of(surface) {
             GQL_KIND | GQL_NAME => Scroller::Div(self.texts.gql_types_scroll.clone()),
             PG_LEAF | PG_GROUP => Scroller::Div(self.texts.pg_procs_scroll.clone()),
+            GRPC_PROTO => Scroller::Div(self.texts.proto_scroll.clone()),
             _ if self.shows_playground() => Scroller::None,
             _ => Scroller::Div(self.texts.tab_scroll.clone()),
         }

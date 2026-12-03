@@ -1,66 +1,91 @@
 use super::*;
-use crate::components::tab_item;
+use crate::components::icons::{ICON_PANEL_CLOSE, ICON_PANEL_OPEN};
+use crate::components::ui_kit::{count_chip, icon_btn, tab_item, tab_strip, tooltip_text};
+use gpui::{App, ClickEvent};
+
+const TABS: [&str; 5] = ["Body", "Headers", "Cookies", "Tests", "Extract"];
 
 impl ResponsePanel {
+    /// The 36px tab strip, its Collapse response button at the right.
     pub(super) fn render_tabs(&mut self, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = theme::current(cx);
-        let tabs = ["Body", "Headers", "Cookies", "Tests", "Extract"];
         let active_tab = self.active_tab;
         let test_count = self.test_results.len();
         let passed_count = self.test_results.iter().filter(|t| t.passed).count();
+        // Neutral with green text while every test passes, red once one fails.
+        let tests_chip = |cx: &Context<Self>| {
+            let ratio = format!("{passed_count}/{test_count}");
+            if passed_count == test_count {
+                count_chip(ratio, None, cx).text_color(theme.colors.success)
+            } else {
+                count_chip(ratio, Some(theme.colors.error), cx)
+            }
+        };
 
-        div()
-            .id("response-tabs")
-            .h(px(40.0))
-            .w_full()
-            .flex()
-            .items_center()
-            .overflow_scroll()
-            .border_b_1()
-            .border_color(theme.colors.border)
-            .bg(theme.colors.bg_primary)
-            .children(tabs.iter().enumerate().map(|(i, tab)| {
-                let is_active = i == active_tab;
-                let is_tests_tab = i == 3;
-                let show_badge = is_tests_tab && test_count > 0;
-                let all_passed = passed_count == test_count;
-
-                tab_item(
-                    SharedString::from(format!("response-tab-{}", i)),
-                    *tab,
-                    is_active,
-                    cx,
-                )
-                .when(show_badge, |el| {
-                    el.child(
-                        div()
-                            .px(px(5.0))
-                            .py(px(1.0))
-                            .bg(if is_active {
-                                if all_passed {
-                                    theme.colors.status_success.opacity(0.15)
-                                } else {
-                                    theme.colors.status_client_error.opacity(0.15)
-                                }
-                            } else {
-                                theme.colors.bg_tertiary
-                            })
-                            .text_size(px(10.0))
-                            .text_color(if is_active {
-                                if all_passed {
-                                    theme.colors.status_success
-                                } else {
-                                    theme.colors.status_client_error
-                                }
-                            } else {
-                                theme.colors.text_muted
-                            })
-                            .child(format!("{}/{}", passed_count, test_count)),
-                    )
-                })
-                .on_click(cx.listener(move |this, _, _, cx| {
-                    this.set_tab(i, cx);
-                }))
-            }))
+        tab_strip(cx)
+            .pl(px(4.0))
+            .pr(px(8.0))
+            .child(
+                div()
+                    .id("response-tabs")
+                    .flex_1()
+                    .min_w_0()
+                    .h_full()
+                    .flex()
+                    .overflow_scroll()
+                    .children(TABS.iter().enumerate().map(|(i, tab)| {
+                        tab_item(
+                            SharedString::from(format!("response-tab-{i}")),
+                            *tab,
+                            i == active_tab,
+                            cx,
+                        )
+                        .when(i == 3 && test_count > 0, |el| el.child(tests_chip(cx)))
+                        .on_click(cx.listener(move |this, _, _, cx| this.set_tab(i, cx)))
+                    })),
+            )
+            .child(
+                icon_btn("response-collapse", ICON_PANEL_CLOSE, cx)
+                    .debug_selector(|| "response-collapse".to_string())
+                    .tooltip(tooltip_text("Collapse response"))
+                    .on_click(cx.listener(|_, _, _, cx| cx.emit(ResponseEvent::ToggleCollapse))),
+            )
     }
+}
+
+/// The 36px strip a collapsed response panel folds to: Expand response over
+/// the word "Response", its letters stacked. The window places it and gives
+/// `on_expand`.
+pub fn collapsed_response_strip(
+    on_expand: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+    cx: &App,
+) -> impl IntoElement {
+    let c = theme::current(cx).colors;
+    div()
+        .id("response-collapsed")
+        .flex_none()
+        .w(px(theme::sizes::TAB_STRIP))
+        .h_full()
+        .pt(px(4.0))
+        .flex()
+        .flex_col()
+        .items_center()
+        .gap(px(12.0))
+        .bg(c.bg_secondary)
+        .border_l_1()
+        .border_color(c.border)
+        .child(
+            icon_btn("response-expand", ICON_PANEL_OPEN, cx)
+                .tooltip(tooltip_text("Expand response"))
+                .on_click(on_expand),
+        )
+        .child(
+            div()
+                .flex()
+                .flex_col()
+                .items_center()
+                .text_size(px(theme::text::BODY))
+                .text_color(c.text_secondary)
+                .children("Response".chars().map(|ch| div().child(ch.to_string()))),
+        )
 }

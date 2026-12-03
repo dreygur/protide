@@ -94,12 +94,12 @@ fn test_response_is_error_503() {
 // truncate_error tests
 #[test]
 fn test_truncate_error_multibyte() {
-    // 41 kanji × 3 bytes each = 123 bytes, 41 chars — exceeds 40-char threshold
-    // Old byte-slicing at index 37 would land mid-character and panic
+    // 41 kanji × 3 bytes each = 123 bytes, 41 chars: over the 40 char threshold.
+    // Old byte slicing at index 37 would land mid character and panic
     let kanji = "日".repeat(41);
     let result = types::truncate_error(&kanji); // must not panic
     assert!(result.ends_with("..."));
-    // Verify result is valid UTF-8 (no split multi-byte sequences)
+    // Verify result is valid UTF-8 (no split multi byte sequences)
     assert!(std::str::from_utf8(result.as_bytes()).is_ok());
 }
 

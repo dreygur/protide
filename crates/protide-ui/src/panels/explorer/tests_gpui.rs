@@ -300,16 +300,69 @@ fn collapse_all_closes_nested_folders_too(cx: &mut TestAppContext) {
     });
 }
 
+/// The six tools that sat in a row of icon buttons all live in the
+/// Collections "..." menu, and an item there still does its job.
 #[gpui::test]
-fn collapsing_the_collections_section_is_a_toggle(cx: &mut TestAppContext) {
-    let p = panel(cx);
-    p.update(cx, |p, cx| {
-        let start = p.collections_expanded;
-        p.toggle_collections(cx);
-        assert_eq!(p.collections_expanded, !start);
-        p.toggle_collections(cx);
-        assert_eq!(p.collections_expanded, start);
+async fn the_collections_menu_holds_every_collection_action(cx: &mut TestAppContext) {
+    crate::test_support::init_theme(cx);
+    let tmp = TempDir::new("menu");
+    let (ex, cx) = cx.add_window_view(|_, cx| {
+        let mut ex = ExplorerPanel::new(cx, WeakEntity::new_invalid());
+        ex.workspace_path = Some(tmp.path().to_path_buf());
+        ex.collection_items = nested_tree();
+        ex.collection_items[0].expanded = true;
+        ex
     });
+    cx.run_until_parked();
+    let button = crate::test_support::painted(cx, "collections-menu-btn".into());
+    cx.simulate_click(button.center(), gpui::Modifiers::none());
+    cx.run_until_parked();
+
+    for id in [
+        "refresh-collections-btn",
+        "collapse-all-btn",
+        "open-folder-btn",
+        "import-collection-btn",
+        "export-docs-btn",
+        "close-project-btn",
+    ] {
+        crate::test_support::painted(cx, id.into());
+    }
+    let collapse = crate::test_support::painted(cx, "collapse-all-btn".into());
+    cx.simulate_click(collapse.center(), gpui::Modifiers::none());
+    cx.run_until_parked();
+    ex.read_with(cx, |ex, _| {
+        assert!(
+            !ex.collections_menu_open,
+            "choosing an item closes the menu"
+        );
+        assert!(!ex.collection_items[0].expanded);
+    });
+}
+
+/// The edit button asks the window for the Environments view, so the rail
+/// follows; the explorer never reaches into the window for it.
+#[gpui::test]
+fn editing_an_environment_asks_for_the_environments_view(cx: &mut TestAppContext) {
+    use super::ExplorerEvent;
+    use crate::main_window::SidebarView;
+    use std::{cell::RefCell, rc::Rc};
+
+    let p = panel(cx);
+    let seen = Rc::new(RefCell::new(Vec::new()));
+    let sink = seen.clone();
+    cx.update(|cx| {
+        cx.subscribe(&p, move |_, event: &ExplorerEvent, _| {
+            sink.borrow_mut().push(*event)
+        })
+        .detach()
+    });
+    p.update(cx, |p, cx| p.open_env_editor_for(1, cx));
+    cx.run_until_parked();
+    assert_eq!(
+        *seen.borrow(),
+        [ExplorerEvent::ShowView(SidebarView::Environments)]
+    );
 }
 
 fn key(keys: &str) -> gpui::KeyDownEvent {
@@ -470,7 +523,7 @@ async fn a_history_url_selects_and_a_plain_click_loads_it(cx: &mut TestAppContex
         let request = cx.new(|cx| RequestPanel::new(window, cx, response));
         let mut ex = ExplorerPanel::new(cx, WeakEntity::new_invalid());
         ex.set_request_panel(request, cx);
-        ex.history_expanded = true;
+        ex.view = crate::main_window::SidebarView::History;
         ex
     });
     cx.run_until_parked();

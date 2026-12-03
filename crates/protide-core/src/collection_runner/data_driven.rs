@@ -52,7 +52,7 @@ pub fn run_data_driven(
         env.extend(row_env.clone());
 
         let exec_req = build_execution_request(request, &env);
-        let result = std::thread::spawn(move || execution::execute(exec_req))
+        let result = std::thread::spawn(move || execution::execute(exec_req, &Default::default()))
             .join()
             .unwrap_or_else(|_| Err("Request thread panicked".to_string()));
 

@@ -14,8 +14,9 @@
    hard-code a color value in component code.
 4. **Accent = green (dark) / blue (light).** Accent marks the single active/selected
    state. Don't use accent for decoration.
-5. **One elevated surface per stack.** `bg_elevated` is for inputs and floating
-   elements only - don't nest elevated surfaces.
+5. **One elevated surface per stack.** `bg_elevated` is for selected rows and
+   floating elements only - don't nest elevated surfaces.
+6. **Square corners.** No rounded corners anywhere, ever.
 
 ---
 
@@ -26,23 +27,31 @@
 | Token | Dark | Light | Use |
 |---|---|---|---|
 | `bg_primary` | `#0d0d0f` | `#ffffff` | App chrome, main canvas |
-| `bg_secondary` | `#111113` | `#f3f3f3` | Sidebar, panels |
-| `bg_tertiary` | `#131315` | `#e8e8e8` | Hover targets, inset sections |
-| `bg_elevated` | `#1b1b1e` | `#ffffff` | Inputs, dropdowns, tooltips |
+| `bg_secondary` | `#0f0f12` | `#f3f3f3` | Aside, side columns |
+| `bg_tertiary` | `#131316` | `#e8e8e8` | Inputs, selects, table heads |
+| `bg_elevated` | `#18181d` | `#ffffff` | Selected rows, dialogs, menus, secondary buttons |
+| `bg_chip` | `#1c1c21` | `#e8e8e8` | Count chips, kbd keys, tooltips |
+| `bg_dock` | `#0b0b0d` | `#ffffff` | Bottom dock |
 
-Hover overlays are additive on top of any background:
-```
-hover:  white @ 3.5% opacity  (dark)  /  black @ 4%  (light)
-active: white @ 5.5% opacity  (dark)  /  black @ 8%  (light)
-```
+Hover and selection:
+
+| Token | Dark | Light | Use |
+|---|---|---|---|
+| `hover` | `#1a1a1f` | black 4% | Icon and menu buttons |
+| `row_hover` | `#151519` | black 4% | Tree and list rows |
+| `menu_hover` | `#222228` | `#ebebeb` | Menu items |
+| `selected_bg` | `#18181d` | accent 15% | Selected row, plus `left_bar(accent)` |
+| `hover_overlay` / `active_overlay` | white 3.5% / 5.5% | black 4% / 8% | Additive overlays |
 
 ### Text
 
 | Token | Dark | Light | Use |
 |---|---|---|---|
 | `text_primary` | `#e4e4ed` | `#1e1e1e` | Body text, labels |
+| `text_soft` | `#a8a8b8` | `#3a3a3a` | Button labels, dialog descriptions, kbd keys |
 | `text_secondary` | `#9898a7` | `#4a4a4a` | Captions, subtitles, table headers |
 | `text_muted` | `#818195` | `#686868` | Placeholder, disabled, dividers |
+| `text_on_accent` | `#0a0a0c` | `#ffffff` | Text on accent and error fills |
 
 Every text colour reaches 4.5:1 (WCAG AA) on every background of its theme, pinned by
 the contrast tests in `theme/colors.rs`.
@@ -51,8 +60,10 @@ the contrast tests in `theme/colors.rs`.
 
 | Token | Use |
 |---|---|
-| `border` | Default divider between surfaces |
-| `border_focused` | Input focus ring (= `accent`) |
+| `border` | Default divider between surfaces (`#222227` dark) |
+| `border_control` | Inputs, buttons, menus, dialogs (`#2c2c33` dark) |
+| `border_strong` | Empty checkbox (`#3a3a44` dark) |
+| `border_focused` | Input focus border (= `accent`), plus the 3px `focus_ring` |
 
 ### Accent
 
@@ -75,24 +86,27 @@ Accent tints (use these for backgrounds, not the raw accent):
 
 | Method | Color |
 |---|---|
-| GET | `method_get` - green `#4ade80` |
-| POST | `method_post` - blue `#60a5fa` |
-| PUT | `method_put` - yellow `#fbbf24` |
-| PATCH | `method_patch` - orange `#fb923c` |
-| DELETE | `method_delete` - red `#f87171` |
-| HEAD | `method_head` - purple `#a78bfa` |
-| OPTIONS | `method_options` - slate `#94a3b8` |
+| GET | `method_get` - green `#6fd897` |
+| POST | `method_post` - blue `#7cb4fb` |
+| PUT | `method_put` - yellow `#f5c55a` |
+| PATCH | `method_patch` - orange `#f9a86a` |
+| DELETE | `method_delete` - red `#f58b8b` |
+| HEAD | `method_head` - purple `#c9a5f8` |
+| OPTIONS | `method_options` - slate `#a8a8b8` |
 
+Nothing but the accent is `#4ade80` green, so GET and success are desaturated.
 Use `theme.method_color(method_str)` - never match manually.
-Method chip: `method_color.opacity(0.12)` bg, `method_color` text.
+Method labels are plain mono 11/600 text in the method colour.
 
 ### Protocols
 
 | Protocol | Color |
 |---|---|
-| WebSocket | `protocol_ws` - emerald `#34d399` |
-| gRPC | `protocol_grpc` - indigo `#818cf8` |
-| GraphQL | `protocol_graphql` - pink `#f472b6` |
+| WebSocket | `protocol_ws` - `#5fd3b0` |
+| gRPC | `protocol_grpc` - `#9ba3fa` |
+| GraphQL | `protocol_graphql` - `#f58fc4` |
+
+`variable` (`#c9a5f8`) colours `{{var}}` references.
 
 ### Status Codes
 
@@ -100,7 +114,7 @@ Method chip: `method_color.opacity(0.12)` bg, `method_color` text.
 |---|---|
 | 2xx | `status_success` (green) |
 | 3xx | `status_redirect` (yellow) |
-| 4xx | `status_client_error` (orange) |
+| 4xx | `status_client_error` (red) |
 | 5xx | `status_server_error` (red) |
 
 Use `theme.status_color(status_code)` - never match manually.
@@ -118,16 +132,20 @@ Use `theme.status_color(status_code)` - never match manually.
 
 ## Typography
 
-All sizes are in pixels. Use `text_size(px(N))`.
+All sizes are in pixels. Use `text_size(px(theme::text::X))`.
 
-| Scale | px | Use |
+| Constant | px | Use |
 |---|---|---|
-| `xs` | 10 | Badges, counts, column headers, timestamps |
-| `sm` | 12 | List items, captions, input labels, tab labels |
-| `base` | 13 | Body text, dropdowns, modal text |
-| `md` | 14 | - (reserved, rarely needed) |
-| `lg` | 15 | - (reserved) |
-| `xl` | 16 | - (reserved) |
+| `BADGE` | 9 | History method badge, collaboration flyout and mock field labels only |
+| `HINT` | 10 | Dialog kbd keys, the "Cmd+F to search" hint, response table heads |
+| `META` | 11 | Counts, chips, column labels, status bar |
+| `BODY` | 12 | Body text, rows, tabs, menus, buttons |
+| `EMPHASIS` | 13 | URL, Send, empty state titles, alert descriptions |
+| `DIALOG_TITLE` | 14 | Dialog titles |
+| `ALERT_TITLE` | 15 | Alert titles |
+| `ABOUT_TITLE` | 20 | About title |
+
+Code views use `CODE_FONT_SIZE` (12.5).
 
 **Weights:**
 
@@ -137,29 +155,20 @@ All sizes are in pixels. Use `text_size(px(N))`.
 | `FontWeight::SEMIBOLD` | Section titles, tab active state, input labels |
 | `FontWeight::BOLD` | Method labels in chips |
 
-Font family: Ubuntu Mono (monospace). All UI text uses this font.
+Font family: the system UI font for chrome, JetBrains Mono (`MONO_FONT`) for code,
+URLs, methods and other machine text.
 
 ---
 
 ## Spacing
 
-8-point grid. Use `px(N)` matching one of these steps.
-
-| Token | px | Use |
-|---|---|---|
-| `xs` | 4 | Icon gaps, tight inline spacing |
-| `sm` | 8 | Standard inline gap, small padding |
-| `md` | 12 | Panel padding, row `px` |
-| `base` | 16 | Standard content padding |
-| `lg` | 24 | Section gap |
-| `xl` | 32 | Large section gap |
-| `xxl` | 48 | - |
+Steps in `theme::space`: `XS` 4, `SM` 6, `MD` 8, `LG` 12, `XL` 16, `XXL` 20.
 
 Common padding patterns:
-- Row horizontal padding: `px(px(12.0))` (use `md`)
-- Tab bar horizontal padding: `px(px(16.0))` (use `base`)
-- Panel content padding: `px(px(12.0))` (use `md`)
-- Inline icon-to-text gap: `gap(px(6.0))` or `gap(px(8.0))`
+- Row and menu item horizontal padding: 12
+- Tab horizontal padding: 12
+- Dialog padding: 20
+- Inline icon to text gap: 6 or 8
 
 ---
 
@@ -171,230 +180,73 @@ within the same row.
 | Constant | px | Use |
 |---|---|---|
 | `INPUT_XS` | 24 | Inline / micro inputs |
-| `INPUT_SM` | 28 | Compact inputs, small icon buttons, action buttons |
-| `INPUT_MD` | 32 | Standard inputs, medium buttons, KV rows, list rows |
-| `PANEL_HEADER` | 32 | Section/collapsible headers |
-| `TOOLBAR` | 40 | Toolbars, tab bars, top nav bars |
-| `URL_BAR` | 64 | Primary URL bar |
+| `INPUT_SM` | 28 | Text fields, selects, buttons, icon buttons |
+| `DIALOG_BUTTON` | 30 | Dialog footer buttons |
+| `INPUT_MD` | 32 | URL row controls, listbox options |
+| `PANEL_HEADER` | 32 | Sub bars, sub strips, response status row |
+| `TAB_STRIP` | 36 | Every tab strip |
+| `TOOLBAR` | 40 | Column headers (code generation, API Explorer) |
+| `TITLE_BAR` | 44 | Title bar |
+| `URL_BAR` | 56 | URL row |
+| `STATUS_BAR` | 26 | Status bar |
+| `RAIL` / `RAIL_BUTTON` | 48 / 36 | Left rail |
+| `TREE_ROW` / `MENU_ROW` / `KV_ROW` | 28 / 28 / 36 | Rows |
 
+Aside widths (`ASIDE*`) and dock heights (`DOCK*`) live there too, and
+`SidebarView::width` / `DockTab::height` pick them per view.
 Use `theme.sizes.*` (Pixels) or `theme::sizes::*` (f32) in code.
 
 ### Drag Handles
 
-Resize dividers between sections:
-- Height (horizontal) or width (vertical): `4px`
-- Cursor: `cursor_row_resize` / `cursor_col_resize`
-- Default: transparent (no visual)
-- Hover: `accent.opacity(0.25)` background
+Use `ui_kit::resize_handle`: 4px (`RESIZE_HANDLE`), `cursor_row_resize` /
+`cursor_col_resize`, transparent until hovered or dragged, then `accent.opacity(0.6)`.
 
 ---
 
-## Border Radius
+## Corners
 
-| Token | px | Use |
-|---|---|---|
-| `radius.sm` | 4 | Subtle rounding - badges, small chips |
-| `radius.md` | 6 | Standard - inputs, buttons, cards |
-| `radius.lg` | 8 | Pronounced - modals, dropdowns |
-| `radius.xl` | 12 | Large - (reserved) |
-
-> Note: GPUI has limited rounded-corner support in current use.
-> Most components use sharp corners (`border_1()` only) for IDE aesthetic.
+Square everywhere, dots and avatars included. gpui-component's `radius` and
+`radius_lg` are 0, set in `theme::install`. Never call `rounded*`.
 
 ---
 
 ## Icons
 
-Source: Lucide icon set (via `gpui-component-assets`). Use `icon(PATH, SIZE, COLOR)`.
+Source: Lucide (ISC), from `gpui-component-assets` plus the extra SVGs in
+`crates/protide/assets/icons` served by `ProtideAssets`. Use `icon(PATH, SIZE, COLOR)`.
 
 | Constant | px | Use |
 |---|---|---|
-| `ICON_SM` | 11 | Inline chevrons, checkbox checks, tight rows |
-| `ICON_MD` | 13 | Standard list icons, button icons |
-| `ICON_LG` | 15 | Modal icons, prominent actions |
+| `ICON_SM` | 12 | Chevrons, checks |
+| `ICON_MD` | 14 | Row, menu and button icons |
+| `ICON_LG` | 16 | Icon buttons |
+| `ICON_XL` | 18 | Rail buttons, empty state tiles |
 
 Icon color rules:
-- Default state: `text_muted`
+- Default state: `text_secondary`
 - Hover: `text_primary`
 - Active / selected: `accent`
-- Destructive hover: `status_client_error`
-
----
-
-## Opacity System
-
-| Level | Value | Use |
-|---|---|---|
-| disabled | 0.40 | Disabled element fill |
-| muted | 0.60 | Muted/secondary text on colored bg |
-| hover | 0.08 | Hover overlay on neutral surfaces |
-| pressed | 0.12 | Active/pressed state, badge backgrounds |
-| selected | 0.20 | Selected row background |
+- Destructive: `error`
 
 ---
 
 ## Interaction States
 
-### Hover
-
-Most interactive elements use background-only hover:
-```rust
-.hover(|s| s.bg(theme.colors.bg_tertiary))
-```
-
-For colored (method/accent) elements:
-```rust
-.hover(|s| s.bg(method_color.opacity(0.15)))
-```
-
-For icon buttons that need text brightening:
-```rust
-.hover(|s| s.bg(theme.colors.bg_tertiary).text_color(theme.colors.text_primary))
-```
-
-Destructive hover (e.g., remove buttons):
-```rust
-.hover(|s| s.bg(theme.colors.status_client_error.opacity(0.1))
-            .text_color(theme.colors.status_client_error))
-```
-
-### Active / Selected
-
-Selected list row or active tab:
-- Background: `accent.opacity(0.15)`
-- Text: `accent`
-- Left border or bottom border: `accent` (full opacity, 2px)
-
-### Focus
-
-Text inputs and editable fields when focused:
-- Border color: `border_focused` (= `accent`)
-- No shadow (native GPUI doesn't support box-shadow)
-
-### Disabled
-
-- Text: `text_muted`
-- Background: `bg_tertiary` or transparent
-- Opacity: 0.4 on the whole element, or use `text_muted` + `border` color
+- Hover: `hover` on buttons, `row_hover` on rows, `menu_hover` on menu items.
+- Selected row: `selected_bg` plus `ui_kit::left_bar(accent)`.
+- Active tab: `text_primary` plus `ui_kit::bottom_bar(accent)` (`tab_item` does it).
+- Focus: `border_focused` border plus `ui_kit::focus_ring(accent)` (`ui_kit::field` does it).
+- Disabled: `.opacity(theme::DISABLED_OPACITY)` on the whole element, no click handler.
 
 ---
 
 ## Components
 
-### Badge / Pill
-
-Small informational label. Never interactive.
-
-```rust
-div()
-    .px(px(6.0)).py(px(2.0))
-    .bg(color.opacity(0.12))
-    .border_1().border_color(color.opacity(0.35))
-    .text_size(px(10.0))
-    .font_weight(FontWeight::MEDIUM)
-    .text_color(color)
-    .child(text)
-```
-
-`color` is semantic: `accent`, `method_*`, `status_*`, etc.
-
-### Method Chip
-
-Used in history rows and request save lists:
-
-```rust
-div()
-    .min_w(px(44.0)).h(px(18.0))
-    .flex().items_center().justify_center()
-    .bg(method_color.opacity(0.12))
-    .child(
-        div()
-            .text_size(px(10.0))
-            .font_weight(FontWeight::BOLD)
-            .text_color(method_color)
-            .child(method_str)
-    )
-```
-
-### Checkbox (KV Enable Toggle)
-
-```rust
-div()
-    .size(px(16.0)).border_1()
-    .when(enabled,  |s| s.bg(accent).border_color(accent))
-    .when(!enabled, |s| s.border_color(border)
-                         .hover(|s| s.border_color(text_muted)))
-    .flex().items_center().justify_center()
-    .when(enabled, |s| s.child(icon(ICON_CHECK, ICON_SM, bg_primary)))
-```
-
-### Remove Button (KV Row)
-
-```rust
-div()
-    .size(px(28.0))
-    .flex().items_center().justify_center()
-    .when(can_remove, |el|
-        el.cursor_pointer()
-          .hover(|s| s.bg(status_client_error.opacity(0.1))
-                      .text_color(status_client_error))
-    )
-    .child(icon(ICON_CLOSE, ICON_SM, text_muted))
-```
-
-### Add Row Button
-
-Full-width dashed-look button at the bottom of KV tables:
-
-```rust
-div()
-    .w_full().py(px(8.0))
-    .border_1().border_color(border.opacity(0.5))
-    .flex().items_center().justify_center()
-    .cursor_pointer()
-    .text_size(px(12.0)).text_color(text_muted)
-    .hover(|s| s.bg(bg_tertiary).border_color(border).text_color(text_secondary))
-    .child(label)
-```
-
-### Section Header (Collapsible)
-
-Used for Collections, History, Script sections. Height = `PANEL_HEADER` (32px).
-
-```rust
-div()
-    .id("section-header")
-    .h(px(32.0)).w_full()
-    .flex().items_center().justify_between()
-    .px(px(12.0))
-    .cursor_pointer()
-    .hover(|s| s.bg(bg_tertiary))
-    .on_click(...)
-    .child(
-        div().flex().items_center().gap(px(6.0))
-            .child(if expanded { icon(CHEVRON_DOWN, ICON_SM, text_muted) }
-                   else        { icon(CHEVRON_RIGHT, ICON_SM, text_muted) })
-            .child(icon(section_icon, ICON_MD, text_muted))
-            .child(div().text_size(px(12.0))
-                        .font_weight(FontWeight::MEDIUM)
-                        .text_color(text_secondary)
-                        .child(title))
-    )
-    // optional: badge on the right
-```
-
-### Toolbar / Tab Bar
-
-Height = `TOOLBAR` (40px). `border_b_1()` with `border`.
-
-Active tab:
-- `font_weight(FontWeight::SEMIBOLD)`, `text_color(text_primary)`
-- Bottom border 2px `accent`
-- Optional: `bg(accent.opacity(0.08))`
-
-Inactive tab:
-- `font_weight(FontWeight::MEDIUM)`, `text_color(text_secondary)`
-- Hover: `text_color(text_primary)`, `bg(bg_tertiary)`
+Build every control from the UI kit (`components/ui_kit/`, re-exported as
+`protide_ui::ui_kit`): buttons, checkbox, fields, selects, menus, listboxes,
+dialog shells, KV and data table pieces, kbd chips, count chips, status dots,
+tab strips, empty states, tooltips. Its module doc lists each piece and when
+to use it. Never copy a piece's styling into a screen.
 
 ### Content Toolbar (sub-tab action bars)
 
@@ -423,31 +275,6 @@ div()
 **Never use `justify_between` or `flex_1` spacer** for this - flex child widths
 do not resolve reliably inside `overflow_scroll` regions in GPUI. Absolute
 positioning is the only guaranteed approach.
-
-### Input Field
-
-```rust
-div()
-    .h(px(32.0))             // INPUT_MD
-    .flex().items_center()
-    .px(px(10.0))
-    .bg(bg_elevated)
-    .border_1().border_color(if focused { border_focused } else { border })
-    .hover(|s| s.border_color(text_muted))
-    // text content inside
-```
-
-### Modal
-
-Full-window overlay: `bg(overlay)` backdrop (`rgba(0,0,0,0.6)`).
-Card: `bg(bg_elevated)`, `border_1()`, `border(border)`, padding `p(px(20.0))`, gap `gap(px(14.0))`.
-
-Level icon (15px) + semibold title (13px) in a row.
-Message body: 11px, `text_secondary`.
-Buttons: right-aligned row, standard INPUT_SM height.
-
-Primary action button: `bg(accent)`, `text_color(bg_primary)`, hover `bg(accent_hover)`.
-Cancel button: `bg(bg_tertiary)`, `text_color(text_secondary)`, hover `bg(bg_elevated)`.
 
 ---
 

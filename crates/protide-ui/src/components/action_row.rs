@@ -20,7 +20,8 @@ pub struct ActionRow {
     height: Pixels,
     selected: bool,
     accent: Hsla,
-    bg_tertiary: Hsla,
+    selected_bg: Hsla,
+    row_hover: Hsla,
     /// Ghost action elements revealed at full opacity when the row is hovered.
     actions: Vec<AnyElement>,
     /// Main content elements.
@@ -44,7 +45,8 @@ impl ActionRow {
             height: px(28.0),
             selected: false,
             accent: theme.colors.accent,
-            bg_tertiary: theme.colors.bg_tertiary,
+            selected_bg: theme.colors.bg_elevated,
+            row_hover: theme.colors.row_hover,
             actions: vec![],
             content: vec![],
             on_click: None,
@@ -98,7 +100,7 @@ impl IntoElement for ActionRow {
         let group = self.group.clone();
         let has_actions = !self.actions.is_empty();
         let accent = self.accent;
-        let bg_tertiary = self.bg_tertiary;
+        let row_hover = self.row_hover;
 
         div()
             .id(self.id)
@@ -110,8 +112,12 @@ impl IntoElement for ActionRow {
             .flex()
             .items_center()
             .cursor_pointer()
-            .when(self.selected, |el| el.bg(accent.opacity(0.1)))
-            .when(!self.selected, |el| el.hover(|s| s.bg(bg_tertiary)))
+            // The selected row: raised with a 2px accent bar on its left edge.
+            .when(self.selected, |el| {
+                el.bg(self.selected_bg)
+                    .shadow(crate::components::ui_kit::left_bar(accent))
+            })
+            .when(!self.selected, |el| el.hover(|s| s.bg(row_hover)))
             .when_some(self.on_click, |el, h| el.on_click(h))
             .when_some(self.on_right_click, |el, h| {
                 el.on_mouse_down(MouseButton::Right, h)

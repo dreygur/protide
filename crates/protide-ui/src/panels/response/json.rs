@@ -1,14 +1,6 @@
 use super::*;
 use crate::components::json_tree::{JsonRowActions, flatten_json, toggle_fold};
 
-/// Items shown in the JSON right-click context menu
-#[derive(Clone, Debug)]
-pub struct JsonCtxMenu {
-    pub x: f32,
-    pub y: f32,
-    pub items: Vec<(String, String)>, // (label, clipboard_value)
-}
-
 impl ResponsePanel {
     /// A fold moves the rows below it, so the selection follows them or,
     /// when its own rows went, goes.

@@ -80,9 +80,11 @@ impl<E: WebSocketExecutor> RequestPanel<E> {
         cx.notify();
     }
 
-    pub(super) fn toggle_method_dropdown(&mut self, cx: &mut Context<Self>) {
-        self.method_dropdown_open = !self.method_dropdown_open;
-        cx.notify();
+    /// Close the URL row's menus (mode, method, More).
+    pub(super) fn close_url_menus(&mut self) {
+        self.mode_dropdown_open = false;
+        self.method_dropdown_open = false;
+        self.more_menu_open = false;
     }
 
     pub(super) fn select_method(&mut self, method: HttpMethod, cx: &mut Context<Self>) {

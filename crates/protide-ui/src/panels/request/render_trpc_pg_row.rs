@@ -1,12 +1,95 @@
 use super::super::request_types::{PendingEditor, TrpcProcKind};
 use super::RequestPanel;
 use super::select::PG_LEAF;
-use crate::components::icons::{ICON_CHECK, ICON_EDIT, ICON_SM, icon};
+use crate::components::icons::{ICON_CHECK, ICON_CLOSE, ICON_EDIT, ICON_SM, icon};
 use crate::components::selection::plain_click;
-use crate::theme;
-use gpui::{ClickEvent, Context, IntoElement, ParentElement, Styled, div, prelude::*, px};
+use crate::components::ui_kit::{left_bar, tooltip_text};
+use crate::theme::{self, Colors, MONO_FONT, text};
+use gpui::{
+    AppContext, ClickEvent, Context, Div, FontWeight, Hsla, IntoElement, ParentElement, Styled,
+    div, prelude::*, px,
+};
 use gpui_component::{Sizable, input::Input};
 use protide_core::execution::ws::WebSocketExecutor;
+
+/// The colour of a procedure kind: queries read like GET, mutations like POST.
+pub(super) fn kind_color(kind: TrpcProcKind, c: &Colors) -> Hsla {
+    match kind {
+        TrpcProcKind::Query => c.method_get,
+        TrpcProcKind::Mutation => c.method_post,
+    }
+}
+
+/// The letter of a procedure kind.
+pub(super) fn kind_letter(kind: TrpcProcKind) -> &'static str {
+    match kind {
+        TrpcProcKind::Query => "Q",
+        TrpcProcKind::Mutation => "M",
+    }
+}
+
+/// The 16px badge of a procedure kind holding `label` (its letter, plain or
+/// selectable), tinted in the kind's colour.
+pub(super) fn kind_badge(kind: TrpcProcKind, label: impl IntoElement, cx: &impl AppContext) -> Div {
+    let color = kind_color(kind, &theme::current(cx).colors);
+    kind_mark()
+        .size(px(16.0))
+        .bg(color.opacity(0.12))
+        .text_color(color)
+        .child(label)
+}
+
+/// The square that holds a kind letter: mono 700, centred.
+fn kind_mark() -> Div {
+    div()
+        .flex_none()
+        .flex()
+        .items_center()
+        .justify_center()
+        .font_family(MONO_FONT)
+        .text_size(px(text::HINT))
+        .font_weight(FontWeight::BOLD)
+}
+
+/// A Q or M toggle: filled in its colour when `on`, outlined when off.
+pub(super) fn kind_toggle(kind: TrpcProcKind, on: bool, size: f32, cx: &impl AppContext) -> Div {
+    let c = theme::current(cx).colors;
+    let color = kind_color(kind, &c);
+    kind_mark()
+        .child(kind_letter(kind))
+        .size(px(size))
+        .cursor_pointer()
+        .when(on, |el| el.bg(color).text_color(c.text_on_accent))
+        .when(!on, |el| {
+            el.border_1()
+                .border_color(c.border_control)
+                .text_color(c.text_secondary)
+                .hover(|s| s.text_color(c.text_primary))
+        })
+}
+
+/// A 20px icon action inside a procedure or group row.
+pub(super) fn row_action(
+    id: String,
+    src: &'static str,
+    hover: Hsla,
+    cx: &impl AppContext,
+) -> gpui::Stateful<Div> {
+    let c = theme::current(cx).colors;
+    div()
+        .id(gpui::SharedString::from(id))
+        .group("pg-action")
+        .flex_none()
+        .size(px(20.0))
+        .flex()
+        .items_center()
+        .justify_center()
+        .cursor_pointer()
+        .hover(|s| s.bg(c.hover))
+        .child(
+            icon(src, ICON_SM, c.text_secondary).group_hover("pg-action", |s| s.text_color(hover)),
+        )
+}
 
 impl<E: WebSocketExecutor> RequestPanel<E> {
     pub(super) fn render_pg_proc_row(
@@ -17,102 +100,48 @@ impl<E: WebSocketExecutor> RequestPanel<E> {
         edit_kind: TrpcProcKind,
         cx: &mut Context<Self>,
     ) -> gpui::AnyElement {
-        let theme = theme::current(cx);
+        let c = theme::current(cx).colors;
         let kind = self.trpc_pg_procedures[idx].kind;
         let is_sel = selected == Some(idx);
-        let is_editing_row = editing == Some(idx);
-        let kc = match kind {
-            TrpcProcKind::Query => theme.colors.method_get,
-            TrpcProcKind::Mutation => theme.colors.method_post,
-        };
 
-        if is_editing_row {
+        if editing == Some(idx) {
+            let toggle = |k: TrpcProcKind, id: String, cx: &mut Context<Self>| {
+                kind_toggle(k, edit_kind == k, 16.0, cx)
+                    .id(gpui::SharedString::from(id))
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.trpc_pg_edit_kind = k;
+                        cx.notify();
+                    }))
+            };
             div()
-                .id(format!("trpc-pg-row-{}", idx))
+                .id(format!("trpc-pg-row-{idx}"))
                 .h(px(30.0))
-                .pl(px(8.0))
-                .pr(px(8.0))
+                .px(px(8.0))
                 .flex()
                 .items_center()
                 .gap(px(4.0))
-                .border_b_1()
-                .border_color(theme.colors.border.opacity(0.5))
-                .bg(theme.colors.accent.opacity(0.04))
-                // Q toggle
+                .bg(c.accent.opacity(0.04))
+                .shadow(left_bar(c.accent))
+                .child(toggle(
+                    TrpcProcKind::Query,
+                    format!("trpc-pg-ek-q-{idx}"),
+                    cx,
+                ))
+                .child(toggle(
+                    TrpcProcKind::Mutation,
+                    format!("trpc-pg-ek-m-{idx}"),
+                    cx,
+                ))
                 .child(
-                    div()
-                        .id(format!("trpc-pg-ek-q-{}", idx))
-                        .w(px(16.0))
-                        .h(px(16.0))
-                        .flex_none()
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .bg(if edit_kind == TrpcProcKind::Query {
-                            theme.colors.method_get.opacity(0.12)
-                        } else {
-                            theme.colors.bg_secondary
-                        })
-                        .text_size(px(9.0))
-                        .font_weight(gpui::FontWeight::EXTRA_BOLD)
-                        .text_color(if edit_kind == TrpcProcKind::Query {
-                            theme.colors.method_get
-                        } else {
-                            theme.colors.text_muted
-                        })
-                        .cursor_pointer()
-                        .on_click(cx.listener(|this, _, _, cx| {
-                            this.trpc_pg_edit_kind = TrpcProcKind::Query;
-                            cx.notify();
-                        }))
-                        .child("Q"),
-                )
-                // M toggle
-                .child(
-                    div()
-                        .id(format!("trpc-pg-ek-m-{}", idx))
-                        .w(px(16.0))
-                        .h(px(16.0))
-                        .flex_none()
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .bg(if edit_kind == TrpcProcKind::Mutation {
-                            theme.colors.method_post.opacity(0.12)
-                        } else {
-                            theme.colors.bg_secondary
-                        })
-                        .text_size(px(9.0))
-                        .font_weight(gpui::FontWeight::EXTRA_BOLD)
-                        .text_color(if edit_kind == TrpcProcKind::Mutation {
-                            theme.colors.method_post
-                        } else {
-                            theme.colors.text_muted
-                        })
-                        .cursor_pointer()
-                        .on_click(cx.listener(|this, _, _, cx| {
-                            this.trpc_pg_edit_kind = TrpcProcKind::Mutation;
-                            cx.notify();
-                        }))
-                        .child("M"),
-                )
-                // Name input
-                .child(
-                    div().flex_1().h_full().overflow_hidden().child(
+                    div().flex_1().min_w_0().font_family(MONO_FONT).child(
                         Input::new(&self.trpc_pg_edit_input)
-                            .bordered(false)
-                            .with_size(gpui_component::Size::XSmall),
+                            .with_size(gpui_component::Size::XSmall)
+                            // Inputs set their own 14px text; match the rows.
+                            .text_size(px(text::BODY)),
                     ),
                 )
-                // Confirm
                 .child(
-                    div()
-                        .id(format!("trpc-pg-ok-{}", idx))
-                        .size(px(16.0))
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .cursor_pointer()
+                    row_action(format!("trpc-pg-ok-{idx}"), ICON_CHECK, c.success, cx)
                         .on_mouse_down(
                             gpui::MouseButton::Left,
                             cx.listener(move |this, _, _, cx| {
@@ -126,29 +155,16 @@ impl<E: WebSocketExecutor> RequestPanel<E> {
                                 this.trpc_pg_editing = None;
                                 cx.notify();
                             }),
-                        )
-                        .child(icon(ICON_CHECK, ICON_SM, theme.colors.status_success)),
+                        ),
                 )
-                // Cancel
                 .child(
-                    div()
-                        .id(format!("trpc-pg-cl-{}", idx))
-                        .size(px(14.0))
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .text_size(px(12.0))
-                        .text_color(theme.colors.text_muted)
-                        .cursor_pointer()
-                        .hover(|s| s.text_color(theme.colors.status_client_error))
-                        .on_mouse_down(
-                            gpui::MouseButton::Left,
-                            cx.listener(|this, _, _, cx| {
-                                this.trpc_pg_editing = None;
-                                cx.notify();
-                            }),
-                        )
-                        .child("×"),
+                    row_action(format!("trpc-pg-cl-{idx}"), ICON_CLOSE, c.error, cx).on_mouse_down(
+                        gpui::MouseButton::Left,
+                        cx.listener(|this, _, _, cx| {
+                            this.trpc_pg_editing = None;
+                            cx.notify();
+                        }),
+                    ),
                 )
                 .into_any_element()
         } else {
@@ -158,22 +174,25 @@ impl<E: WebSocketExecutor> RequestPanel<E> {
                 .map(|p| p.leaf().to_string())
                 .unwrap_or_default();
             div()
-                .id(format!("trpc-pg-row-{}", idx))
+                .id(format!("trpc-pg-row-{idx}"))
+                .group("trpc-pg-row")
                 .h(px(30.0))
                 .pl(px(22.0))
-                .pr(px(8.0))
+                .pr(px(4.0))
                 .flex()
                 .items_center()
-                .gap(px(6.0))
+                .gap(px(8.0))
+                .font_family(MONO_FONT)
+                .text_size(px(text::BODY))
                 .cursor_pointer()
-                .border_b_1()
-                .border_color(theme.colors.border.opacity(0.5))
                 .when(is_sel, |el| {
-                    el.bg(theme.colors.accent.opacity(0.08))
-                        .border_l_2()
-                        .border_color(theme.colors.accent)
+                    el.bg(c.accent.opacity(0.08))
+                        .shadow(left_bar(c.accent))
+                        .text_color(c.text_primary)
                 })
-                .when(!is_sel, |el| el.hover(|s| s.bg(theme.colors.hover_overlay)))
+                .when(!is_sel, |el| {
+                    el.text_color(c.text_soft).hover(|s| s.bg(c.row_hover))
+                })
                 .on_click(cx.listener(move |this, event: &ClickEvent, _, cx| {
                     if !plain_click(this, event) {
                         return;
@@ -184,88 +203,54 @@ impl<E: WebSocketExecutor> RequestPanel<E> {
                     }
                     cx.notify();
                 }))
-                // Kind badge
-                .child(
-                    div()
-                        .w(px(16.0))
-                        .h(px(16.0))
-                        .flex_none()
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .bg(kc.opacity(0.12))
-                        .text_size(px(9.0))
-                        .font_weight(gpui::FontWeight::EXTRA_BOLD)
-                        .text_color(kc)
-                        .child(match kind {
-                            TrpcProcKind::Query => "Q",
-                            TrpcProcKind::Mutation => "M",
-                        }),
-                )
-                // Leaf name
+                .child(kind_badge(kind, kind_letter(kind), cx))
                 .child(
                     div()
                         .flex_1()
-                        .text_size(px(12.0))
-                        .font_family("JetBrains Mono")
-                        .text_color(if is_sel {
-                            theme.colors.text_primary
-                        } else {
-                            theme.colors.text_secondary
-                        })
+                        .min_w_0()
                         .child(self.text(PG_LEAF, idx, leaf, cx)),
                 )
-                // Edit button
                 .child(
                     div()
-                        .id(format!("trpc-pg-ed-{}", idx))
-                        .size(px(14.0))
                         .flex()
-                        .items_center()
-                        .justify_center()
-                        .text_color(theme.colors.text_muted.opacity(0.0))
-                        .hover(|s| s.text_color(theme.colors.accent))
-                        .on_mouse_down(
-                            gpui::MouseButton::Left,
-                            cx.listener(move |this, _, _, cx| {
-                                cx.stop_propagation();
-                                if let Some(proc) = this.trpc_pg_procedures.get(idx) {
-                                    let n = proc.name.clone();
-                                    let k = proc.kind;
-                                    this.trpc_pg_editing = Some(idx);
-                                    this.trpc_pg_edit_kind = k;
-                                    this.queue_editor(PendingEditor::TrpcPgEditInput, n);
-                                    cx.notify();
-                                }
-                            }),
+                        .opacity(0.0)
+                        .group_hover("trpc-pg-row", |s| s.opacity(1.0))
+                        .child(
+                            row_action(format!("trpc-pg-ed-{idx}"), ICON_EDIT, c.accent, cx)
+                                .tooltip(tooltip_text("Edit procedure"))
+                                .on_mouse_down(
+                                    gpui::MouseButton::Left,
+                                    cx.listener(move |this, _, _, cx| {
+                                        cx.stop_propagation();
+                                        if let Some(proc) = this.trpc_pg_procedures.get(idx) {
+                                            let n = proc.name.clone();
+                                            this.trpc_pg_editing = Some(idx);
+                                            this.trpc_pg_edit_kind = proc.kind;
+                                            this.queue_editor(PendingEditor::TrpcPgEditInput, n);
+                                            cx.notify();
+                                        }
+                                    }),
+                                ),
                         )
-                        .child(icon(ICON_EDIT, ICON_SM, theme.colors.text_muted)),
-                )
-                // Delete button
-                .child(
-                    div()
-                        .id(format!("trpc-pg-del-{}", idx))
-                        .size(px(14.0))
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .text_size(px(12.0))
-                        .text_color(theme.colors.text_muted.opacity(0.0))
-                        .hover(|s| s.text_color(theme.colors.status_client_error))
-                        .on_mouse_down(
-                            gpui::MouseButton::Left,
-                            cx.listener(move |this, _, _, cx| {
-                                cx.stop_propagation();
-                                this.trpc_pg_procedures.remove(idx);
-                                match this.trpc_pg_selected {
-                                    Some(s) if s == idx => this.trpc_pg_selected = None,
-                                    Some(s) if s > idx => this.trpc_pg_selected = Some(s - 1),
-                                    _ => {}
-                                }
-                                cx.notify();
-                            }),
-                        )
-                        .child("×"),
+                        .child(
+                            row_action(format!("trpc-pg-del-{idx}"), ICON_CLOSE, c.error, cx)
+                                .tooltip(tooltip_text("Remove procedure"))
+                                .on_mouse_down(
+                                    gpui::MouseButton::Left,
+                                    cx.listener(move |this, _, _, cx| {
+                                        cx.stop_propagation();
+                                        this.trpc_pg_procedures.remove(idx);
+                                        match this.trpc_pg_selected {
+                                            Some(s) if s == idx => this.trpc_pg_selected = None,
+                                            Some(s) if s > idx => {
+                                                this.trpc_pg_selected = Some(s - 1)
+                                            }
+                                            _ => {}
+                                        }
+                                        cx.notify();
+                                    }),
+                                ),
+                        ),
                 )
                 .into_any_element()
         }

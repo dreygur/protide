@@ -1,12 +1,13 @@
 //! The collaboration flyout's sync folder: a shared folder (Dropbox, Drive,
 //! a git checkout) the engine also syncs through, beside the network.
 
+use super::overlays::flyout_button;
 use super::select::SYNC_FOLDER;
 use super::*;
+use crate::components::ui_kit::ButtonKind;
 use crate::panels::file_dialog::{self, Pick};
+use crate::theme::{MONO_FONT, text};
 use gpui::{Context, FontWeight, div, px};
-use gpui_component::Sizable;
-use gpui_component::button::{Button, ButtonVariants};
 use std::path::PathBuf;
 
 const NO_FOLDER: &str = "Off. Pick a Dropbox, Drive or git folder to sync through it too.";
@@ -42,7 +43,7 @@ impl MainWindow {
 
     /// The flyout's sync folder section: the folder in use, then Choose and Stop.
     pub(super) fn render_sync_folder(&self, cx: &mut Context<Self>) -> gpui::AnyElement {
-        let theme = theme::current(cx);
+        let c = theme::current(cx).colors;
         let folder = self.sync_folder.as_ref().map(|p| p.display().to_string());
         let has_folder = folder.is_some();
 
@@ -54,19 +55,18 @@ impl MainWindow {
             .gap(px(6.0))
             .child(
                 div()
-                    .text_size(px(9.0))
+                    .text_size(px(text::BADGE))
                     .font_weight(FontWeight::SEMIBOLD)
-                    .text_color(theme.colors.text_muted)
+                    .text_color(c.text_muted)
                     .child("SYNC FOLDER"),
             )
             .child(
                 div()
-                    .text_size(px(10.0))
-                    .text_color(if has_folder {
-                        theme.colors.text_primary
-                    } else {
-                        theme.colors.text_secondary
+                    .text_size(px(text::HINT))
+                    .when(has_folder, |el| {
+                        el.font_family(MONO_FONT).text_color(c.text_primary)
                     })
+                    .when(!has_folder, |el| el.text_color(c.text_soft))
                     .child(self.text(SYNC_FOLDER, folder.unwrap_or(NO_FOLDER.into()), cx)),
             )
             .child(
@@ -74,21 +74,22 @@ impl MainWindow {
                     .flex()
                     .gap(px(6.0))
                     .child(
-                        Button::new("sync-folder-choose")
-                            .label(if has_folder {
+                        flyout_button("sync-folder-choose", ButtonKind::Outline(None), cx)
+                            .px(px(10.0))
+                            .bg(c.hover)
+                            .text_color(c.text_primary)
+                            .child(if has_folder {
                                 "Change Folder"
                             } else {
                                 "Choose Folder"
                             })
-                            .small()
                             .on_click(cx.listener(|this, _, _, cx| this.choose_sync_folder(cx))),
                     )
                     .when(has_folder, |el| {
                         el.child(
-                            Button::new("sync-folder-stop")
-                                .label("Stop")
-                                .small()
-                                .ghost()
+                            flyout_button("sync-folder-stop", ButtonKind::Ghost, cx)
+                                .px(px(10.0))
+                                .child("Stop")
                                 .on_click(
                                     cx.listener(|this, _, _, cx| this.set_sync_folder(None, cx)),
                                 ),

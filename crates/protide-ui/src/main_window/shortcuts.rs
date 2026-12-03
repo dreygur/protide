@@ -7,6 +7,7 @@ use super::{
     ToggleMockServer, ToggleSidebar,
 };
 use crate::components::FormatCode;
+use crate::components::ui_kit::close_popups_on_escape;
 use gpui::KeyBinding;
 
 pub(crate) const SEND_KEYS: &str = "secondary-enter";
@@ -59,6 +60,7 @@ pub fn register_keybindings(cx: &mut gpui::App) {
         KeyBinding::new(QUIT_KEYS, Quit, None),
         KeyBinding::new(FORMAT_KEYS, FormatCode, None),
     ]);
+    close_popups_on_escape(cx);
 }
 
 #[cfg(test)]

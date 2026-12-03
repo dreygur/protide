@@ -21,7 +21,7 @@ mod row_content;
 mod select;
 mod source;
 
-pub(crate) use copy_menu::{copy_items, with_copy_menu};
+pub(crate) use copy_menu::copy_items;
 #[cfg(test)]
 pub(crate) use lines::row_line_text;
 pub use model::{JsonRow, PrimVal, RowKind, flatten_json};

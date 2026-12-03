@@ -1,7 +1,12 @@
 use super::json_select::Site;
+use super::render_headers::copy_button;
 use super::*;
+use crate::components::icons::{ICON_ALERT, ICON_SEARCH};
 use crate::components::read_only_input;
-use crate::components::selection::selectable_text;
+use crate::components::ui_kit::{ButtonKind, button, empty_state};
+
+/// The patterns the Quick chips fill in and run.
+const QUICK: [&str; 4] = ["$.data", "$[0]", "$.id", "$.token"];
 
 impl ResponsePanel {
     pub(super) fn render_extract_tab(
@@ -10,283 +15,146 @@ impl ResponsePanel {
         cx: &Context<Self>,
     ) -> gpui::AnyElement {
         let theme = theme::current(cx);
-
-        // Check if body is JSON
-        let is_json =
-            response.body.trim().starts_with('{') || response.body.trim().starts_with('[');
-
-        if !is_json {
-            return div()
-                .size_full()
-                .flex()
-                .items_center()
-                .justify_center()
-                .child(
-                    div()
-                        .flex()
-                        .flex_col()
-                        .items_center()
-                        .gap(px(8.0))
-                        .child(
-                            div()
-                                .text_size(px(24.0))
-                                .text_color(theme.colors.text_muted.opacity(0.5))
-                                .child("$"),
-                        )
-                        .child(
-                            div()
-                                .text_size(px(12.0))
-                                .text_color(theme.colors.text_muted)
-                                .child("JSONPath extraction requires JSON response"),
-                        ),
-                )
-                .into_any_element();
+        let c = &theme.colors;
+        let body = response.body.trim();
+        if !body.starts_with('{') && !body.starts_with('[') {
+            return empty_state(
+                ICON_ALERT,
+                "JSONPath extraction requires JSON response",
+                "",
+                None,
+                cx,
+            )
+            .into_any_element();
         }
 
-        let jsonpath_value = self.jsonpath_input.read(cx).value().to_string();
+        let input_row = div()
+            .w_full()
+            .flex()
+            .items_center()
+            .gap(px(8.0))
+            .child(div().text_color(c.text_soft).child("JSONPath:"))
+            .child(
+                div()
+                    .flex_1()
+                    .h(px(theme::sizes::INPUT_MD))
+                    .child(Input::new(&self.jsonpath_input)),
+            )
+            .child(
+                button("extract-btn", ButtonKind::Primary, cx)
+                    .h(px(theme::sizes::INPUT_MD))
+                    .on_click(cx.listener(|this, _, window, cx| this.run_extraction(window, cx)))
+                    .child("Extract"),
+            );
+
+        let quick_row = div()
+            .w_full()
+            .flex()
+            .items_center()
+            .gap(px(6.0))
+            .text_size(px(theme::text::META))
+            .child(div().text_color(c.text_secondary).child("Quick:"))
+            .children(QUICK.map(|pattern| {
+                div()
+                    .id(SharedString::from(format!("pattern-{pattern}")))
+                    .px(px(8.0))
+                    .py(px(3.0))
+                    .bg(c.bg_elevated)
+                    .border_1()
+                    .border_color(c.border_control)
+                    .font_family(theme::MONO_FONT)
+                    .text_color(c.text_soft)
+                    .cursor_pointer()
+                    .hover(|s| s.bg(c.menu_hover))
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        this.jsonpath_input.update(cx, |input, cx| {
+                            input.set_value(pattern, window, cx);
+                        });
+                        this.run_extraction(window, cx);
+                    }))
+                    .child(pattern)
+            }));
+
+        let result = match &self.extraction_result {
+            Some(Ok(value)) => self.extracted(value.clone(), cx),
+            Some(Err(error)) => self.failure_state(
+                "Extraction failed",
+                Site::ExtractError.key(0),
+                error.clone(),
+                cx,
+            ),
+            None => empty_state(
+                ICON_SEARCH,
+                "Enter a JSONPath expression and click Extract",
+                "",
+                None,
+                cx,
+            )
+            .into_any_element(),
+        };
 
         div()
             .size_full()
             .flex()
             .flex_col()
             .gap(px(12.0))
-            // Input row
+            .child(input_row)
+            .child(quick_row)
+            .child(div().w_full().flex_1().child(result))
+            .into_any_element()
+    }
+
+    /// The bordered result box: a green "Extracted: <path>" head with Copy
+    /// over the value, highlighted.
+    fn extracted(&self, value: String, cx: &Context<Self>) -> gpui::AnyElement {
+        let theme = theme::current(cx);
+        let c = &theme.colors;
+        let path = self.jsonpath_input.read(cx).value().to_string();
+        let copied = self.copy_feedback == Some(CopyFeedback::Extract);
+        let head = div()
+            .w_full()
+            .px(px(12.0))
+            .py(px(8.0))
+            .flex()
+            .items_center()
+            .justify_between()
+            .border_b_1()
+            .border_color(c.border)
+            .bg(c.success.opacity(0.1))
             .child(
                 div()
-                    .w_full()
-                    .flex()
-                    .items_center()
-                    .gap(px(8.0))
-                    // JSONPath label
-                    .child(
-                        div()
-                            .text_size(px(12.0))
-                            .text_color(theme.colors.text_secondary)
-                            .child("JSONPath:"),
-                    )
-                    // Input field
-                    .child(
-                        div()
-                            .flex_1()
-                            .h(px(32.0))
-                            .child(Input::new(&self.jsonpath_input)),
-                    )
-                    // Extract button
-                    .child(
-                        div()
-                            .id("extract-btn")
-                            .h(px(32.0))
-                            .px(px(12.0))
-                            .flex()
-                            .items_center()
-                            .bg(theme.colors.accent)
-                            .text_size(px(12.0))
-                            .text_color(theme.colors.bg_primary)
-                            .cursor_pointer()
-                            .hover(|s| s.bg(theme.colors.accent.opacity(0.85)))
-                            .on_click(cx.listener(move |this, _, window, cx| {
-                                this.run_extraction(window, cx);
-                            }))
-                            .child("Extract"),
-                    ),
-            )
-            // Quick patterns
-            .child(
-                div()
-                    .w_full()
                     .flex()
                     .items_center()
                     .gap(px(6.0))
-                    .child(
-                        div()
-                            .text_size(px(10.0))
-                            .text_color(theme.colors.text_muted)
-                            .child("Quick:"),
-                    )
-                    .children(
-                        [
-                            ("$.data", "$.data"),
-                            ("$[0]", "$[0]"),
-                            ("$.id", "$.id"),
-                            ("$.token", "$.token"),
-                        ]
-                        .into_iter()
-                        .map(|(label, pattern)| {
-                            let pattern = pattern.to_string();
-                            div()
-                                .id(SharedString::from(format!("pattern-{}", label)))
-                                .px(px(8.0))
-                                .py(px(3.0))
-                                .bg(theme.colors.bg_tertiary)
-                                .border_1()
-                                .border_color(theme.colors.border)
-                                .text_size(px(10.0))
-                                .font_family("JetBrains Mono")
-                                .text_color(theme.colors.text_secondary)
-                                .cursor_pointer()
-                                .hover(|s| s.bg(theme.colors.bg_elevated))
-                                .on_click(cx.listener(move |this, _, window, cx| {
-                                    this.jsonpath_input.update(cx, |input, cx| {
-                                        input.set_value(pattern.clone(), window, cx);
-                                    });
-                                    this.run_extraction(window, cx);
-                                }))
-                                .child(label)
-                        }),
-                    ),
+                    .text_size(px(theme::text::META))
+                    .text_color(c.success)
+                    .child(icon(ICON_CHECK, ICON_SM, c.success))
+                    .child("Extracted:")
+                    .child(div().font_family(theme::MONO_FONT).child(path)),
             )
-            // Result display
+            .child(
+                copy_button("copy-extract-btn", copied, cx).on_click(cx.listener(
+                    move |this, _, _, cx| {
+                        cx.write_to_clipboard(ClipboardItem::new_string(value.clone()));
+                        this.show_copy_feedback(CopyFeedback::Extract, cx);
+                    },
+                )),
+            );
+        div()
+            .size_full()
+            .flex()
+            .flex_col()
+            .border_1()
+            .border_color(c.border_control)
+            .bg(c.bg_secondary)
+            .overflow_hidden()
+            .child(head)
             .child(
                 div()
-                    .w_full()
+                    .id("extract-value")
                     .flex_1()
-                    .border_1()
-                    .border_color(theme.colors.border)
-                    .bg(theme.colors.bg_tertiary)
                     .overflow_hidden()
-                    .child(match &self.extraction_result {
-                        Some(Ok(value)) => {
-                            div()
-                                .size_full()
-                                .flex()
-                                .flex_col()
-                                // Success header
-                                .child(
-                                    div()
-                                        .w_full()
-                                        .px(px(12.0))
-                                        .py(px(8.0))
-                                        .border_b_1()
-                                        .border_color(theme.colors.border)
-                                        .bg(theme.colors.status_success.opacity(0.1))
-                                        .flex()
-                                        .items_center()
-                                        .justify_between()
-                                        .child(
-                                            div()
-                                                .flex()
-                                                .items_center()
-                                                .gap(px(6.0))
-                                                .child(div().flex().items_center().child(icon(
-                                                    ICON_CHECK,
-                                                    ICON_SM,
-                                                    theme.colors.status_success,
-                                                )))
-                                                .child(
-                                                    div()
-                                                        .text_size(px(11.0))
-                                                        .text_color(theme.colors.status_success)
-                                                        .child(format!(
-                                                            "Extracted: {}",
-                                                            jsonpath_value
-                                                        )),
-                                                ),
-                                        )
-                                        .child(
-                                            div()
-                                                .id("copy-extract-btn")
-                                                .px(px(8.0))
-                                                .py(px(4.0))
-                                                .border_1()
-                                                .border_color(theme.colors.border)
-                                                .text_size(px(10.0))
-                                                .text_color(theme.colors.text_secondary)
-                                                .cursor_pointer()
-                                                .hover(|s| s.bg(theme.colors.bg_elevated))
-                                                .on_click({
-                                                    let value = value.clone();
-                                                    cx.listener(move |_this, _, _, cx| {
-                                                        cx.write_to_clipboard(
-                                                            gpui::ClipboardItem::new_string(
-                                                                value.clone(),
-                                                            ),
-                                                        );
-                                                    })
-                                                })
-                                                .child("Copy"),
-                                        ),
-                                )
-                                // Value display with syntax highlighting
-                                .child(
-                                    div()
-                                        .id("extract-value")
-                                        .flex_1()
-                                        .overflow_hidden()
-                                        .child(read_only_input(&self.extraction_editor)),
-                                )
-                                .into_any_element()
-                        }
-                        Some(Err(error)) => {
-                            div()
-                                .size_full()
-                                .flex()
-                                .flex_col()
-                                // Error header
-                                .child(
-                                    div()
-                                        .w_full()
-                                        .px(px(12.0))
-                                        .py(px(8.0))
-                                        .border_b_1()
-                                        .border_color(theme.colors.border)
-                                        .bg(theme.colors.status_client_error.opacity(0.1))
-                                        .flex()
-                                        .items_center()
-                                        .gap(px(6.0))
-                                        .child(div().flex().items_center().child(icon(
-                                            ICON_CLOSE,
-                                            ICON_SM,
-                                            theme.colors.status_client_error,
-                                        )))
-                                        .child(
-                                            div()
-                                                .text_size(px(11.0))
-                                                .text_color(theme.colors.status_client_error)
-                                                .child("Extraction failed"),
-                                        ),
-                                )
-                                // Error message
-                                .child(
-                                    div().flex_1().p(px(12.0)).child(
-                                        div()
-                                            .text_size(px(12.0))
-                                            .text_color(theme.colors.text_muted)
-                                            .child(selectable_text(
-                                                &self.text_selection,
-                                                Site::ExtractError.key(0),
-                                                error.clone(),
-                                                cx,
-                                            )),
-                                    ),
-                                )
-                                .into_any_element()
-                        }
-                        None => div()
-                            .size_full()
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .child(
-                                div()
-                                    .flex()
-                                    .flex_col()
-                                    .items_center()
-                                    .gap(px(8.0))
-                                    .child(
-                                        div()
-                                            .text_size(px(14.0))
-                                            .text_color(theme.colors.text_muted.opacity(0.5))
-                                            .child("$"),
-                                    )
-                                    .child(
-                                        div()
-                                            .text_size(px(12.0))
-                                            .text_color(theme.colors.text_muted)
-                                            .child("Enter a JSONPath expression and click Extract"),
-                                    ),
-                            )
-                            .into_any_element(),
-                    }),
+                    .child(read_only_input(&self.extraction_editor)),
             )
             .into_any_element()
     }

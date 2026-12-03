@@ -1,32 +1,63 @@
-//! Body tab rendering for RequestPanel
+//! Body tab rendering for RequestPanel: the body type bar over the editor,
+//! the form table or the binary file picker.
 
 use crate::components::code_editor;
-use gpui::{Context, IntoElement, ParentElement, Styled, div, prelude::*, px};
+use crate::components::ui_kit::counted;
+use gpui::{Context, IntoElement, ParentElement, Styled, Window, div, prelude::*, px};
 
 use super::super::request_types::BodyType;
 use super::RequestPanel;
-use crate::components::icons::{ICON_FILE, ICON_FOLDER, ICON_MD, icon};
-use crate::theme;
+use crate::components::icons::{ICON_FILE, ICON_FOLDER, ICON_LG, ICON_MD, icon};
+use crate::components::ui_kit::{ButtonKind, button, count_chip};
+use crate::theme::{self, MONO_FONT, sizes, text};
 use protide_core::execution::ws::WebSocketExecutor;
 
+/// A byte count as "184.2 KB".
+fn human_size(bytes: u64) -> String {
+    if bytes < 1024 {
+        format!("{bytes} B")
+    } else if bytes < 1024 * 1024 {
+        format!("{:.1} KB", bytes as f64 / 1024.0)
+    } else {
+        format!("{:.1} MB", bytes as f64 / (1024.0 * 1024.0))
+    }
+}
+
 impl<E: WebSocketExecutor> RequestPanel<E> {
-    pub(super) fn render_body_tab(&mut self, cx: &mut Context<Self>) -> gpui::AnyElement {
-        if self.body_type == BodyType::Form {
-            return self.render_form_body(cx);
-        }
-
-        let theme = theme::current(cx);
-        let is_binary = self.body_type == BodyType::Binary;
-
-        let content: gpui::AnyElement = if is_binary {
-            self.render_binary_body(cx)
+    pub(super) fn render_body_tab(
+        &mut self,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> gpui::AnyElement {
+        let c = theme::current(cx).colors;
+        let right = if self.body_type == BodyType::Form {
+            let fields = self
+                .form_data
+                .iter()
+                .filter(|f| f.enabled && !f.key.is_empty())
+                .count();
+            count_chip(counted(fields, "field"), Some(c.accent), cx)
+                .px(px(12.0))
+                .py(px(2.0))
+                .font_weight(gpui::FontWeight::MEDIUM)
+                .into_any_element()
         } else {
             div()
+                .pr(px(4.0))
+                .text_size(px(text::META))
+                .text_color(c.text_muted)
+                .child("request body")
+                .into_any_element()
+        };
+        let content = match self.body_type {
+            BodyType::Form => self.render_form_body(cx),
+            BodyType::Binary => self.render_binary_body(cx),
+            _ => div()
                 .flex_1()
                 .w_full()
                 .overflow_hidden()
                 .child(code_editor(&self.body_editor))
-                .into_any_element()
+                .into_any_element(),
         };
 
         div()
@@ -34,102 +65,20 @@ impl<E: WebSocketExecutor> RequestPanel<E> {
             .h_full()
             .flex()
             .flex_col()
-            .gap(px(8.0))
-            .child(
-                div()
-                    .h(px(40.0))
-                    .w_full()
-                    .flex()
-                    .items_center()
-                    .border_b_1()
-                    .border_color(theme.colors.border)
-                    .bg(theme.colors.bg_primary)
-                    .child(self.render_body_type_btn("body-type-json", "JSON", BodyType::Json, cx))
-                    .child(self.render_body_type_btn("body-type-raw", "Raw", BodyType::Raw, cx))
-                    .child(self.render_body_type_btn("body-type-xml", "XML", BodyType::Xml, cx))
-                    .child(self.render_body_type_btn("body-type-form", "Form", BodyType::Form, cx))
-                    .child(self.render_body_type_btn(
-                        "body-type-binary",
-                        "Binary",
-                        BodyType::Binary,
-                        cx,
-                    ))
-                    .child(div().flex_1())
-                    .child(
-                        div()
-                            .px(px(12.0))
-                            .text_size(px(10.0))
-                            .text_color(theme.colors.text_muted)
-                            .child("request body"),
-                    ),
-            )
+            .child(self.render_body_type_bar(window, right, cx))
             .child(content)
             .into_any_element()
     }
 
-    fn render_body_type_btn(
-        &self,
-        id: &'static str,
-        label: &'static str,
-        bt: BodyType,
-        cx: &Context<Self>,
-    ) -> impl IntoElement {
-        let theme = theme::current(cx);
-        let is_active = self.body_type == bt;
-        div()
-            .id(id)
-            .h_full()
-            .px(px(16.0))
-            .flex()
-            .items_center()
-            .cursor_pointer()
-            .border_b_2()
-            .when(is_active, |el| el.border_color(theme.colors.accent))
-            .when(!is_active, |el| {
-                el.border_color(gpui::transparent_black())
-                    .hover(|s| s.bg(theme.colors.hover_overlay))
-            })
-            .on_click(cx.listener(move |this, _, _, cx| {
-                this.set_body_type(bt, cx);
-            }))
-            .child(
-                div()
-                    .text_size(px(13.0))
-                    .font_weight(if is_active {
-                        gpui::FontWeight::MEDIUM
-                    } else {
-                        gpui::FontWeight::NORMAL
-                    })
-                    .text_color(if is_active {
-                        theme.colors.text_primary
-                    } else {
-                        theme.colors.text_secondary
-                    })
-                    .child(label),
-            )
-    }
-
     pub(super) fn render_binary_body(&mut self, cx: &mut Context<Self>) -> gpui::AnyElement {
-        let theme = theme::current(cx);
-        let file_name = self
-            .binary_file_path
-            .as_ref()
+        let c = theme::current(cx).colors;
+        let path = self.binary_file_path.as_ref();
+        let file_name = path
             .and_then(|p| p.file_name())
             .map(|n| n.to_string_lossy().to_string());
-        let file_size = self
-            .binary_file_path
-            .as_ref()
+        let file_size = path
             .and_then(|p| std::fs::metadata(p).ok())
-            .map(|m| {
-                let bytes = m.len();
-                if bytes < 1024 {
-                    format!("{} B", bytes)
-                } else if bytes < 1024 * 1024 {
-                    format!("{:.1} KB", bytes as f64 / 1024.0)
-                } else {
-                    format!("{:.1} MB", bytes as f64 / (1024.0 * 1024.0))
-                }
-            });
+            .map(|m| human_size(m.len()));
 
         div()
             .flex_1()
@@ -143,62 +92,43 @@ impl<E: WebSocketExecutor> RequestPanel<E> {
                     .flex_col()
                     .items_center()
                     .gap(px(12.0))
-                    .when_some(file_name, |el, name| {
-                        el.child(
-                            div()
-                                .flex()
-                                .items_center()
-                                .gap(px(8.0))
-                                .child(icon(ICON_FILE, ICON_MD, theme.colors.accent))
-                                .child(
-                                    div()
-                                        .text_size(px(13.0))
-                                        .text_color(theme.colors.text_primary)
-                                        .child(name),
-                                )
-                                .when_some(file_size, |el, size| {
-                                    el.child(
-                                        div()
-                                            .text_size(px(11.0))
-                                            .text_color(theme.colors.text_muted)
-                                            .child(size),
-                                    )
-                                }),
-                        )
-                    })
-                    .when(self.binary_file_path.is_none(), |el| {
-                        el.child(
-                            div()
-                                .text_size(px(12.0))
-                                .text_color(theme.colors.text_muted)
-                                .child("No file selected"),
-                        )
-                    })
-                    .child(
-                        div()
-                            .id("browse-binary-btn")
-                            .px(px(16.0))
-                            .py(px(8.0))
-                            .bg(theme.colors.bg_tertiary)
-                            .border_1()
-                            .border_color(theme.colors.border)
+                    .child(match file_name {
+                        Some(name) => div()
                             .flex()
                             .items_center()
-                            .gap(px(6.0))
-                            .cursor_pointer()
-                            .hover(|s| s.border_color(theme.colors.accent))
-                            .on_click(cx.listener(|this, _, _, cx| this.browse_binary_file(cx)))
-                            .child(icon(ICON_FOLDER, ICON_MD, theme.colors.text_secondary))
+                            .gap(px(8.0))
+                            .child(icon(ICON_FILE, ICON_LG, c.accent))
                             .child(
                                 div()
-                                    .text_size(px(12.0))
-                                    .text_color(theme.colors.text_secondary)
-                                    .child(if self.binary_file_path.is_some() {
-                                        "Change File"
-                                    } else {
-                                        "Browse File"
-                                    }),
-                            ),
+                                    .font_family(MONO_FONT)
+                                    .text_size(px(text::EMPHASIS))
+                                    .text_color(c.text_primary)
+                                    .child(name),
+                            )
+                            .when_some(file_size, |el, size| {
+                                el.child(
+                                    div()
+                                        .text_size(px(text::META))
+                                        .text_color(c.text_muted)
+                                        .child(size),
+                                )
+                            }),
+                        None => div()
+                            .text_size(px(text::BODY))
+                            .text_color(c.text_muted)
+                            .child("No file selected"),
+                    })
+                    .child(
+                        button("browse-binary-btn", ButtonKind::Secondary, cx)
+                            .h(px(sizes::INPUT_MD))
+                            .px(px(16.0))
+                            .on_click(cx.listener(|this, _, _, cx| this.browse_binary_file(cx)))
+                            .child(icon(ICON_FOLDER, ICON_MD, c.text_secondary))
+                            .child(if path.is_some() {
+                                "Change File"
+                            } else {
+                                "Browse File"
+                            }),
                     ),
             )
             .into_any_element()

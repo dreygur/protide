@@ -46,9 +46,11 @@ fn duration_text(entry: &ConsoleEntry) -> String {
 
 /// The columns `entry` shows, in order, each with its text and the byte of
 /// the row's line it starts at. An empty column takes no room in the line.
+/// A team event or a message (no protocol, such as a warning) is only its
+/// time and text.
 pub(super) fn columns(entry: &ConsoleEntry) -> Vec<(Column, String, usize)> {
     let mut texts = vec![(Column::Time, entry.timestamp.format("%H:%M:%S").to_string())];
-    if entry.source == ConsoleEntrySource::Team {
+    if entry.source == ConsoleEntrySource::Team || entry.protocol.is_empty() {
         texts.push((Column::Url, entry.url.clone()));
     } else {
         texts.push((Column::Protocol, entry.protocol.clone()));

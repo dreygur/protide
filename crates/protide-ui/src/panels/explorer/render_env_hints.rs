@@ -1,70 +1,64 @@
 use super::*;
-use gpui::{Context, IntoElement, MouseButton, MouseDownEvent, ParentElement, Styled, div, px};
+use crate::components::ui_kit::{empty_state, resize_handle};
+use crate::theme::text;
+use gpui::{
+    Axis, Context, IntoElement, MouseButton, MouseDownEvent, ParentElement, Styled, div, px,
+};
 
 impl ExplorerPanel {
+    /// The handle between the KEY and VALUE columns.
     pub(super) fn render_env_col_drag_handle(&self, cx: &Context<Self>) -> impl IntoElement {
-        let theme = theme::current(cx);
         let start_w = self.env_col_key_w;
-        div()
-            .id("env-col-drag-handle")
-            .w(px(4.0))
-            .self_stretch()
-            .cursor_col_resize()
-            .bg(theme.colors.border.opacity(0.3))
-            .hover(|s| s.bg(theme.colors.accent.opacity(0.5)))
-            .on_mouse_down(
-                MouseButton::Left,
-                cx.listener(move |this, event: &MouseDownEvent, _, cx| {
-                    this.env_col_drag = Some((f32::from(event.position.x), start_w));
-                    cx.notify();
-                }),
-            )
+        resize_handle(
+            "env-col-drag-handle",
+            Axis::Horizontal,
+            self.env_col_drag.is_some(),
+            cx,
+        )
+        .on_mouse_down(
+            MouseButton::Left,
+            cx.listener(move |this, event: &MouseDownEvent, _, cx| {
+                this.env_col_drag = Some((f32::from(event.position.x), start_w));
+                cx.notify();
+            }),
+        )
     }
 
+    /// Shown in place of the editor while "No Environment" is active.
     pub(super) fn render_env_no_selection_hint(&self, cx: &Context<Self>) -> impl IntoElement {
-        let theme = theme::current(cx);
+        empty_state(ICON_SETTINGS, "Select an environment to edit", "", None, cx)
+            .h_auto()
+            .px(px(16.0))
+    }
+
+    /// The footer naming the `{{var}}` syntax.
+    pub(super) fn render_env_usage_hint(&self, cx: &Context<Self>) -> impl IntoElement {
+        let c = theme::current(cx).colors;
         div()
+            .flex_none()
             .w_full()
-            .py(px(16.0))
             .flex()
-            .flex_col()
             .items_center()
             .gap(px(8.0))
+            .px(px(12.0))
+            .py(px(10.0))
+            .border_t_1()
+            .border_color(c.border)
+            .text_size(px(text::META))
+            .text_color(c.text_secondary)
+            .child(icon(ICON_INFO, ICON_MD, c.text_secondary))
             .child(
                 div()
-                    .size(px(36.0))
-                    .bg(theme.colors.bg_tertiary)
                     .flex()
-                    .items_center()
-                    .justify_center()
-                    .child(icon(ICON_SETTINGS, ICON_MD, theme.colors.text_muted)),
-            )
-            .child(
-                div()
-                    .text_size(px(11.0))
-                    .text_color(theme.colors.text_muted)
-                    .child("Select an environment to edit"),
-            )
-    }
-
-    pub(super) fn render_env_usage_hint(&self, cx: &Context<Self>) -> impl IntoElement {
-        let theme = theme::current(cx);
-        div()
-            .w_full()
-            .mt(px(4.0))
-            .px(px(8.0))
-            .py(px(6.0))
-            .bg(theme.colors.bg_tertiary.opacity(0.5))
-            .flex()
-            .items_start()
-            .gap(px(6.0))
-            .child(icon(ICON_INFO, ICON_MD, theme.colors.text_muted))
-            .child(
-                div()
-                    .flex_1()
-                    .text_size(px(10.0))
-                    .text_color(theme.colors.text_muted)
-                    .child("Use {{var}} in URL, headers, body, or auth"),
+                    .gap(px(3.0))
+                    .child("Use")
+                    .child(
+                        div()
+                            .font_family(theme::MONO_FONT)
+                            .text_color(c.variable)
+                            .child("{{var}}"),
+                    )
+                    .child("in URL, headers, body, or auth"),
             )
     }
 }

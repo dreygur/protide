@@ -202,9 +202,11 @@ async fn call_tool(id: Value, params: &Value) -> Response {
         impersonate_browser: false,
     };
 
-    let result = tokio::task::spawn_blocking(move || protide_core::execution::execute(req))
-        .await
-        .unwrap_or_else(|_| Err("Execution thread panicked".into()));
+    let result = tokio::task::spawn_blocking(move || {
+        protide_core::execution::execute(req, &Default::default())
+    })
+    .await
+    .unwrap_or_else(|_| Err("Execution thread panicked".into()));
 
     match result {
         Ok(r) => {

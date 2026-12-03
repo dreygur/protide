@@ -1,4 +1,6 @@
 use super::*;
+use crate::components::ui_kit::resize_handle;
+use gpui::Axis;
 
 impl ResponsePanel {
     pub(super) fn run_extraction(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -35,98 +37,55 @@ impl ResponsePanel {
         cx.notify();
     }
 
-    pub(super) fn render_json_context_menu(&self, cx: &Context<Self>) -> gpui::AnyElement {
-        let Some(ref menu) = self.json_context_menu else {
-            return div().into_any_element();
-        };
-        let theme = theme::current(cx);
-        let items = menu.items.clone();
-        let x = menu.x;
-        let y = menu.y;
-
-        div()
-            .id("json-cm-backdrop")
-            .absolute()
-            .top_0()
-            .left_0()
-            .w_full()
-            .h_full()
-            .on_mouse_down(
-                MouseButton::Left,
-                cx.listener(|this, _, _, cx| {
-                    this.json_context_menu = None;
-                    cx.notify();
-                }),
-            )
-            .on_mouse_down(
-                MouseButton::Right,
-                cx.listener(|this, _, _, cx| {
-                    this.json_context_menu = None;
-                    cx.notify();
-                }),
-            )
-            .child({
-                let hover_bg = theme.colors.bg_tertiary;
-                let mut menu_box = div()
-                    .id("json-cm-box")
-                    .absolute()
-                    .left(px(x))
-                    .top(px(y))
-                    .w(px(175.0))
-                    .bg(theme.colors.bg_elevated)
-                    .border_1()
-                    .border_color(theme.colors.border);
-                for (i, (label, value)) in items.into_iter().enumerate() {
-                    let label_s = SharedString::from(label);
-                    menu_box = menu_box.child(
-                        div()
-                            .id(i)
-                            .w_full()
-                            .px(px(12.0))
-                            .py(px(8.0))
-                            .text_size(px(12.0))
-                            .text_color(theme.colors.text_primary)
-                            .cursor_pointer()
-                            .hover(move |s| s.bg(hover_bg))
-                            .on_click(move |_, _, cx| {
-                                cx.write_to_clipboard(gpui::ClipboardItem::new_string(
-                                    value.clone(),
-                                ));
-                            })
-                            .child(label_s),
-                    );
-                }
-                menu_box
-            })
-            .into_any_element()
+    /// The width of column `drag_id`: 0 the headers' NAME, 1 to 3 the
+    /// cookies' NAME, PATH and FLAGS.
+    fn column_width(&mut self, drag_id: u8) -> Option<(&mut f32, f32)> {
+        Some(match drag_id {
+            0 => (&mut self.resp_header_col1_w, 600.0),
+            1 => (&mut self.cookie_col1_w, 400.0),
+            2 => (&mut self.cookie_col3_w, 300.0),
+            3 => (&mut self.cookie_col4_w, 200.0),
+            _ => return None,
+        })
     }
 
+    /// Follows a column drag to pointer `x`; whether the width moved.
+    pub(super) fn drag_column(&mut self, x: f32) -> bool {
+        let Some((drag_id, start_x, start_w)) = self.resp_col_drag else {
+            return false;
+        };
+        let Some((width, max)) = self.column_width(drag_id) else {
+            return false;
+        };
+        let new_w = (start_w + x - start_x).clamp(60.0, max);
+        let changed = (*width - new_w).abs() > 0.5;
+        *width = new_w;
+        changed
+    }
+
+    /// The 4px handle on the right edge of column `drag_id`.
     pub(super) fn render_col_drag_handle(
         &self,
         drag_id: u8,
         cx: &Context<Self>,
     ) -> impl IntoElement {
-        let theme = theme::current(cx);
-        let col_w = match drag_id {
-            0 => self.resp_header_col1_w,
-            1 => self.cookie_col1_w,
-            2 => self.cookie_col3_w,
-            3 => self.cookie_col4_w,
-            _ => 0.0,
-        };
-        div()
-            .id(SharedString::from(format!("col-drag-handle-{}", drag_id)))
-            .w(px(4.0))
-            .self_stretch()
-            .cursor_col_resize()
-            .bg(theme.colors.border.opacity(0.3))
-            .hover(|s| s.bg(theme.colors.accent.opacity(0.5)))
-            .on_mouse_down(
-                MouseButton::Left,
-                cx.listener(move |this, event: &gpui::MouseDownEvent, _, cx| {
-                    this.resp_col_drag = Some((drag_id, f32::from(event.position.x), col_w));
-                    cx.notify();
-                }),
-            )
+        let c = theme::current(cx).colors;
+        let active = self.resp_col_drag.is_some_and(|(id, _, _)| id == drag_id);
+        resize_handle(
+            ("col-drag-handle", drag_id as usize),
+            Axis::Horizontal,
+            active,
+            cx,
+        )
+        .self_stretch()
+        .when(!active, |el| el.bg(c.border_control.opacity(0.6)))
+        .on_mouse_down(
+            MouseButton::Left,
+            cx.listener(move |this, event: &MouseDownEvent, _, cx| {
+                let col_w = this.column_width(drag_id).map_or(0.0, |(w, _)| *w);
+                this.resp_col_drag = Some((drag_id, f32::from(event.position.x), col_w));
+                cx.notify();
+            }),
+        )
     }
 }

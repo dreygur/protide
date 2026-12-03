@@ -11,6 +11,7 @@ impl<E: WebSocketExecutor> RequestPanel<E> {
         cx: &mut Context<Self>,
     ) {
         let mut msgs = Vec::new();
+        let mut failure = None;
         for event in batch {
             match event {
                 WsEvent::Connected => self.ws_state = WsConnectionState::Connected,
@@ -29,7 +30,7 @@ impl<E: WebSocketExecutor> RequestPanel<E> {
                 WsEvent::Error(e) => {
                     self.ws_state = WsConnectionState::Error;
                     self.ws_send_tx = None;
-                    msgs.push(WsMessage {
+                    failure = Some(WsMessage {
                         direction: WsDirection::Received,
                         content: format!("Connection failed: {}", e),
                         timestamp: chrono::Local::now(),
@@ -37,7 +38,13 @@ impl<E: WebSocketExecutor> RequestPanel<E> {
                 }
             }
         }
-        self.ws_log.update(cx, |log, cx| log.push(msgs, cx));
+        // `cut_at_close` leaves an error last in its batch.
+        self.ws_log.update(cx, |log, cx| {
+            log.push(msgs, cx);
+            if let Some(failure) = failure {
+                log.push_error(failure, cx);
+            }
+        });
         cx.notify();
     }
 

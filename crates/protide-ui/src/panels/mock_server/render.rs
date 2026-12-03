@@ -1,239 +1,197 @@
 use super::*;
+use crate::components::icons::{ICON_ARROW_RIGHT, ICON_SM, icon};
 use crate::components::selection::{selectable, selection_root, surface_of};
-use gpui::{Context, IntoElement, ParentElement, Render, Styled, Window, div, prelude::*, px};
-use gpui_component::input::Input;
-use gpui_component::{Sizable, Size};
-use protide_core::mock_server::HttpMethod;
+use crate::components::ui_kit::{
+    ButtonKind, button, danger_remove_btn, dock_toolbar, input_field, status_dot, tooltip_text,
+};
+use crate::theme::{MONO_FONT, text};
+use gpui::{Context, FontWeight, IntoElement, ParentElement, Render, Styled, Window, div, px};
+use protide_core::mock_server::MockRoute;
 
 /// Text sites, each keyed by row through `surface_of`.
 pub(super) const STATUS: u8 = 0;
 const METHOD: u8 = 1;
 const PATH: u8 = 2;
 
-pub(super) fn status_color(status: u16, colors: &crate::theme::Colors) -> gpui::Hsla {
-    match status {
-        200..=299 => colors.status_success,
-        300..=399 => colors.accent,
-        400..=499 => colors.status_client_error,
-        _ => colors.status_server_error,
+impl MockServerPanel {
+    /// The toolbar: the server's state, the port while stopped, Start or Stop.
+    fn render_toolbar(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let c = theme::current(cx).colors;
+        let is_running = self.server.is_running();
+        let (status_text, status_color) = match (self.server.base_url(), &self.start_error) {
+            (Some(url), _) => (url, c.text_secondary),
+            (None, Some(err)) => (err.clone(), c.error),
+            (None, None) => ("Not running".to_string(), c.text_secondary),
+        };
+        let dot = if is_running { c.success } else { c.text_muted };
+        let (label, tone) = if is_running {
+            ("Stop", c.error)
+        } else {
+            ("Start", c.accent)
+        };
+        dock_toolbar("Mock Server", cx)
+            .child(div().w(px(1.0)).h(px(14.0)).bg(c.border_control))
+            .child(status_dot(8.0, dot, true))
+            .child(
+                div()
+                    .min_w(px(0.0))
+                    .overflow_hidden()
+                    .font_family(MONO_FONT)
+                    .text_size(px(text::META))
+                    .text_color(status_color)
+                    .child(selectable(
+                        &self.selection,
+                        surface_of(STATUS, 0),
+                        status_text,
+                        cx,
+                    )),
+            )
+            .child(div().flex_1())
+            .when(!is_running, |el| {
+                el.child(
+                    div()
+                        .text_size(px(text::META))
+                        .text_color(c.text_secondary)
+                        .child("Port:"),
+                )
+                .child(
+                    input_field(&self.port_input)
+                        .w(px(70.0))
+                        .font_family(MONO_FONT),
+                )
+            })
+            .child(
+                button("toggle-server", ButtonKind::Outline(Some(tone)), cx)
+                    .h(px(24.0))
+                    .child(label)
+                    .on_click(cx.listener(|this, _, _, cx| this.toggle_server(cx))),
+            )
+    }
+
+    /// Route `i`: method, path, status (or proxy target) badge, remove.
+    fn render_route(
+        &self,
+        i: usize,
+        route: &MockRoute,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement + use<> {
+        let theme = theme::current(cx);
+        let c = &theme.colors;
+        let text = |site: u8, value: &str, cx: &mut Context<Self>| {
+            selectable(&self.selection, surface_of(site, i), value.to_string(), cx)
+        };
+        let (badge_bg, badge) = match route.proxy_target.as_deref().filter(|_| route.is_proxy()) {
+            Some(target) => (
+                c.accent,
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(4.0))
+                    .child(icon(ICON_ARROW_RIGHT, ICON_SM, c.bg_primary))
+                    .child(target.to_string()),
+            ),
+            None => (
+                theme.status_color(route.response.status),
+                div().child(route.response.status.to_string()),
+            ),
+        };
+        div()
+            .id(("route", i))
+            .flex_none()
+            .h(px(30.0))
+            .pl(px(8.0))
+            .pr(px(4.0))
+            .flex()
+            .items_center()
+            .gap(px(8.0))
+            .bg(c.bg_secondary)
+            .border_1()
+            .border_color(c.border)
+            .whitespace_nowrap()
+            .font_family(MONO_FONT)
+            .child(
+                div()
+                    .min_w(px(52.0))
+                    .text_size(px(text::META))
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .text_color(theme.method_color(route.method.as_str()))
+                    .child(text(METHOD, route.method.as_str(), cx)),
+            )
+            .child(
+                div()
+                    .flex_1()
+                    .min_w(px(0.0))
+                    .overflow_hidden()
+                    .text_color(c.text_primary)
+                    .child(text(PATH, &route.path, cx)),
+            )
+            .child(
+                badge
+                    .flex_none()
+                    .px(px(6.0))
+                    .py(px(1.0))
+                    .bg(badge_bg)
+                    .text_size(px(text::META))
+                    .text_color(c.bg_primary),
+            )
+            .child(
+                danger_remove_btn(("delete", i), cx)
+                    .size(px(22.0))
+                    .tooltip(tooltip_text("Remove route"))
+                    .on_click(cx.listener(move |this, _, _, cx| this.remove_route(i, cx))),
+            )
     }
 }
 
 impl Render for MockServerPanel {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let theme = theme::current(cx);
-        let is_running = self.server.is_running();
-        let base_url = self.server.base_url();
+        let c = theme::current(cx).colors;
         let routes = self.server.routes();
-        let (status_text, status_text_color) = match (base_url, &self.start_error) {
-            (Some(url), _) => (url, theme.colors.text_secondary),
-            (None, Some(err)) => (err.clone(), theme.colors.status_server_error),
-            (None, None) => ("Not running".to_string(), theme.colors.text_secondary),
-        };
 
         selection_root(&self.selection, cx)
             .id("mock-server-panel")
             .size_full()
             .flex()
             .flex_col()
-            .bg(theme.colors.bg_primary)
-            .border_l_1()
-            .border_color(theme.colors.border)
+            .bg(c.bg_dock)
+            .text_size(px(text::BODY))
+            .child(self.render_toolbar(cx))
             .child(
                 div()
-                    .flex()
-                    .items_center()
-                    .justify_between()
-                    .px_3()
-                    .py_2()
-                    .border_b_1()
-                    .border_color(theme.colors.border)
-                    .child(
-                        div()
-                            .text_sm()
-                            .text_color(theme.colors.text_primary)
-                            .child("Mock Server"),
-                    )
-                    .child(
-                        div()
-                            .id("toggle-server")
-                            .px_3()
-                            .py_1()
-                            .cursor_pointer()
-                            .border_1()
-                            .when(is_running, |el| {
-                                el.border_color(theme.colors.status_client_error.opacity(0.5))
-                                    .bg(theme.colors.status_client_error.opacity(0.1))
-                                    .text_color(theme.colors.status_client_error)
-                            })
-                            .when(!is_running, |el| {
-                                el.border_color(theme.colors.accent.opacity(0.5))
-                                    .bg(theme.colors.accent.opacity(0.1))
-                                    .text_color(theme.colors.accent)
-                            })
-                            .text_sm()
-                            .child(if is_running { "Stop" } else { "Start" })
-                            .on_click(cx.listener(|this, _, _, cx| this.toggle_server(cx))),
-                    ),
-            )
-            .child(
-                div()
-                    .px_3()
-                    .py_2()
-                    .border_b_1()
-                    .border_color(theme.colors.border)
-                    .bg(theme.colors.bg_secondary)
-                    .flex()
-                    .items_center()
-                    .justify_between()
-                    .gap_2()
-                    .child(
-                        div()
-                            .flex()
-                            .items_center()
-                            .gap_2()
-                            .child(div().w_2().h_2().flex_none().bg(if is_running {
-                                theme.colors.status_success
-                            } else {
-                                theme.colors.text_muted
-                            }))
-                            .child(div().text_xs().text_color(status_text_color).child(
-                                selectable(&self.selection, surface_of(STATUS, 0), status_text, cx),
-                            )),
-                    )
-                    .when(!is_running, |el| {
-                        el.child(
-                            div()
-                                .flex()
-                                .flex_none()
-                                .items_center()
-                                .gap_2()
-                                .child(
-                                    div()
-                                        .text_xs()
-                                        .text_color(theme.colors.text_secondary)
-                                        .child("Port:"),
-                                )
-                                .child(
-                                    div()
-                                        .w(px(70.0))
-                                        .child(Input::new(&self.port_input).with_size(Size::Small)),
-                                ),
-                        )
-                    }),
-            )
-            .child(
-                div()
-                    .id("routes-list")
                     .flex_1()
-                    .w_full()
-                    .overflow_scroll()
-                    .track_scroll(&self.routes_scroll)
+                    .min_h(px(0.0))
+                    .flex()
                     .child(
                         div()
-                            .p_3()
-                            .flex()
-                            .flex_col()
-                            .gap_2()
-                            .when(routes.is_empty(), |el| {
-                                el.child(
-                                    div()
-                                        .text_sm()
-                                        .text_color(theme.colors.text_muted)
-                                        .child("No routes configured"),
-                                )
-                            })
-                            .children((0..routes.len()).map(|i| {
-                                let route = &routes[i];
-                                let text = |site: u8, value: &str| {
-                                    let surface = surface_of(site, i);
-                                    selectable(&self.selection, surface, value.to_string(), cx)
-                                };
-                                let method_color = match route.method {
-                                    HttpMethod::Get => theme.colors.method_get,
-                                    HttpMethod::Post => theme.colors.method_post,
-                                    HttpMethod::Put => theme.colors.method_put,
-                                    HttpMethod::Patch => theme.colors.method_patch,
-                                    HttpMethod::Delete => theme.colors.method_delete,
-                                    _ => theme.colors.text_secondary,
-                                };
+                            .id("routes-list")
+                            .flex_1()
+                            .h_full()
+                            .min_w(px(0.0))
+                            .overflow_scroll()
+                            .track_scroll(&self.routes_scroll)
+                            .child(
                                 div()
-                                    .id(("route", i))
+                                    .p(px(12.0))
                                     .flex()
-                                    .items_center()
-                                    .justify_between()
-                                    .px_2()
-                                    .py_1()
-                                    .bg(theme.colors.bg_secondary)
-                                    .border_1()
-                                    .border_color(theme.colors.border)
-                                    .child(
-                                        div()
-                                            .flex()
-                                            .items_center()
-                                            .gap_2()
-                                            .child(
-                                                div()
-                                                    .text_xs()
-                                                    .font_weight(gpui::FontWeight::BOLD)
-                                                    .text_color(method_color)
-                                                    .child(text(METHOD, route.method.as_str())),
-                                            )
-                                            .child(
-                                                div()
-                                                    .text_sm()
-                                                    .text_color(theme.colors.text_primary)
-                                                    .child(text(PATH, &route.path)),
-                                            ),
-                                    )
-                                    .child(
-                                        div()
-                                            .flex()
-                                            .items_center()
-                                            .gap_2()
-                                            .child(
-                                                div()
-                                                    .text_xs()
-                                                    .px_2()
-                                                    .py_px()
-                                                    .bg(if route.is_proxy() {
-                                                        theme.colors.accent
-                                                    } else {
-                                                        status_color(
-                                                            route.response.status,
-                                                            &theme.colors,
-                                                        )
-                                                    })
-                                                    .text_color(theme.colors.bg_primary)
-                                                    .child(if route.is_proxy() {
-                                                        format!(
-                                                            "→ {}",
-                                                            route
-                                                                .proxy_target
-                                                                .as_deref()
-                                                                .unwrap_or("")
-                                                        )
-                                                    } else {
-                                                        format!("{}", route.response.status)
-                                                    }),
-                                            )
-                                            .child(
-                                                div()
-                                                    .id(("delete", i))
-                                                    .text_xs()
-                                                    .cursor_pointer()
-                                                    .text_color(theme.colors.status_client_error)
-                                                    .child("x")
-                                                    .on_click(cx.listener(
-                                                        move |this, _, _, cx| {
-                                                            this.remove_route(i, cx)
-                                                        },
-                                                    )),
-                                            ),
-                                    )
-                            })),
-                    ),
+                                    .flex_col()
+                                    .gap(px(6.0))
+                                    .when(routes.is_empty(), |el| {
+                                        el.child(
+                                            div()
+                                                .text_color(c.text_muted)
+                                                .child("No routes configured"),
+                                        )
+                                    })
+                                    .children(
+                                        routes
+                                            .iter()
+                                            .enumerate()
+                                            .map(|(i, route)| self.render_route(i, route, cx))
+                                            .collect::<Vec<_>>(),
+                                    ),
+                            ),
+                    )
+                    .child(self.render_add_form(cx)),
             )
-            .child(self.render_add_form(cx))
     }
 }

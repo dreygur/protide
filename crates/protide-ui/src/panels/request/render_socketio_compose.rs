@@ -1,122 +1,79 @@
-use crate::components::{code_editor, tooltip_text};
-use crate::main_window::shortcuts::{SEND_KEYS, shortcut_label};
-use gpui::{Context, IntoElement, ParentElement, Styled, div, prelude::*, px};
+//! The Socket.IO Emit area: namespace and event, the JSON payload, the
+//! ACK request and Emit.
 
+use gpui::{AnyElement, Context, IntoElement, ParentElement, Styled, div, prelude::*, px};
+
+use super::super::request_types::EditTarget;
 use super::RequestPanel;
-use crate::theme;
+use super::render_compose::{payload_box, send_button};
+use super::render_socketio_helpers::sio_section_label;
+use crate::components::ui_kit::checkbox;
+use crate::theme::{self, space, text};
 use protide_core::execution::ws::WebSocketExecutor;
+
+/// The namespace field beside the event field.
+const NAMESPACE_W: f32 = 140.0;
 
 impl<E: WebSocketExecutor> RequestPanel<E> {
     pub(super) fn render_socketio_compose(
         &mut self,
-        want_ack: bool,
         is_connected: bool,
         cx: &mut Context<Self>,
-    ) -> impl IntoElement {
+    ) -> Vec<AnyElement> {
         let theme = theme::current(cx);
-        div()
+        let want_ack = self.sio_want_ack;
+        let fields = div()
+            .flex()
+            .gap(px(space::MD))
+            .child(
+                self.render_field("Namespace", EditTarget::SioNamespace, "/", cx)
+                    .w(px(NAMESPACE_W)),
+            )
+            .child(
+                self.render_field("Event", EditTarget::SioEventName, "message", cx)
+                    .flex_1(),
+            );
+        let payload = div()
+            .flex_1()
+            .min_h(px(0.0))
             .flex()
             .flex_col()
-            .gap(px(6.0))
+            .gap(px(space::XS))
+            .child(sio_section_label(&theme, "Payload (JSON)"))
+            .child(payload_box(&self.sio_payload_editor, cx));
+        let actions = div()
+            .flex()
+            .items_center()
+            .justify_between()
             .child(
                 div()
+                    .id("sio-ack-toggle")
                     .flex()
                     .items_center()
-                    .justify_between()
-                    .child(
-                        div()
-                            .text_size(px(10.0))
-                            .font_weight(gpui::FontWeight::SEMIBOLD)
-                            .text_color(theme.colors.text_muted)
-                            .child("PAYLOAD (JSON)"),
-                    )
-                    .child(
-                        div()
-                            .id("sio-ack-toggle")
-                            .flex()
-                            .items_center()
-                            .gap(px(6.0))
-                            .cursor_pointer()
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                this.sio_want_ack = !this.sio_want_ack;
-                                cx.notify();
-                            }))
-                            .child(
-                                div()
-                                    .size(px(14.0))
-                                    .border_1()
-                                    .border_color(if want_ack {
-                                        theme.colors.accent
-                                    } else {
-                                        theme.colors.border
-                                    })
-                                    .bg(if want_ack {
-                                        theme.colors.accent
-                                    } else {
-                                        theme.colors.bg_primary
-                                    })
-                                    .flex()
-                                    .items_center()
-                                    .justify_center()
-                                    .when(want_ack, |el| {
-                                        el.child(
-                                            div()
-                                                .text_size(px(9.0))
-                                                .text_color(theme.colors.bg_primary)
-                                                .child("✓"),
-                                        )
-                                    }),
-                            )
-                            .child(
-                                div()
-                                    .text_size(px(10.0))
-                                    .text_color(theme.colors.text_muted)
-                                    .child("Request ACK"),
-                            ),
-                    ),
+                    .gap(px(space::MD))
+                    .text_size(px(text::BODY))
+                    .text_color(theme.colors.text_primary)
+                    .cursor_pointer()
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.sio_want_ack = !this.sio_want_ack;
+                        cx.notify();
+                    }))
+                    .child(checkbox("sio-ack-check", want_ack, cx))
+                    .child("Request ACK"),
             )
             .child(
-                div()
-                    .flex()
-                    .gap(px(8.0))
-                    .child(
-                        div()
-                            .flex_1()
-                            .h(px(80.0))
-                            .border_1()
-                            .border_color(theme.colors.border)
-                            .overflow_hidden()
-                            .child(code_editor(&self.sio_payload_editor)),
-                    )
-                    .child(
-                        div()
-                            .id("sio-emit-btn")
-                            .tooltip(tooltip_text(shortcut_label(SEND_KEYS)))
-                            .h(px(80.0))
-                            .w(px(70.0))
-                            .cursor_pointer()
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .when(is_connected, |el| {
-                                el.bg(theme.colors.accent)
-                                    .hover(|s| s.opacity(0.9))
-                                    .text_color(theme.colors.bg_primary)
-                            })
-                            .when(!is_connected, |el| {
-                                el.bg(theme.colors.text_muted.opacity(0.15))
-                                    .cursor(gpui::CursorStyle::Arrow)
-                                    .text_color(theme.colors.text_muted)
-                            })
-                            .text_size(px(11.0))
-                            .font_weight(gpui::FontWeight::MEDIUM)
-                            .on_click(cx.listener(move |this, _, _, cx| {
-                                if is_connected {
-                                    this.emit_socketio_event(cx);
-                                }
-                            }))
-                            .child("Emit"),
-                    ),
-            )
+                send_button("sio-emit-btn", "Emit", is_connected, cx).on_click(cx.listener(
+                    move |this, _, _, cx| {
+                        if is_connected {
+                            this.emit_socketio_event(cx);
+                        }
+                    },
+                )),
+            );
+        vec![
+            fields.into_any_element(),
+            payload.into_any_element(),
+            actions.into_any_element(),
+        ]
     }
 }

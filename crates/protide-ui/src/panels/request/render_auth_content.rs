@@ -1,130 +1,130 @@
-//! Auth content dispatch and Bearer rendering for RequestPanel
+//! Auth cards: the shared card frame and header, the None card and the
+//! Bearer card.
 
-use std::ops::Range;
-
-use gpui::{Context, IntoElement, ParentElement, Styled, div, px};
+use gpui::{AppContext, Context, IntoElement, ParentElement, Styled, div, px};
 
 use super::super::request_types::{AuthType, EditTarget};
 use super::RequestPanel;
-use crate::components::icons::{ICON_CIRCLE_X, ICON_FORM, ICON_MD, ICON_SM, icon};
-use crate::theme;
+use crate::components::icons::{ICON_CIRCLE_X, ICON_FORM, ICON_LG, ICON_MD, icon};
+use crate::theme::{self, MONO_FONT, text};
 use protide_core::execution::ws::WebSocketExecutor;
+
+/// The 32px tile leading a card's header.
+const TILE: f32 = 32.0;
+
+/// A card on the raised chip colour at half strength.
+pub(super) fn auth_card(cx: &impl AppContext) -> gpui::Div {
+    let c = theme::current(cx).colors;
+    div()
+        .w_full()
+        .p(px(16.0))
+        .bg(c.bg_chip.opacity(0.5))
+        .border_1()
+        .border_color(c.border_control.opacity(0.6))
+        .flex()
+        .flex_col()
+        .gap(px(12.0))
+}
+
+/// A card's header: the accent tile with `icon_path`, the `title`, and the
+/// `hint` under it (set in mono when it shows a header line).
+pub(super) fn auth_card_head(
+    icon_path: &'static str,
+    title: &'static str,
+    hint: &'static str,
+    mono_hint: bool,
+    cx: &impl AppContext,
+) -> gpui::Div {
+    let c = theme::current(cx).colors;
+    div()
+        .flex()
+        .items_center()
+        .gap(px(10.0))
+        .child(
+            div()
+                .flex_none()
+                .size(px(TILE))
+                .flex()
+                .items_center()
+                .justify_center()
+                .bg(c.accent.opacity(0.1))
+                .child(icon(icon_path, ICON_LG, c.accent)),
+        )
+        .child(
+            div()
+                .flex()
+                .flex_col()
+                .gap(px(2.0))
+                .child(
+                    div()
+                        .text_size(px(text::BODY))
+                        .font_weight(gpui::FontWeight::MEDIUM)
+                        .text_color(c.text_primary)
+                        .child(title),
+                )
+                .child({
+                    let hint_el = div()
+                        .text_size(px(text::META))
+                        .text_color(c.text_muted)
+                        .child(hint);
+                    if mono_hint {
+                        hint_el.font_family(MONO_FONT)
+                    } else {
+                        hint_el
+                    }
+                }),
+        )
+}
 
 impl<E: WebSocketExecutor> RequestPanel<E> {
     pub(super) fn render_auth_content(
         &mut self,
         auth_type: AuthType,
-        active_edit: Option<EditTarget>,
-        edit_selection: Range<usize>,
         cx: &mut Context<Self>,
     ) -> gpui::AnyElement {
-        let theme = theme::current(cx);
         match auth_type {
-            AuthType::None => render_auth_none(&theme).into_any_element(),
-            AuthType::Bearer => self.render_bearer_content(active_edit, edit_selection, cx),
-            AuthType::Basic => self.render_basic_content(active_edit, edit_selection, cx),
-            AuthType::ApiKey => self.render_apikey_content(active_edit, edit_selection, cx),
+            AuthType::None => render_auth_none(cx).into_any_element(),
+            AuthType::Bearer => self.render_bearer_content(cx),
+            AuthType::Basic => self.render_basic_content(cx),
+            AuthType::ApiKey => self.render_apikey_content(cx),
         }
     }
 
-    pub(super) fn render_bearer_content(
-        &mut self,
-        active_edit: Option<EditTarget>,
-        edit_selection: Range<usize>,
-        cx: &mut Context<Self>,
-    ) -> gpui::AnyElement {
-        let theme = theme::current(cx);
-        let token = self.bearer_token.clone();
-        let is_editing = active_edit == Some(EditTarget::BearerToken);
-
-        div()
-            .w_full()
-            .p(px(16.0))
-            .bg(theme.colors.bg_tertiary.opacity(0.5))
-            .border_1()
-            .border_color(theme.colors.border.opacity(0.5))
-            .flex()
-            .flex_col()
-            .gap(px(12.0))
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap(px(10.0))
-                    .child(
-                        div()
-                            .size(px(32.0))
-                            .bg(theme.colors.accent.opacity(0.1))
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .child(icon(ICON_FORM, ICON_MD, theme.colors.accent)),
-                    )
-                    .child(
-                        div()
-                            .flex()
-                            .flex_col()
-                            .child(
-                                div()
-                                    .text_size(px(12.0))
-                                    .font_weight(gpui::FontWeight::MEDIUM)
-                                    .text_color(theme.colors.text_primary)
-                                    .child("Bearer Token"),
-                            )
-                            .child(
-                                div()
-                                    .text_size(px(10.0))
-                                    .text_color(theme.colors.text_muted)
-                                    .child("Authorization: Bearer <token>"),
-                            ),
-                    ),
-            )
-            .child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .gap(px(6.0))
-                    .child(
-                        div()
-                            .text_size(px(11.0))
-                            .font_weight(gpui::FontWeight::MEDIUM)
-                            .text_color(theme.colors.text_secondary)
-                            .child("TOKEN"),
-                    )
-                    .child(self.render_auth_input(
-                        "bearer-token",
-                        EditTarget::BearerToken,
-                        &token,
-                        "Enter bearer token...",
-                        is_editing,
-                        if is_editing { edit_selection } else { 0..0 },
-                        cx,
-                    )),
-            )
+    fn render_bearer_content(&mut self, cx: &mut Context<Self>) -> gpui::AnyElement {
+        auth_card(cx)
+            .child(auth_card_head(
+                ICON_FORM,
+                "Bearer Token",
+                "Authorization: Bearer <token>",
+                true,
+                cx,
+            ))
+            .child(self.render_auth_field(
+                "TOKEN",
+                "bearer-token",
+                EditTarget::BearerToken,
+                "Enter bearer token...",
+                false,
+                cx,
+            ))
             .into_any_element()
     }
 }
 
-fn render_auth_none(theme: &crate::theme::Theme) -> gpui::Div {
-    div()
-        .w_full()
-        .p(px(16.0))
-        .bg(theme.colors.bg_tertiary.opacity(0.5))
-        .border_1()
-        .border_color(theme.colors.border.opacity(0.5))
-        .flex()
+fn render_auth_none(cx: &impl AppContext) -> gpui::Div {
+    let c = theme::current(cx).colors;
+    auth_card(cx)
+        .flex_row()
         .items_center()
-        .gap(px(12.0))
         .child(
             div()
-                .size(px(32.0))
-                .bg(theme.colors.text_muted.opacity(0.1))
+                .flex_none()
+                .size(px(TILE))
                 .flex()
                 .items_center()
                 .justify_center()
-                .text_size(px(16.0))
-                .text_color(theme.colors.text_muted)
-                .child(icon(ICON_CIRCLE_X, ICON_SM, theme.colors.text_muted)),
+                .bg(c.text_muted.opacity(0.1))
+                .child(icon(ICON_CIRCLE_X, ICON_MD, c.text_muted)),
         )
         .child(
             div()
@@ -134,15 +134,15 @@ fn render_auth_none(theme: &crate::theme::Theme) -> gpui::Div {
                 .p(px(20.0))
                 .child(
                     div()
-                        .text_size(px(12.0))
+                        .text_size(px(text::BODY))
                         .font_weight(gpui::FontWeight::MEDIUM)
-                        .text_color(theme.colors.text_secondary)
+                        .text_color(c.text_secondary)
                         .child("No Authentication"),
                 )
                 .child(
                     div()
-                        .text_size(px(11.0))
-                        .text_color(theme.colors.text_muted)
+                        .text_size(px(text::META))
+                        .text_color(c.text_muted)
                         .child("Request will be sent without auth headers"),
                 ),
         )

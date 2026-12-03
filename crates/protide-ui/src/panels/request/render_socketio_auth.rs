@@ -4,7 +4,7 @@ use gpui::{Context, IntoElement, ParentElement, Styled, div, px};
 
 use super::super::request_types::EditTarget;
 use super::RequestPanel;
-use crate::theme;
+use crate::theme::{self, space, text};
 use protide_core::execution::ws::WebSocketExecutor;
 
 impl<E: WebSocketExecutor> RequestPanel<E> {
@@ -14,17 +14,18 @@ impl<E: WebSocketExecutor> RequestPanel<E> {
             .w_full()
             .flex()
             .flex_col()
-            .gap(px(8.0))
+            .gap(px(space::MD))
+            .p(px(space::LG))
             .child(self.render_field(
-                "AUTH (JSON OBJECT)",
+                "Auth (JSON object)",
                 EditTarget::SioAuth,
                 r#"{"token": "{{token}}"}"#,
                 cx,
             ))
             .child(
                 div()
-                    .text_size(px(11.0))
-                    .text_color(theme.colors.text_muted)
+                    .text_size(px(text::META))
+                    .text_color(theme.colors.text_secondary)
                     .child("Sent with each namespace CONNECT. Leave blank to send none."),
             )
             .into_any_element()

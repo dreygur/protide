@@ -1,5 +1,6 @@
 //! Mock server panel UI
 
+use crate::components::ui_kit::counted;
 mod render;
 mod render_form;
 
@@ -89,6 +90,11 @@ impl MockServerPanel {
             routes_scroll: ScrollHandle::new(),
             selection: TextSelection::new(None, cx),
         }
+    }
+
+    /// Whether the server is serving, for the dock tab's running dot.
+    pub fn is_running(&self) -> bool {
+        self.server.is_running()
     }
 
     fn start_server(&mut self, cx: &mut Context<Self>) {
@@ -213,11 +219,7 @@ impl MockServerPanel {
             self.server.add_route(route);
         }
         if count > 0 {
-            let msg = format!(
-                "Imported {} recorded route{}.",
-                count,
-                if count == 1 { "" } else { "s" }
-            );
+            let msg = format!("Imported {}.", counted(count, "recorded route"));
             if let Some(win) = self.main_window.upgrade() {
                 win.update(cx, |win, cx| win.show_modal("Routes Imported", msg, cx));
             }

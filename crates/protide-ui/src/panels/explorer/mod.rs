@@ -1,9 +1,12 @@
-//! File explorer panel - displays the workspace file tree, request history, and environment selector
+//! The sidebar views: the workspace file tree, request history and
+//! environments, one at a time, plus the title bar environment picker.
 
 use log::{error, info, warn};
 
-use crate::main_window::MainWindow;
-use gpui::{Context, Entity, FocusHandle, Pixels, Point, Subscription, WeakEntity, prelude::*};
+use crate::main_window::{MainWindow, SidebarView};
+use gpui::{
+    Context, Entity, EventEmitter, FocusHandle, Pixels, Point, Subscription, WeakEntity, prelude::*,
+};
 use std::fs;
 use std::ops::Range;
 use std::path::PathBuf;
@@ -13,15 +16,13 @@ use super::file_dialog::{self, Pick};
 use super::history::{HistoryEntry, RequestHistory};
 use super::request::RequestPanel;
 use crate::components::icons::{
-    ICON_ARROW_DOWN, ICON_CHEVRON_DOWN, ICON_CHEVRON_RIGHT, ICON_CHEVRON_UP, ICON_CLOSE, ICON_COPY,
-    ICON_DELETE, ICON_EDIT, ICON_EXPORT, ICON_FILE, ICON_FOLDER, ICON_FOLDER_OPEN, ICON_INFO,
-    ICON_LINK, ICON_MD, ICON_MENU, ICON_PLAY, ICON_PLUS, ICON_REFRESH, ICON_SETTINGS, ICON_SM,
-    ICON_TIMER, icon,
+    ICON_ARROW_DOWN, ICON_BRACES, ICON_CHEVRON_DOWN, ICON_CHEVRON_RIGHT, ICON_CHEVRON_UP,
+    ICON_CLOSE, ICON_COPY, ICON_EDIT, ICON_ELLIPSIS, ICON_EXPORT, ICON_FILE, ICON_FOLDER,
+    ICON_FOLDER_OPEN, ICON_INFO, ICON_LG, ICON_LINK, ICON_MD, ICON_PLAY, ICON_PLUS, ICON_REFRESH,
+    ICON_SETTINGS, ICON_SM, ICON_TIMER, ICON_TRASH, icon,
 };
 use crate::components::tooltip_text;
-use crate::components::{
-    ActionRow, ghost_action_btn, icon_btn, render_text_view_with_max_scrolled,
-};
+use crate::components::{ActionRow, icon_btn, render_text_view_with_max_scrolled};
 use crate::last_paths;
 use crate::theme;
 use http_parser::Protocol;
@@ -39,6 +40,7 @@ mod render_context_menu;
 pub mod render_env;
 pub mod render_env_editor;
 mod render_env_hints;
+mod render_env_picker;
 mod render_header;
 pub mod render_history;
 pub mod render_inputs;
@@ -92,17 +94,26 @@ pub enum EnvEditTarget {
     NewEnvName,
 }
 
-/// File explorer panel showing the workspace tree, history, and environment selector
+/// What the explorer asks of the window around it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ExplorerEvent {
+    /// Switch the aside (and the rail) to this view.
+    ShowView(SidebarView),
+}
+
+/// The sidebar views and the environment picker.
 pub struct ExplorerPanel {
     pub(super) request_panel: Option<Entity<RequestPanel>>,
-    pub(super) history_expanded: bool,
-    pub(super) collections_expanded: bool,
+    /// The view this panel draws. `ApiExplorer` belongs to `DocsPanel`, which
+    /// the window shows instead.
+    pub(super) view: SidebarView,
+    /// The Collections header "..." menu.
+    pub(super) collections_menu_open: bool,
     pub(super) workspace_path: Option<PathBuf>,
     pub(super) workspace_watcher: Option<Rc<protide_core::workspace::Workspace>>,
     pub(super) collection_items: Vec<CollectionItem>,
     pub(super) env_state: EnvironmentState,
     pub(super) env_dropdown_open: bool,
-    pub(super) env_editor_open: bool,
     pub(super) active_edit: Option<EnvEditTarget>,
     pub(super) edit_selection: Range<usize>,
     pub(super) edit_focus: FocusHandle,
@@ -128,10 +139,6 @@ pub struct ExplorerPanel {
     pub(super) env_col_drag: Option<(f32, f32)>,
     pub(super) env_row_drag: Option<(usize, f32)>,
     pub(super) env_row_drag_over: Option<usize>,
-    pub(super) collections_h: f32,
-    pub(super) env_h: f32,
-    pub(super) drag_coll: Option<(f32, f32)>,
-    pub(super) drag_env: Option<(f32, f32)>,
     pub(super) main_window: WeakEntity<MainWindow>,
     pub(super) panel_bounds: gpui::Bounds<Pixels>,
     pub(super) history_scroll: gpui::ScrollHandle,
@@ -141,15 +148,31 @@ pub struct ExplorerPanel {
     pub sync_skip_paths: std::collections::HashSet<PathBuf>,
 }
 
+impl EventEmitter<ExplorerEvent> for ExplorerPanel {}
+
 impl ExplorerPanel {
     /// Get the current environment state for variable substitution
     pub fn env_state(&self) -> &EnvironmentState {
         &self.env_state
     }
 
-    /// Whether the environment variable editor is showing.
-    pub fn env_editor_open(&self) -> bool {
-        self.env_editor_open
+    /// The view this panel draws.
+    pub fn view(&self) -> SidebarView {
+        self.view
+    }
+
+    /// Draw `view`. The window calls this when the rail switches.
+    pub fn set_view(&mut self, view: SidebarView, cx: &mut Context<Self>) {
+        self.view = view;
+        self.env_dropdown_open = false;
+        self.collections_menu_open = false;
+        cx.notify();
+    }
+
+    /// Switch to `view` and ask the window to show it on the rail too.
+    pub(super) fn show_view(&mut self, view: SidebarView, cx: &mut Context<Self>) {
+        self.set_view(view, cx);
+        cx.emit(ExplorerEvent::ShowView(view));
     }
 
     /// Return the open workspace path (if any).
@@ -189,21 +212,6 @@ impl ExplorerPanel {
 
     pub fn collection_items(&self) -> &[CollectionItem] {
         &self.collection_items
-    }
-
-    pub fn expand_section_collections(&mut self, cx: &mut Context<Self>) {
-        self.collections_expanded = true;
-        cx.notify();
-    }
-
-    pub fn expand_section_history(&mut self, cx: &mut Context<Self>) {
-        self.history_expanded = true;
-        cx.notify();
-    }
-
-    pub fn expand_section_env(&mut self, cx: &mut Context<Self>) {
-        self.env_editor_open = true;
-        cx.notify();
     }
 
     /// Set a variable in the active environment (for @set extraction)

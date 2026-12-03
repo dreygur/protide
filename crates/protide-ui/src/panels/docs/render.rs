@@ -2,12 +2,20 @@ use super::DocsPanel;
 use super::select::LIST_NAME;
 use crate::components::icons::{ICON_CHEVRON_RIGHT, ICON_FILE, ICON_FOLDER, ICON_SM, icon};
 use crate::components::selection::{plain_click, selectable, selection_root, surface_of};
-use crate::theme;
+use crate::main_window::SidebarView;
+use crate::theme::{self, sizes, text};
 use gpui::{
     ClickEvent, Context, FontWeight, IntoElement, ParentElement, Render, Styled, Window, div,
     prelude::*, px,
 };
 use std::path::PathBuf;
+
+/// Height of a list row; a long name is cut with an ellipsis, not wrapped.
+const ROW_H: f32 = 28.0;
+/// The list's method badges, the smallest text in the app.
+const BADGE_TEXT: f32 = 8.0;
+/// Width of the endpoint list beside the detail.
+const LIST_W: f32 = 160.0;
 
 impl DocsPanel {
     fn render_list_row(
@@ -19,6 +27,7 @@ impl DocsPanel {
         cx: &Context<Self>,
     ) -> impl IntoElement {
         let theme = theme::current(cx);
+        let c = &theme.colors;
         let is_folder = item.is_folder;
         let indent = px((depth * 12 + 8) as f32);
         let is_selected = !is_folder && selected.as_ref() == Some(&item.path);
@@ -30,18 +39,17 @@ impl DocsPanel {
         div()
             .id(("docs-row", idx))
             .w_full()
-            .min_h(px(24.0))
+            .h(px(ROW_H))
             .flex()
             .items_center()
+            .gap(px(4.0))
             .pl(indent)
             .pr(px(6.0))
-            .py(px(2.0))
+            .text_size(px(text::META))
             .when(!is_folder, |el| {
                 el.cursor_pointer()
-                    .when(is_selected, |el| el.bg(theme.colors.accent.opacity(0.15)))
-                    .when(!is_selected, |el| {
-                        el.hover(|s| s.bg(theme.colors.bg_tertiary))
-                    })
+                    .when(is_selected, |el| el.bg(c.accent.opacity(0.15)))
+                    .when(!is_selected, |el| el.hover(|s| s.bg(c.row_hover)))
                     // On the click, not the press, so a drag over the name
                     // selects it instead of opening the endpoint.
                     .on_click(cx.listener(move |this, event: &ClickEvent, _, cx| {
@@ -58,55 +66,45 @@ impl DocsPanel {
                     }))
             })
             .when(is_folder, |el| {
-                el.child(icon(ICON_CHEVRON_RIGHT, ICON_SM, theme.colors.text_muted))
-                    .child(div().w(px(3.0)))
-                    .child(icon(ICON_FOLDER, ICON_SM, theme.colors.text_muted))
-                    .child(div().w(px(4.0)))
+                el.child(icon(ICON_CHEVRON_RIGHT, ICON_SM, c.text_muted))
+                    .child(icon(ICON_FOLDER, ICON_SM, c.text_muted))
             })
             .when(!is_folder, |el| {
-                el.child(div().w(px(12.0)))
-                    .child(icon(ICON_FILE, ICON_SM, theme.colors.accent))
-                    .child(div().w(px(4.0)))
+                el.child(div().flex_none().w(px(ICON_SM)))
+                    .child(icon(ICON_FILE, ICON_SM, c.accent))
             })
             .when_some(method, |el, m| {
                 let color = theme.method_color(&m);
                 el.child(
                     div()
+                        .flex_none()
                         .min_w(px(28.0))
-                        .h(px(13.0))
-                        .px(px(3.0))
+                        .h(px(14.0))
+                        .px(px(4.0))
                         .flex()
                         .items_center()
+                        .justify_center()
                         .bg(color.opacity(0.12))
                         .border_1()
                         .border_color(color.opacity(0.6))
-                        .child(
-                            div()
-                                .text_size(px(8.0))
-                                .font_weight(FontWeight::BOLD)
-                                .font_family("JetBrains Mono")
-                                .text_color(color)
-                                .child(m),
-                        ),
+                        .text_size(px(BADGE_TEXT))
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .font_family(theme::MONO_FONT)
+                        .text_color(color)
+                        .child(m),
                 )
-                .child(div().w(px(3.0)))
             })
             .child(
                 div()
                     .flex_1()
                     .min_w(px(0.0))
-                    .overflow_hidden()
-                    .text_size(px(11.0))
+                    .truncate()
                     .text_color(if is_folder {
-                        theme.colors.text_secondary
+                        c.text_soft
                     } else {
-                        theme.colors.text_primary
+                        c.text_primary
                     })
-                    .font_weight(if is_folder {
-                        FontWeight::MEDIUM
-                    } else {
-                        FontWeight::NORMAL
-                    })
+                    .when(is_folder, |el| el.font_weight(FontWeight::MEDIUM))
                     .child(selectable(
                         &self.selection,
                         surface_of(LIST_NAME, idx),
@@ -135,30 +133,29 @@ impl Render for DocsPanel {
             .bg(theme.colors.bg_secondary)
             .child(
                 div()
-                    .h(px(40.0))
+                    .flex_none()
+                    .h(px(sizes::TOOLBAR))
                     .w_full()
                     .flex()
                     .items_center()
                     .px(px(14.0))
                     .border_b_1()
                     .border_color(theme.colors.border)
-                    .child(
-                        div()
-                            .text_size(px(12.0))
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .text_color(theme.colors.text_primary)
-                            .child("API Explorer"),
-                    ),
+                    .text_size(px(text::BODY))
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .text_color(theme.colors.text_primary)
+                    .child(SidebarView::ApiExplorer.label()),
             )
             .child(
                 selection_root(&self.selection, cx)
                     .flex_1()
+                    .min_h(px(0.0))
                     .w_full()
                     .flex()
                     .child(
                         div()
                             .id("docs-list")
-                            .w(px(160.0))
+                            .w(px(LIST_W))
                             .h_full()
                             .flex_shrink_0()
                             .border_r_1()
@@ -175,6 +172,7 @@ impl Render for DocsPanel {
                         div()
                             .id("docs-detail")
                             .flex_1()
+                            .min_w(px(0.0))
                             .h_full()
                             .overflow_scroll()
                             .track_scroll(&self.detail_scroll)
@@ -189,7 +187,7 @@ impl Render for DocsPanel {
                                     .when(selected.is_none(), |el| {
                                         el.size_full().flex().items_center().justify_center().child(
                                             div()
-                                                .text_size(px(12.0))
+                                                .text_size(px(text::BODY))
                                                 .text_color(theme.colors.text_muted)
                                                 .child("Select an endpoint"),
                                         )

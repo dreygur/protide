@@ -144,7 +144,9 @@ protide/
 ```
 
 ### Key Technical Decisions
-1. **HTTP requests**: `reqwest::blocking::Client` in background thread - GPUI doesn't play well with tokio async in UI code
+1. **HTTP requests**: async reqwest on a background thread with its own tokio runtime, wrapped in
+   `run_cancellable` (`protide-core/src/execution/cancel.rs`) so Cancel drops the request. GPUI doesn't
+   play well with tokio async in UI code, so no request future ever runs on the gpui executor.
 2. **File format**: Extended .http file format with annotations (`# @name`, `# @protocol`, etc.).
    A body line starting with `\`s then `#` (after indentation) gains one `\` on write and loses
    one on read (`http-parser/src/body_escape.rs`), so no body, imported or typed, can turn into
@@ -188,7 +190,7 @@ make verify     # fmt-check -> clippy (-D warnings) -> test -> audit
 make hooks      # one-time: enable .githooks (pre-commit fmt+clippy, pre-push verify)
 ```
 
-- **979 tests** (110 http-parser + 410 protide-core + 357 protide-ui + 100 lsp + 2 mcp),
+- **1002 tests** (110 http-parser + 411 protide-core + 379 protide-ui + 100 lsp + 2 mcp),
   none `#[ignore]`d — the five recorded defects are fixed, see **Fixed Defects** below.
   `protide-core` drops tests without `--features full-sync`; the PAKE tests are
   `#![cfg(feature = "pake-auth")]`.

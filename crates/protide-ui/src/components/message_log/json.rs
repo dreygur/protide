@@ -11,12 +11,16 @@ use serde_json::Value;
 use super::{LogEntry, MessageLog, Part, surface};
 use crate::components::json_tree::{
     Gutter, JsonRow, JsonRowActions, ROW_FONT, RowLayout, copy_items, flatten_json, nested_paths,
-    render_json_row, row_count, toggle_fold, with_copy_menu,
+    render_json_row, row_count, toggle_fold,
 };
 use crate::components::selection::{on_press, selected_on};
+use crate::components::ui_kit::with_copy_menu;
 
 /// Rows a body lays out before its blocks start folded, and rows per page.
 const ROW_LIMIT: usize = 200;
+/// The "Show more" row, indented past the fold column.
+const SHOW_MORE_H: f32 = 22.0;
+const SHOW_MORE_INDENT: f32 = 22.0;
 /// Bodies longer than this parse off the UI thread.
 const BACKGROUND_PARSE_BYTES: usize = 64 * 1024;
 /// Message cards are already framed, so rows wrap without line numbers.
@@ -116,8 +120,9 @@ impl JsonBody {
 impl<T: LogEntry> MessageLog<T> {
     /// Parses message `seq`'s body the first time it is shown open. A big
     /// body parses in the background and is marked so no frame starts another.
+    /// An error card stays text.
     pub(super) fn cache_body(&mut self, seq: usize, cx: &mut Context<Self>) {
-        if self.json.contains_key(&seq) {
+        if self.json.contains_key(&seq) || self.errors.contains(&seq) {
             return;
         }
         let Some(body) = self.entries.get_seq(seq).map(LogEntry::body) else {
@@ -207,7 +212,10 @@ impl<T: LogEntry> MessageLog<T> {
         div()
             .id("show-more")
             .debug_selector(move || format!("{prefix}-json-{seq}-more"))
-            .py(px(2.0))
+            .h(px(SHOW_MORE_H))
+            .pl(px(SHOW_MORE_INDENT))
+            .flex()
+            .items_center()
             .cursor_pointer()
             .text_color(colors.accent)
             .hover(|s| s.bg(colors.hover_overlay))

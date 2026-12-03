@@ -1,4 +1,5 @@
-use super::MainWindow;
+use super::{DockTab, MainWindow, SidebarView};
+use crate::components::ui_kit::alert_shell;
 use crate::panels::ExplorerAction;
 use gpui::{Context, ParentElement, Window};
 use gpui_component::WindowExt;
@@ -9,12 +10,7 @@ use std::path::PathBuf;
 use std::rc::Rc;
 
 impl MainWindow {
-    /// Called by ExplorerPanel when the workspace root changes.
-    pub(super) fn toggle_console(&mut self, cx: &mut Context<Self>) {
-        self.show_console = !self.show_console;
-        cx.notify();
-    }
-
+    /// Cmd+B: hide or show the aside. The rail stays.
     pub fn toggle_sidebar(&mut self, cx: &mut Context<Self>) {
         self.sidebar_collapsed = !self.sidebar_collapsed;
         cx.notify();
@@ -27,14 +23,42 @@ impl MainWindow {
         }
     }
 
-    pub(super) fn toggle_mock_server(&mut self, cx: &mut Context<Self>) {
-        self.show_mock_server = !self.show_mock_server;
+    /// Show `view` in the aside, unhiding it, and light its rail button.
+    pub fn show_sidebar_view(&mut self, view: SidebarView, cx: &mut Context<Self>) {
+        self.sidebar_view = view;
+        self.sidebar_collapsed = false;
+        if self.explorer.read(cx).view() != view {
+            self.explorer.update(cx, |e, cx| e.set_view(view, cx));
+        }
         cx.notify();
     }
 
-    pub(super) fn toggle_docs(&mut self, cx: &mut Context<Self>) {
-        self.show_docs = !self.show_docs;
+    /// A rail button: switch the aside to `view`, or hide it when `view` is
+    /// already showing (the VS Code convention).
+    pub(super) fn toggle_sidebar_view(&mut self, view: SidebarView, cx: &mut Context<Self>) {
+        if self.sidebar_view == view && !self.sidebar_collapsed {
+            self.toggle_sidebar(cx);
+        } else {
+            self.show_sidebar_view(view, cx);
+        }
+    }
+
+    /// Open the dock on `tab`.
+    pub(super) fn show_dock(&mut self, tab: DockTab, cx: &mut Context<Self>) {
+        self.dock_open = true;
+        self.dock_tab = tab;
         cx.notify();
+    }
+
+    /// Close the dock when it shows `tab`, else open it there: the console
+    /// toggle, the mock server shortcut and their menu items.
+    pub(super) fn toggle_dock(&mut self, tab: DockTab, cx: &mut Context<Self>) {
+        if self.dock_open && self.dock_tab == tab {
+            self.dock_open = false;
+            cx.notify();
+        } else {
+            self.show_dock(tab, cx);
+        }
     }
 
     pub fn show_modal(
@@ -75,7 +99,7 @@ impl MainWindow {
         let load = Rc::new(RefCell::new(Some(load)));
         let explorer = self.explorer.downgrade();
         let request_panel = self.request_panel.downgrade();
-        window.open_alert_dialog(cx, move |alert, _, _| {
+        window.open_alert_dialog(cx, move |alert, _, cx| {
             let switch = {
                 let (explorer, request_panel, load) =
                     (explorer.clone(), request_panel.clone(), load.clone());
@@ -91,38 +115,40 @@ impl MainWindow {
                 }
             };
             let discard = switch.clone();
-            alert
-                .title("Unsaved changes")
-                .description("The open request has unsaved changes.")
-                .footer(
-                    DialogFooter::new()
-                        .child(
-                            Button::new("discard-cancel")
-                                .label("Cancel")
-                                .on_click(|_, window, cx| window.close_dialog(cx)),
-                        )
-                        .child(
-                            Button::new("discard-discard")
-                                .label("Discard")
-                                .danger()
-                                .on_click(move |_, window, cx| discard(false, window, cx)),
-                        )
-                        .child(
-                            Button::new("discard-save")
-                                .label("Save")
-                                .primary()
-                                .on_click(move |_, window, cx| switch(true, window, cx)),
-                        ),
-                )
+            alert_shell(
+                alert,
+                "Unsaved changes",
+                "The open request has unsaved changes.",
+                cx,
+            )
+            .footer(
+                DialogFooter::new()
+                    .child(
+                        Button::new("discard-cancel")
+                            .label("Cancel")
+                            .on_click(|_, window, cx| window.close_dialog(cx)),
+                    )
+                    .child(
+                        Button::new("discard-discard")
+                            .label("Discard")
+                            .danger()
+                            .on_click(move |_, window, cx| discard(false, window, cx)),
+                    )
+                    .child(
+                        Button::new("discard-save")
+                            .label("Save")
+                            .primary()
+                            .on_click(move |_, window, cx| switch(true, window, cx)),
+                    ),
+            )
         });
     }
 
-    /// Close every overlay/modal. Call before opening one so at most a single
-    /// overlay (Help, About, Test Runner, top menu, pairing flyout) is ever visible.
+    /// Close every overlay. Call before opening one so at most a single
+    /// overlay (Help, About, top menu, pairing flyout) is ever visible.
     pub(super) fn close_all_overlays(&mut self) {
         self.show_help = false;
         self.show_about = false;
-        self.show_runner = false;
         self.open_menu = None;
         self.presence.show_pairing = false;
     }
@@ -132,8 +158,6 @@ impl MainWindow {
             self.show_help = false;
         } else if self.show_about {
             self.show_about = false;
-        } else if self.show_runner {
-            self.show_runner = false;
         } else if self.open_menu.is_some() {
             self.open_menu = None;
         } else if self.presence.show_pairing {

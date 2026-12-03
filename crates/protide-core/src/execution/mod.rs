@@ -1,3 +1,4 @@
+pub mod cancel;
 pub(crate) mod http;
 pub mod ring_buffer;
 pub mod sio;
@@ -23,6 +24,7 @@ use crate::scripting::ScriptEngine;
 use crate::scripting::context::{RequestData, ResponseData as ScriptResponseData};
 use crate::scripting::results::TestResult;
 
+pub use cancel::{CANCELLED, CancelToken, run_cancellable};
 pub use http::run_http;
 
 /// Body of an HTTP request
@@ -133,7 +135,8 @@ fn failure_note(kind: &str, outcome: &crate::scripting::ScriptOutcome) -> Option
 
 /// Execute an HTTP/GraphQL request including pre/post scripts and variable extraction.
 /// Blocking - must be called from a background thread (e.g., std::thread::spawn).
-pub fn execute(req: ExecutionRequest) -> Result<ExecutionResult, String> {
+/// A `cancel` before the response arrives ends it with `Err(CANCELLED)`.
+pub fn execute(req: ExecutionRequest, cancel: &CancelToken) -> Result<ExecutionResult, String> {
     let mut url = req.url.clone();
     let mut headers = req.headers.clone();
     let mut body = req.body.clone();
@@ -180,15 +183,18 @@ pub fn execute(req: ExecutionRequest) -> Result<ExecutionResult, String> {
     }
 
     // 2. Execute HTTP
-    let raw = run_http(
-        &url,
-        &req.method,
-        &headers,
-        &body,
-        &req.mode,
-        req.timeout_secs,
-        req.verify_ssl,
-        req.impersonate_browser,
+    let raw = run_cancellable(
+        cancel,
+        run_http(
+            &url,
+            &req.method,
+            &headers,
+            &body,
+            &req.mode,
+            req.timeout_secs,
+            req.verify_ssl,
+            req.impersonate_browser,
+        ),
     )?;
 
     // 3. Post-script + tests
@@ -312,7 +318,7 @@ mod tests {
             ..request(server.url("/"))
         };
 
-        let result = execute(req).expect("execute should succeed");
+        let result = execute(req, &CancelToken::default()).expect("execute should succeed");
 
         assert_eq!(
             result.extracted_vars,
@@ -345,7 +351,7 @@ mod tests {
             ..request(server.url("/original"))
         };
 
-        let result = execute(req).expect("execute");
+        let result = execute(req, &CancelToken::default()).expect("execute");
         assert!(result.console_output.iter().any(|l| l.contains("pre ran")));
 
         let sent = server.only_request();
@@ -365,7 +371,7 @@ mod tests {
             pre_script: "throw new Error('nope');".to_string(),
             ..request(server.url("/"))
         };
-        let err = execute(req).expect_err("must not send");
+        let err = execute(req, &CancelToken::default()).expect_err("must not send");
         assert!(err.contains("Pre-script"), "unhelpful error: {err}");
         assert!(server.requests().is_empty(), "request was sent anyway");
     }
@@ -380,7 +386,7 @@ mod tests {
             ..request(server.url("/"))
         };
 
-        let result = execute(req).expect("execute");
+        let result = execute(req, &CancelToken::default()).expect("execute");
         assert_eq!(
             result.env_changes,
             vec![("id".to_string(), "7".to_string())]
@@ -401,7 +407,8 @@ mod tests {
             ..request(server.url("/"))
         };
 
-        let result = execute(req).expect("response must still be delivered");
+        let result =
+            execute(req, &CancelToken::default()).expect("response must still be delivered");
         assert_eq!(result.status, 200);
         assert!(
             result
@@ -423,7 +430,8 @@ mod tests {
             ..request(server.url("/"))
         };
 
-        let result = execute(req).expect("response must still be delivered");
+        let result =
+            execute(req, &CancelToken::default()).expect("response must still be delivered");
         assert!(result.test_results.is_empty());
         assert!(
             result
@@ -440,6 +448,29 @@ mod tests {
     #[test]
     fn transport_failure_is_an_error() {
         let server = TestServer::spawn(vec![String::new()]);
-        execute(request(server.url("/"))).expect_err("closed connection must error");
+        execute(request(server.url("/")), &CancelToken::default())
+            .expect_err("closed connection must error");
+    }
+
+    /// Cancelling a request the server is sitting on ends it at once, long
+    /// before the server or the request timeout would.
+    #[test]
+    fn a_cancelled_request_returns_promptly() {
+        let server = TestServer::stalled();
+        let token = CancelToken::default();
+        let canceller = token.clone();
+        std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(100));
+            canceller.cancel();
+        });
+
+        let start = std::time::Instant::now();
+        let err = execute(request(server.url("/")), &token).expect_err("must be cancelled");
+        assert_eq!(err, CANCELLED);
+        assert!(
+            start.elapsed() < Duration::from_secs(2),
+            "took {:?}",
+            start.elapsed()
+        );
     }
 }

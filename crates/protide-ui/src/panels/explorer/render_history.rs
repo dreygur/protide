@@ -1,8 +1,13 @@
+use super::render::aside_header;
 use super::*;
 use crate::components::selection::{
     Scroller, SelectionHost, TextSelection, plain_click, selectable, selection_root, surface_of,
 };
-use gpui::{ClickEvent, Context, IntoElement, ParentElement, SharedString, Styled, div, px};
+use crate::components::ui_kit::{count_chip, empty_state};
+use crate::theme::{sizes, text};
+use gpui::{
+    ClickEvent, Context, FontWeight, IntoElement, ParentElement, SharedString, Styled, div, px,
+};
 
 /// Text sites of a history row, each keyed by row through `surface_of`.
 const METHOD: u8 = 0;
@@ -24,117 +29,49 @@ impl SelectionHost for ExplorerPanel {
 }
 
 impl ExplorerPanel {
-    pub(super) fn render_history_section(&self, cx: &Context<Self>) -> impl IntoElement {
+    /// The History view: a header with the entry count over the entries,
+    /// newest first, or the empty state.
+    pub(super) fn render_history_view(&self, cx: &Context<Self>) -> impl IntoElement {
         let theme = theme::current(cx);
+        let c = &theme.colors;
         let entries = self.get_history_entries(cx);
-        let has_entries = !entries.is_empty();
         let entry_count = entries.len();
 
         selection_root(&self.history_selection, cx)
-            .w_full()
+            .size_full()
             .flex()
             .flex_col()
-            .pt(px(4.0))
             .child(
-                div()
-                    .mx(px(12.0))
-                    .h(px(1.0))
-                    .bg(theme.colors.border.opacity(0.5)),
-            )
-            .child(
-                div()
-                    .id("history-header")
-                    .h(px(32.0))
-                    .w_full()
-                    .flex()
-                    .items_center()
-                    .justify_between()
-                    .px(px(12.0))
-                    .cursor_pointer()
-                    .mx(px(4.0))
-                    .hover(|s| s.bg(theme.colors.bg_tertiary))
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        this.toggle_history(cx);
-                    }))
-                    .child(
-                        div()
-                            .flex()
-                            .items_center()
-                            .child(if self.history_expanded {
-                                icon(ICON_CHEVRON_DOWN, ICON_SM, theme.colors.text_secondary)
-                            } else {
-                                icon(ICON_CHEVRON_RIGHT, ICON_SM, theme.colors.text_secondary)
-                            })
-                            .child(div().w(px(crate::theme::sizes::CHEVRON_ICON_GAP)))
-                            .child(icon(ICON_TIMER, ICON_MD, theme.colors.text_secondary))
-                            .child(div().w(px(crate::theme::sizes::ICON_TEXT_GAP)))
-                            .child(
-                                div()
-                                    .text_size(px(12.0))
-                                    .font_weight(gpui::FontWeight::MEDIUM)
-                                    .text_color(theme.colors.text_primary)
-                                    .child("History"),
-                            ),
-                    )
+                aside_header(cx)
+                    .child(icon(ICON_TIMER, ICON_LG, c.text_secondary))
+                    .child(div().flex_1().child("History"))
                     .when(entry_count > 0, |el| {
-                        el.child(
-                            div()
-                                .px(px(6.0))
-                                .py(px(2.0))
-                                .bg(theme.colors.accent.opacity(0.15))
-                                .text_size(px(10.0))
-                                .font_weight(gpui::FontWeight::MEDIUM)
-                                .text_color(theme.colors.accent)
-                                .child(format!("{}", entry_count)),
-                        )
+                        el.child(count_chip(entry_count.to_string(), Some(c.accent), cx))
                     }),
             )
-            .when(self.history_expanded, |el| {
+            .when(entries.is_empty(), |el| {
                 el.child(
-                    div()
-                        .w_full()
-                        .flex()
-                        .flex_col()
-                        .px(px(4.0))
-                        .pt(px(4.0))
-                        .when(!has_entries, |el| {
-                            el.child(
-                                div()
-                                    .w_full()
-                                    .px(px(16.0))
-                                    .py(px(20.0))
-                                    .flex()
-                                    .flex_col()
-                                    .items_center()
-                                    .gap(px(8.0))
-                                    .child(
-                                        div()
-                                            .size(px(40.0))
-                                            .bg(theme.colors.bg_tertiary)
-                                            .flex()
-                                            .items_center()
-                                            .justify_center()
-                                            .child(icon(
-                                                ICON_FILE,
-                                                ICON_MD,
-                                                theme.colors.text_muted,
-                                            )),
-                                    )
-                                    .child(
-                                        div()
-                                            .text_size(px(12.0))
-                                            .text_color(theme.colors.text_secondary)
-                                            .child("No history yet"),
-                                    )
-                                    .child(
-                                        div()
-                                            .text_size(px(11.0))
-                                            .text_color(theme.colors.text_muted)
-                                            .child("Requests will appear here after sending"),
-                                    ),
-                            )
-                        })
-                        .children(entries.into_iter().enumerate().map(|(entry_idx, entry)| {
+                    empty_state(
+                        ICON_TIMER,
+                        "No history yet",
+                        "Requests will appear here after sending",
+                        None,
+                        cx,
+                    )
+                    .h_auto()
+                    .px(px(16.0)),
+                )
+            })
+            .child(
+                div()
+                    .id("explorer-history-area")
+                    .flex_1()
+                    .min_h(px(0.0))
+                    .w_full()
+                    .overflow_scroll()
+                    .track_scroll(&self.history_scroll)
+                    .child(div().w_full().flex().flex_col().px(px(4.0)).children(
+                        entries.into_iter().enumerate().map(|(entry_idx, entry)| {
                             let entry_id = entry.id;
                             let method = entry.method.clone();
                             let display_url = entry.display_url();
@@ -153,7 +90,7 @@ impl ExplorerPanel {
                                 SharedString::from(format!("hist-row-{}", entry_idx)),
                                 &theme,
                             )
-                            .height(px(32.0))
+                            .height(px(sizes::INPUT_MD))
                             .on_click(cx.listener(move |this, event: &ClickEvent, _, cx| {
                                 if plain_click(this, event) {
                                     this.load_history_item(entry_id, cx);
@@ -162,12 +99,14 @@ impl ExplorerPanel {
                             .child(
                                 div()
                                     .flex_1()
+                                    .min_w(px(0.0))
                                     .flex()
                                     .items_center()
                                     .px(px(8.0))
                                     .gap(px(10.0))
                                     .child(
                                         div()
+                                            .flex_none()
                                             .min_w(px(36.0))
                                             .h(px(16.0))
                                             .px(px(4.0))
@@ -177,14 +116,11 @@ impl ExplorerPanel {
                                             .bg(method_color.opacity(0.12))
                                             .border_1()
                                             .border_color(method_color.opacity(0.6))
-                                            .child(
-                                                div()
-                                                    .text_size(px(9.0))
-                                                    .font_weight(gpui::FontWeight::BOLD)
-                                                    .font_family("JetBrains Mono")
-                                                    .text_color(method_color)
-                                                    .child(text(METHOD, method)),
-                                            ),
+                                            .text_size(px(text::BADGE))
+                                            .font_weight(FontWeight::SEMIBOLD)
+                                            .font_family(theme::MONO_FONT)
+                                            .text_color(method_color)
+                                            .child(text(METHOD, method)),
                                     )
                                     .child(
                                         div()
@@ -192,23 +128,23 @@ impl ExplorerPanel {
                                             .min_w(px(0.0))
                                             .overflow_hidden()
                                             .whitespace_nowrap()
-                                            .text_size(px(12.0))
-                                            .text_color(theme.colors.text_primary)
+                                            .text_size(px(text::BODY))
+                                            .text_color(c.text_primary)
                                             .child(text(URL, display_url)),
                                     )
                                     .when_some(summary.zip(status_color), |el, (sum, color)| {
                                         el.child(
                                             div()
                                                 .flex_none()
-                                                .text_size(px(10.0))
-                                                .font_family("JetBrains Mono")
+                                                .text_size(px(text::HINT))
+                                                .font_family(theme::MONO_FONT)
                                                 .text_color(color)
                                                 .child(text(SUMMARY, sum)),
                                         )
                                     }),
                             )
-                        })),
-                )
-            })
+                        }),
+                    )),
+            )
     }
 }

@@ -325,3 +325,34 @@ async fn a_draft_carries_every_persisted_setting(cx: &mut TestAppContext) {
     let saved = p.update(cx, |p, cx| p.build_request(cx));
     assert_eq!(saved.meta.sio, parse_first(SIO_FILE).meta.sio);
 }
+
+#[gpui::test]
+async fn a_connection_error_is_a_text_card_even_when_it_reads_as_json(cx: &mut TestAppContext) {
+    let (p, cx) = events_panel(cx);
+    p.update(cx, |p, cx| {
+        p.sio_log.update(cx, |log, cx| {
+            log.push_error(event("error", r#"{"code":1}"#), cx)
+        });
+        cx.notify();
+    });
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("sio-text-0-0").is_some(), "drawn as text");
+    assert!(cx.debug_bounds("sio-json-0-1").is_none(), "never parsed");
+}
+
+#[gpui::test]
+async fn dragging_the_divider_resizes_the_emit_area(cx: &mut TestAppContext) {
+    let (p, cx) = events_panel(cx);
+    p.update(cx, |_, cx| cx.notify());
+    cx.run_until_parked();
+    let start = p.read_with(cx, |p, _| p.sio_compose_h);
+    let divider = cx
+        .debug_bounds("sio-events-main-divider")
+        .expect("the divider above the emit area");
+    drag(
+        cx,
+        divider.center(),
+        divider.center() - gpui::point(gpui::px(0.0), gpui::px(40.0)),
+    );
+    p.read_with(cx, |p, _| assert_eq!(p.sio_compose_h, start + 40.0));
+}

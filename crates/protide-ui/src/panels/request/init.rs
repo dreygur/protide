@@ -88,6 +88,7 @@ impl<E: WebSocketExecutor> RequestPanel<E> {
             InputState::new(window, cx)
                 .multi_line(true)
                 .code_editor("json")
+                .line_number(true)
                 .default_value(EMPTY_JSON)
         });
         let codegen_editor = cx.new(|cx| {
@@ -103,21 +104,23 @@ impl<E: WebSocketExecutor> RequestPanel<E> {
             url_selection: 0..0,
             method_dropdown_open: false,
             mode_dropdown_open: false,
+            more_menu_open: false,
             url_focus: cx.focus_handle(),
             is_selecting: false,
             url_input_left: 0.0,
             url_input_width: 400.0,
-            url_bar_compact: false,
             url_scroll_offset: 0.0,
             url_render_scroll: 0.0,
             _edit_blur_sub: None,
             response_panel,
-            loading: false,
+            in_flight: None,
             headers: vec![KeyValuePair::default()],
             params: vec![KeyValuePair::default()],
             form_data: vec![FormField::default()],
             body: String::new(),
             body_type: BodyType::Json,
+            body_type_menu: None,
+            body_type_focus: cx.focus_handle(),
             binary_file_path: None,
             syncing_params: false,
             auth_type: AuthType::None,
@@ -162,8 +165,9 @@ impl<E: WebSocketExecutor> RequestPanel<E> {
             ws_log: cx.new(|cx| MessageLog::new("ws", cx)),
             ws_message_editor,
             ws_send_tx: None,
-            ws_compose_h: 120.0,
-            ws_compose_drag: None,
+            ws_compose_h: render_compose::Compose::Ws.default_h(),
+            sio_compose_h: render_compose::Compose::Sio.default_h(),
+            compose_drag: None,
             ws_generation: 0,
             grpc_message_editor,
             grpc_metadata: vec![KeyValuePair::default()],
@@ -188,7 +192,7 @@ impl<E: WebSocketExecutor> RequestPanel<E> {
             trpc_pg_result_viewer,
             trpc_pg_add_input,
             trpc_pg_add_kind: TrpcProcKind::Query,
-            trpc_pg_sidebar_w: 220.0,
+            trpc_pg_sidebar_w: 232.0,
             trpc_pg_sidebar_drag: None,
             trpc_pg_schema_loading: false,
             trpc_pg_schema_error: None,

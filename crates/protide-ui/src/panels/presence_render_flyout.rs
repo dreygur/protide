@@ -1,7 +1,9 @@
+use crate::components::ui_kit::counted;
 use gpui::{ClipboardItem, MouseButton, ParentElement, Styled, div, prelude::*, px};
 
 use crate::components::icons::{ICON_COPY, ICON_NETWORK, ICON_SM, icon};
-use crate::theme;
+use crate::components::ui_kit::{popover_shadow, status_dot};
+use crate::theme::{self, MONO_FONT, text};
 
 use super::presence::PresenceManager;
 
@@ -25,10 +27,10 @@ impl PresenceManager {
 
         div()
             .w(px(260.0))
-            .bg(theme.colors.bg_secondary)
+            .bg(theme.colors.bg_elevated)
             .border_1()
             .border_color(theme.colors.team_accent)
-            .shadow_lg()
+            .shadow(popover_shadow())
             .overflow_hidden()
             .flex()
             .flex_col()
@@ -46,7 +48,7 @@ impl PresenceManager {
                     .child(icon(ICON_NETWORK, ICON_SM, theme.colors.team_accent))
                     .child(
                         div()
-                            .text_size(px(11.0))
+                            .text_size(px(text::META))
                             .font_weight(gpui::FontWeight::SEMIBOLD)
                             .text_color(theme.colors.text_primary)
                             .child("Collaboration"),
@@ -59,9 +61,9 @@ impl PresenceManager {
                             .bg(theme.colors.team_accent.opacity(0.12))
                             .border_1()
                             .border_color(theme.colors.team_accent.opacity(0.25))
-                            .text_size(px(9.0))
+                            .text_size(px(text::BADGE))
                             .text_color(theme.colors.team_accent)
-                            .child(format!("{} peers", self.peers.len())),
+                            .child(counted(self.peers.len(), "peer")),
                     )
                     .child(toggle),
             )
@@ -70,8 +72,9 @@ impl PresenceManager {
                     div()
                         .px(px(12.0))
                         .py(px(10.0))
-                        .text_size(px(10.0))
-                        .text_color(theme.colors.text_secondary)
+                        .text_size(px(text::HINT))
+                        .line_height(px(14.5))
+                        .text_color(theme.colors.text_soft)
                         .child("Collaboration is off. Nothing listens on the network until you turn it on."),
                 )
             })
@@ -88,7 +91,7 @@ impl PresenceManager {
                         // Section label
                         .child(
                             div()
-                                .text_size(px(9.0))
+                                .text_size(px(text::BADGE))
                                 .font_weight(gpui::FontWeight::SEMIBOLD)
                                 .text_color(theme.colors.text_muted)
                                 .child("YOUR CODE"),
@@ -108,9 +111,9 @@ impl PresenceManager {
                                     div()
                                         // 13px keeps the longest code (27
                                         // chars) inside the 260px flyout.
-                                        .text_size(px(13.0))
+                                        .text_size(px(text::EMPHASIS))
                                         .font_weight(gpui::FontWeight::BOLD)
-                                        .font_family("JetBrains Mono")
+                                        .font_family(MONO_FONT)
                                         .text_color(if has_code {
                                             theme.colors.team_accent
                                         } else {
@@ -150,7 +153,7 @@ impl PresenceManager {
                                 .child(icon(ICON_COPY, ICON_SM, theme.colors.team_accent))
                                 .child(
                                     div()
-                                        .text_size(px(10.0))
+                                        .text_size(px(text::HINT))
                                         .font_weight(gpui::FontWeight::SEMIBOLD)
                                         .text_color(theme.colors.team_accent)
                                         .child("Copy Code"),
@@ -175,7 +178,7 @@ impl PresenceManager {
                         .gap(px(6.0))
                         .child(
                             div()
-                                .text_size(px(9.0))
+                                .text_size(px(text::BADGE))
                                 .font_weight(gpui::FontWeight::SEMIBOLD)
                                 .text_color(theme.colors.text_muted)
                                 .child("JOIN PEER"),
@@ -206,15 +209,10 @@ impl PresenceManager {
                                 .flex()
                                 .items_center()
                                 .gap(px(4.0))
+                                .child(status_dot(5.0, theme.colors.sync_active, true))
                                 .child(
                                     div()
-                                        .size(px(5.0))
-                                        .rounded_full()
-                                        .bg(theme.colors.sync_active),
-                                )
-                                .child(
-                                    div()
-                                        .text_size(px(9.0))
+                                        .text_size(px(text::BADGE))
                                         .font_weight(gpui::FontWeight::SEMIBOLD)
                                         .text_color(theme.colors.text_muted)
                                         .child("PEERS FOUND NEARBY"),
@@ -230,7 +228,6 @@ impl PresenceManager {
                                 .child(
                                     div()
                                         .size(px(14.0))
-                                        .rounded_full()
                                         .flex()
                                         .items_center()
                                         .justify_center()
@@ -246,8 +243,8 @@ impl PresenceManager {
                                 .child(
                                     div()
                                         .flex_1()
-                                        .text_size(px(10.0))
-                                        .text_color(theme.colors.text_secondary)
+                                        .text_size(px(text::HINT))
+                                        .text_color(theme.colors.text_soft)
                                         .child(peer.name.clone()),
                                 )
                                 .child(
@@ -277,7 +274,7 @@ impl PresenceManager {
                         .gap(px(4.0))
                         .child(
                             div()
-                                .text_size(px(9.0))
+                                .text_size(px(text::BADGE))
                                 .font_weight(gpui::FontWeight::SEMIBOLD)
                                 .text_color(theme.colors.text_muted)
                                 .child("CONNECTED PEERS"),
@@ -292,7 +289,6 @@ impl PresenceManager {
                                 .child(
                                     div()
                                         .size(px(16.0))
-                                        .rounded_full()
                                         .flex()
                                         .items_center()
                                         .justify_center()
@@ -308,15 +304,19 @@ impl PresenceManager {
                                 .child(
                                     div()
                                         .flex_1()
-                                        .text_size(px(11.0))
+                                        .text_size(px(text::META))
                                         .text_color(theme.colors.text_primary)
                                         .child(peer.name.clone()),
                                 )
-                                .child(div().size(px(5.0)).rounded_full().bg(if peer.is_active {
-                                    theme.colors.status_success
-                                } else {
-                                    theme.colors.text_muted
-                                }))
+                                .child(status_dot(
+                                    5.0,
+                                    if peer.is_active {
+                                        theme.colors.status_success
+                                    } else {
+                                        theme.colors.text_muted
+                                    },
+                                    true,
+                                ))
                         })),
                 )
             })

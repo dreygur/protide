@@ -1,10 +1,23 @@
 use super::select::{PAIRING_CODE, SYNC_ERROR};
 use super::shortcuts::*;
 use super::*;
-use gpui::{
-    Context, FontWeight, IntoElement, MouseButton, ParentElement, Styled, div, hsla, prelude::*, px,
+use crate::components::ui_kit::{
+    ButtonKind, KbdStyle, button, input_field, kbd, menu_item, menu_separator, menu_surface,
 };
-use gpui_component::Sizable;
+use crate::theme::{MONO_FONT, text};
+use gpui::{
+    Context, Div, ElementId, FontWeight, IntoElement, MouseButton, ParentElement, Stateful, Styled,
+    div, hsla, prelude::*, px, relative,
+};
+
+/// A 26px flyout button with 10px text; `kind` fills it.
+pub(super) fn flyout_button(
+    id: impl Into<ElementId>,
+    kind: ButtonKind,
+    cx: &Context<MainWindow>,
+) -> Stateful<Div> {
+    button(id, kind, cx).h(px(26.0)).text_size(px(text::HINT))
+}
 
 impl MainWindow {
     pub(super) fn render_pairing_flyout_panel(
@@ -12,127 +25,77 @@ impl MainWindow {
         cx: &mut Context<Self>,
     ) -> gpui::AnyElement {
         let theme = theme::current(cx);
+        let c = &theme.colors;
         let status = self.presence.connection_status.clone();
-        let tick = self.presence.handshake_tick;
-
+        let busy = matches!(status, ConnectionStatus::Handshaking);
+        let accent = c.team_accent;
+        // The handshake pulses its border between two strengths.
         let neon = hsla(120.0 / 360.0, 1.0, 0.45, 1.0);
+        let pulse = if self.presence.handshake_tick {
+            1.0
+        } else {
+            0.25
+        };
 
-        let (connect_bg, connect_border, connect_text_color, connect_label, interactive) =
-            match (&status, tick) {
-                (ConnectionStatus::Handshaking, true) => {
-                    (neon.opacity(0.15), neon, neon, "Connecting…", false)
-                }
-                (ConnectionStatus::Handshaking, false) => (
-                    neon.opacity(0.15),
-                    neon.opacity(0.25),
-                    neon,
-                    "Connecting…",
-                    false,
-                ),
-                _ => (
-                    theme.colors.team_accent.opacity(0.12),
-                    theme.colors.team_accent,
-                    theme.colors.team_accent,
-                    "Connect",
-                    true,
-                ),
-            };
+        let connect = flyout_button("join-connect-btn", ButtonKind::Outline(None), cx)
+            .flex_1()
+            .font_weight(FontWeight::SEMIBOLD)
+            .when(busy, |el| {
+                el.bg(neon.opacity(0.15))
+                    .border_color(neon.opacity(pulse))
+                    .text_color(neon)
+                    .cursor_default()
+                    .child("Connecting…")
+            })
+            .when(!busy, |el| {
+                el.bg(accent.opacity(0.12))
+                    .border_color(accent)
+                    .text_color(accent)
+                    .child("Connect")
+                    .on_click(cx.listener(|this, _, _, cx| this.connect_peer(cx)))
+            });
+        let paste = flyout_button("join-paste-btn", ButtonKind::Outline(None), cx)
+            .flex_1()
+            .bg(c.hover)
+            .child("Paste & Join")
+            .when(busy, |el| el.text_color(c.text_muted).cursor_default())
+            .when(!busy, |el| {
+                el.on_click(cx.listener(|this, _, window, cx| this.paste_and_join(window, cx)))
+            });
 
-        let error_msg: Option<String> = match &status {
+        let error_msg = match &status {
             ConnectionStatus::Error(msg) => Some(msg.clone()),
             _ => None,
         };
-
-        let connect_btn_base = div()
-            .id("join-connect-btn")
-            .flex_1()
-            .h(px(26.0))
-            .flex()
-            .items_center()
-            .justify_center()
-            .bg(connect_bg)
-            .border_1()
-            .border_color(connect_border)
-            .child(
-                div()
-                    .text_size(px(10.0))
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .text_color(connect_text_color)
-                    .child(connect_label),
-            );
-
-        let connect_btn: gpui::AnyElement = if interactive {
-            connect_btn_base
-                .cursor_pointer()
-                .hover(|s| s.opacity(0.85))
-                .on_click(cx.listener(|this, _, _, cx| this.connect_peer(cx)))
-                .into_any_element()
-        } else {
-            connect_btn_base.into_any_element()
-        };
-
-        let paste_btn_base = div()
-            .id("join-paste-btn")
-            .flex_1()
-            .h(px(26.0))
-            .flex()
-            .items_center()
-            .justify_center()
-            .bg(theme.colors.bg_tertiary)
-            .border_1()
-            .border_color(theme.colors.border)
-            .child(
-                div()
-                    .text_size(px(10.0))
-                    .text_color(if interactive {
-                        theme.colors.text_secondary
-                    } else {
-                        theme.colors.text_muted
-                    })
-                    .child("Paste & Join"),
-            );
-
-        let paste_btn: gpui::AnyElement = if interactive {
-            paste_btn_base
-                .cursor_pointer()
-                .hover(|s| s.bg(theme.colors.bg_elevated))
-                .on_click(cx.listener(|this, _, window, cx| this.paste_and_join(window, cx)))
-                .into_any_element()
-        } else {
-            paste_btn_base.into_any_element()
-        };
-
+        let error = c.error;
         let join_section = div()
             .flex()
             .flex_col()
             .gap(px(6.0))
-            .child(Input::new(&self.join_input).with_size(gpui_component::Size::Small))
             .child(
-                div()
-                    .flex()
-                    .gap(px(6.0))
-                    .child(paste_btn)
-                    .child(connect_btn),
+                input_field(&self.join_input)
+                    .h(px(24.0))
+                    .font_family(MONO_FONT)
+                    .text_size(px(text::META)),
             )
+            .child(div().flex().gap(px(6.0)).child(paste).child(connect))
             .child(self.render_reset_group_button(cx))
             .when_some(error_msg, |el, msg| {
-                let error_color = theme.colors.error;
                 el.child(
                     div()
-                        .w_full()
                         .px(px(8.0))
                         .py(px(5.0))
-                        .bg(error_color.opacity(0.08))
-                        .border_1()
-                        .border_color(error_color.opacity(0.35))
                         .flex()
                         .items_center()
                         .gap(px(6.0))
+                        .bg(error.opacity(0.08))
+                        .border_1()
+                        .border_color(error.opacity(0.35))
                         .child(
                             div()
                                 .flex_1()
-                                .text_size(px(10.0))
-                                .text_color(error_color)
+                                .text_size(px(text::HINT))
+                                .text_color(error)
                                 .child(self.text(SYNC_ERROR, msg, cx)),
                         )
                         .child(
@@ -140,11 +103,11 @@ impl MainWindow {
                                 .id("handshake-retry-btn")
                                 .px(px(6.0))
                                 .py(px(2.0))
-                                .text_size(px(9.0))
+                                .text_size(px(text::BADGE))
                                 .font_weight(FontWeight::SEMIBOLD)
-                                .text_color(error_color)
+                                .text_color(error)
                                 .cursor_pointer()
-                                .hover(move |s| s.bg(error_color.opacity(0.15)))
+                                .hover(move |s| s.bg(error.opacity(0.15)))
                                 .on_click(cx.listener(|this, _, _, cx| {
                                     this.presence.reset_connection();
                                     this.handshake_started = None;
@@ -157,16 +120,15 @@ impl MainWindow {
             .into_any_element();
 
         let enabled = self.presence.enabled;
-        let accent = theme.colors.team_accent;
         let toggle = div()
             .id("collab-toggle")
-            .px(px(6.0))
             .h(px(18.0))
+            .px(px(6.0))
             .flex()
             .items_center()
             .border_1()
             .border_color(accent.opacity(0.35))
-            .text_size(px(9.0))
+            .text_size(px(text::BADGE))
             .font_weight(FontWeight::SEMIBOLD)
             .text_color(accent)
             .cursor_pointer()
@@ -182,132 +144,57 @@ impl MainWindow {
             .render_pairing_flyout(&theme, code, join_section, folder, toggle)
     }
 
+    /// The open top menu, set just under its button: place it inside the
+    /// button's `relative()` wrapper. Each item names its shortcut.
     pub(super) fn render_menu_dropdown(&self, cx: &Context<Self>) -> impl IntoElement {
-        let theme = theme::current(cx);
-        let toolbar_h = 40.0f32;
-
         type ActionFn = Box<dyn Fn(&mut gpui::Window, &mut gpui::App)>;
-        let items: Vec<(&str, &str, ActionFn)> = match self.open_menu {
+        fn act(action: impl gpui::Action + Clone) -> ActionFn {
+            Box::new(move |w, cx| w.dispatch_action(Box::new(action.clone()), cx))
+        }
+        let items: Vec<Option<(&str, &str, ActionFn)>> = match self.open_menu {
             Some(0) => vec![
-                (
-                    "About Protide",
-                    ABOUT_KEYS,
-                    Box::new(|w, cx| w.dispatch_action(Box::new(ShowAbout), cx)),
-                ),
-                ("---", "", Box::new(|_, _| {})),
-                (
-                    "Quit",
-                    QUIT_KEYS,
-                    Box::new(|w, cx| w.dispatch_action(Box::new(Quit), cx)),
-                ),
+                Some(("About Protide", ABOUT_KEYS, act(ShowAbout))),
+                None,
+                Some(("Quit", QUIT_KEYS, act(Quit))),
             ],
             Some(1) => vec![
-                (
-                    "Send Request",
-                    SEND_KEYS,
-                    Box::new(|w, cx| w.dispatch_action(Box::new(SendRequest), cx)),
-                ),
-                (
-                    "Save Request",
-                    SAVE_KEYS,
-                    Box::new(|w, cx| w.dispatch_action(Box::new(SaveRequest), cx)),
-                ),
+                Some(("Send Request", SEND_KEYS, act(SendRequest))),
+                Some(("Save Request", SAVE_KEYS, act(SaveRequest))),
             ],
             Some(2) => vec![
-                (
-                    "Toggle Sidebar",
-                    SIDEBAR_KEYS,
-                    Box::new(|w, cx| w.dispatch_action(Box::new(ToggleSidebar), cx)),
-                ),
-                (
+                Some(("Toggle Sidebar", SIDEBAR_KEYS, act(ToggleSidebar))),
+                Some((
                     "Toggle Mock Server",
                     MOCK_SERVER_KEYS,
-                    Box::new(|w, cx| w.dispatch_action(Box::new(ToggleMockServer), cx)),
-                ),
-                (
-                    "Toggle Console",
-                    CONSOLE_KEYS,
-                    Box::new(|w, cx| w.dispatch_action(Box::new(ToggleConsole), cx)),
-                ),
-                (
-                    "Toggle API Explorer",
-                    DOCS_KEYS,
-                    Box::new(|w, cx| w.dispatch_action(Box::new(ToggleDocs), cx)),
-                ),
+                    act(ToggleMockServer),
+                )),
+                Some(("Toggle Console", CONSOLE_KEYS, act(ToggleConsole))),
+                Some(("Toggle API Explorer", DOCS_KEYS, act(ToggleDocs))),
             ],
-            Some(3) => vec![(
-                "Keyboard Shortcuts",
-                HELP_KEYS,
-                Box::new(|w, cx| w.dispatch_action(Box::new(ShowHelp), cx)),
-            )],
+            Some(3) => vec![Some(("Keyboard Shortcuts", HELP_KEYS, act(ShowHelp)))],
             _ => vec![],
         };
 
-        let left_px = match self.open_menu {
-            Some(0) => 88.0,
-            Some(1) => 148.0,
-            Some(2) => 220.0,
-            Some(3) => 272.0,
-            _ => 88.0,
-        };
-
-        div()
+        menu_surface(cx)
             .id("menu-dropdown")
             .absolute()
-            .top(px(toolbar_h))
-            .left(px(left_px))
+            .top(relative(1.0))
+            .left_0()
             .min_w(px(200.0))
-            .py(px(4.0))
-            .bg(theme.colors.bg_elevated)
-            .border_1()
-            .border_color(theme.colors.border)
-            .shadow_lg()
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-            .children(
-                items
-                    .into_iter()
-                    .enumerate()
-                    .map(|(i, (label, keys, action))| {
-                        if label == "---" {
-                            return div()
-                                .id(("menu-sep", i))
-                                .my(px(3.0))
-                                .mx(px(6.0))
-                                .h(px(1.0))
-                                .bg(theme.colors.border)
-                                .into_any_element();
-                        }
-                        div()
-                            .id(("menu-item", i))
-                            .px(px(12.0))
-                            .py(px(7.0))
-                            .flex()
-                            .items_center()
-                            .justify_between()
-                            .cursor_pointer()
-                            .hover(|s| s.bg(theme.colors.bg_tertiary))
-                            .on_click(cx.listener(move |this, _, window, cx| {
-                                this.open_menu = None;
-                                cx.notify();
-                                action(window, cx);
-                            }))
-                            .child(
-                                div()
-                                    .text_size(px(12.0))
-                                    .text_color(theme.colors.text_primary)
-                                    .child(label),
-                            )
-                            .when(!keys.is_empty(), |el| {
-                                el.child(
-                                    div()
-                                        .text_size(px(10.0))
-                                        .text_color(theme.colors.text_muted)
-                                        .ml(px(24.0))
-                                        .child(shortcut_label(keys)),
-                                )
-                            })
-                            .into_any_element()
-                    }),
-            )
+            .children(items.into_iter().enumerate().map(|(i, item)| {
+                let Some((label, keys, action)) = item else {
+                    return menu_separator(cx).into_any_element();
+                };
+                menu_item(("menu-item", i), cx)
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        this.open_menu = None;
+                        cx.notify();
+                        action(window, cx);
+                    }))
+                    .child(label)
+                    .child(kbd(keys, KbdStyle::Normal, cx).ml_auto().pl(px(24.0)))
+                    .into_any_element()
+            }))
     }
 }

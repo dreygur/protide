@@ -62,7 +62,7 @@ impl ExplorerPanel {
             self.restore_workspace_session(&entry, cx);
         }
 
-        self.collections_expanded = true;
+        self.show_view(SidebarView::Collections, cx);
         if let Some(win) = self.main_window.upgrade() {
             win.update(cx, |w, cx| w.ensure_sidebar_visible(cx));
         }
@@ -205,7 +205,7 @@ impl ExplorerPanel {
     pub(super) fn close_project(&mut self, cx: &mut Context<Self>) {
         self.workspace_path = None;
         self.collection_items.clear();
-        self.collections_expanded = true;
+        self.show_view(SidebarView::Collections, cx);
         cx.notify();
     }
 }

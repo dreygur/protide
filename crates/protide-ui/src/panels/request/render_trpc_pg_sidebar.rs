@@ -1,9 +1,11 @@
-//! tRPC Playground — procedure list and add-procedure row rendering
+//! tRPC Playground: the procedure list and the add procedure row
 
 use super::super::request_types::{PendingEditor, TrpcPlaygroundProc, TrpcProcKind};
 use super::RequestPanel;
-use crate::components::icons::{ICON_PLUS, ICON_SM, icon};
-use crate::theme;
+use super::render_trpc_pg_row::kind_toggle;
+use crate::components::icons::ICON_PLUS;
+use crate::components::ui_kit::{icon_btn, tooltip_text};
+use crate::theme::{self, MONO_FONT, text};
 use gpui::{Context, IntoElement, ParentElement, Styled, div, prelude::*, px};
 use gpui_component::{Sizable, input::Input};
 use protide_core::execution::ws::WebSocketExecutor;
@@ -56,7 +58,7 @@ impl<E: WebSocketExecutor> RequestPanel<E> {
                     })
                     .collect();
 
-                // Group header — normal or edit mode, keyed by its first
+                // Group header, normal or edit mode, keyed by its first
                 // procedure, which no other group holds.
                 let first = procs.first().copied().unwrap_or_default();
                 let group_header = self.render_pg_group_header(router, first, cx);
@@ -76,93 +78,38 @@ impl<E: WebSocketExecutor> RequestPanel<E> {
     }
 
     pub(super) fn render_pg_add_row(&mut self, cx: &mut Context<Self>) -> gpui::AnyElement {
-        let theme = theme::current(cx);
+        let c = theme::current(cx).colors;
         let add_kind = self.trpc_pg_add_kind;
-
-        let chip = |id: &'static str, lbl: &'static str, active: bool, bc, bg, tc| {
-            div()
+        let chip = |kind: TrpcProcKind, id: &'static str, cx: &mut Context<Self>| {
+            kind_toggle(kind, add_kind == kind, 22.0, cx)
                 .id(id)
-                .h(px(24.0))
-                .w(px(22.0))
-                .flex()
-                .items_center()
-                .justify_center()
-                .cursor_pointer()
-                .border_1()
-                .text_size(px(10.0))
-                .font_weight(gpui::FontWeight::EXTRA_BOLD)
-                .when(active, |el| el.border_color(bc).bg(bg).text_color(tc))
-                .when(!active, |el| {
-                    el.border_color(theme.colors.border)
-                        .bg(theme.colors.bg_secondary)
-                        .text_color(theme.colors.text_muted)
-                })
-                .child(lbl)
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    this.trpc_pg_add_kind = kind;
+                    cx.notify();
+                }))
         };
         div()
             .flex_none()
             .h(px(40.0))
-            .border_t_1()
-            .border_color(theme.colors.border)
-            .bg(theme.colors.bg_primary)
+            .px(px(8.0))
             .flex()
             .items_center()
             .gap(px(4.0))
-            .px(px(6.0))
+            .border_t_1()
+            .border_color(c.border)
+            .child(chip(TrpcProcKind::Query, "trpc-pg-kind-q", cx))
+            .child(chip(TrpcProcKind::Mutation, "trpc-pg-kind-m", cx))
             .child(
-                chip(
-                    "trpc-pg-kind-q",
-                    "Q",
-                    add_kind == TrpcProcKind::Query,
-                    theme.colors.method_get,
-                    theme.colors.method_get.opacity(0.12),
-                    theme.colors.method_get,
-                )
-                .on_click(cx.listener(|this, _, _, cx| {
-                    this.trpc_pg_add_kind = TrpcProcKind::Query;
-                    cx.notify();
-                })),
+                div().flex_1().min_w_0().font_family(MONO_FONT).child(
+                    Input::new(&self.trpc_pg_add_input)
+                        .with_size(gpui_component::Size::Small)
+                        // Inputs set their own 14px text; match the rows.
+                        .text_size(px(text::BODY)),
+                ),
             )
             .child(
-                chip(
-                    "trpc-pg-kind-m",
-                    "M",
-                    add_kind == TrpcProcKind::Mutation,
-                    theme.colors.method_post,
-                    theme.colors.method_post.opacity(0.12),
-                    theme.colors.method_post,
-                )
-                .on_click(cx.listener(|this, _, _, cx| {
-                    this.trpc_pg_add_kind = TrpcProcKind::Mutation;
-                    cx.notify();
-                })),
-            )
-            .child(
-                div()
-                    .flex_1()
-                    .h(px(26.0))
-                    .border_1()
-                    .border_color(theme.colors.border)
-                    .overflow_hidden()
-                    .child(
-                        Input::new(&self.trpc_pg_add_input)
-                            .bordered(false)
-                            .with_size(gpui_component::Size::XSmall),
-                    ),
-            )
-            .child(
-                div()
-                    .id("trpc-pg-add-btn")
-                    .h(px(26.0))
-                    .px(px(8.0))
-                    .flex()
-                    .items_center()
-                    .gap(px(4.0))
-                    .bg(theme.colors.accent.opacity(0.08))
-                    .border_1()
-                    .border_color(theme.colors.accent.opacity(0.3))
-                    .cursor_pointer()
-                    .hover(|s| s.bg(theme.colors.accent.opacity(0.16)))
+                icon_btn("trpc-pg-add-btn", ICON_PLUS, cx)
+                    .tooltip(tooltip_text("Add procedure"))
                     .on_click(cx.listener(|this, _, _, cx| {
                         let name = this.trpc_pg_add_input.read(cx).value().trim().to_string();
                         if !name.is_empty() {
@@ -172,8 +119,7 @@ impl<E: WebSocketExecutor> RequestPanel<E> {
                             this.queue_editor(PendingEditor::TrpcPgAddInput, String::new());
                             cx.notify();
                         }
-                    }))
-                    .child(icon(ICON_PLUS, ICON_SM, theme.colors.accent)),
+                    })),
             )
             .into_any_element()
     }

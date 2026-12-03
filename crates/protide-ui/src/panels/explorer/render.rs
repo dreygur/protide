@@ -1,12 +1,37 @@
 use super::*;
+use crate::theme::{sizes, text};
 use gpui::{
-    Context, IntoElement, KeyDownEvent, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent,
-    ParentElement, Render, Styled, Window, canvas, deferred, div, px,
+    AnyElement, Context, Div, FontWeight, IntoElement, KeyDownEvent, MouseButton, MouseMoveEvent,
+    MouseUpEvent, ParentElement, Render, Styled, Window, canvas, deferred, div, px,
 };
 
+/// The 36px title row of a sidebar view. Caller adds the title and tools.
+pub(super) fn aside_header(cx: &Context<ExplorerPanel>) -> Div {
+    let c = theme::current(cx).colors;
+    div()
+        .flex_none()
+        .w_full()
+        .h(px(sizes::TAB_STRIP))
+        .flex()
+        .items_center()
+        .gap(px(8.0))
+        .px(px(12.0))
+        .text_size(px(text::BODY))
+        .font_weight(FontWeight::SEMIBOLD)
+        .text_color(c.text_primary)
+}
+
 impl Render for ExplorerPanel {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = theme::current(cx);
+        let view: AnyElement = match self.view {
+            SidebarView::History => self.render_history_view(cx).into_any_element(),
+            SidebarView::Environments => self.render_environments_view(cx).into_any_element(),
+            // API Explorer is DocsPanel's view; the window shows that panel instead.
+            SidebarView::Collections | SidebarView::ApiExplorer => {
+                self.render_collections_view(window, cx).into_any_element()
+            }
+        };
 
         div()
             .size_full()
@@ -41,83 +66,7 @@ impl Render for ExplorerPanel {
             .on_key_down(cx.listener(|this, event: &KeyDownEvent, _, cx| {
                 this.handle_edit_key(event, cx);
             }))
-            // Header
-            .child(self.render_header(cx))
-            .when(!self.history_expanded, |el| {
-                el.child(
-                    div()
-                        .w_full()
-                        .flex_1()
-                        .overflow_hidden()
-                        .bg(theme.colors.bg_secondary)
-                        .child(self.render_collections_section(cx)),
-                )
-            })
-            .when(self.history_expanded, |el| {
-                el.child(
-                    div()
-                        .w_full()
-                        .h(px(if self.collections_expanded {
-                            self.collections_h
-                        } else {
-                            48.0
-                        }))
-                        .overflow_hidden()
-                        .bg(theme.colors.bg_secondary)
-                        .child(self.render_collections_section(cx)),
-                )
-                .child(
-                    div()
-                        .id("drag-handle-coll")
-                        .w_full()
-                        .h(px(4.0))
-                        .cursor_row_resize()
-                        .hover(|s| s.bg(theme.colors.accent.opacity(0.25)))
-                        .on_mouse_down(
-                            MouseButton::Left,
-                            cx.listener(|this, event: &MouseDownEvent, _, _| {
-                                this.drag_coll =
-                                    Some((f32::from(event.position.y), this.collections_h));
-                            }),
-                        ),
-                )
-                .child(
-                    div()
-                        .id("explorer-history-area")
-                        .flex_1()
-                        .w_full()
-                        .overflow_scroll()
-                        .track_scroll(&self.history_scroll)
-                        .bg(theme.colors.bg_secondary)
-                        .child(self.render_history_section(cx)),
-                )
-            })
-            .when(!self.history_expanded, |el| {
-                el.child(
-                    div()
-                        .id("explorer-history-area-collapsed")
-                        .w_full()
-                        .bg(theme.colors.bg_secondary)
-                        .child(self.render_history_section(cx)),
-                )
-            })
-            .when(self.env_editor_open, |el| {
-                el.child(
-                    div()
-                        .id("drag-handle-env")
-                        .w_full()
-                        .h(px(4.0))
-                        .cursor_row_resize()
-                        .hover(|s| s.bg(theme.colors.accent.opacity(0.25)))
-                        .on_mouse_down(
-                            MouseButton::Left,
-                            cx.listener(|this, event: &MouseDownEvent, _, _| {
-                                this.drag_env = Some((f32::from(event.position.y), this.env_h));
-                            }),
-                        ),
-                )
-            })
-            .child(self.render_environment_section(cx))
+            .child(view)
             .when(self.env_col_drag.is_some(), |el| {
                 el.child(
                     deferred(
@@ -147,63 +96,6 @@ impl Render for ExplorerPanel {
                     .with_priority(1),
                 )
             })
-            .when(self.drag_coll.is_some(), |el| {
-                el.child(
-                    deferred(
-                        div()
-                            .id("drag-coll-overlay")
-                            .absolute()
-                            .inset_0()
-                            .cursor_row_resize()
-                            .on_mouse_move(cx.listener(|this, event: &MouseMoveEvent, _, cx| {
-                                if let Some((start_y, start_h)) = this.drag_coll {
-                                    let delta = f32::from(event.position.y) - start_y;
-                                    this.collections_h = (start_h + delta).clamp(48.0, 600.0);
-                                    cx.notify();
-                                }
-                            }))
-                            .on_mouse_up(
-                                MouseButton::Left,
-                                cx.listener(|this, _, _, cx| {
-                                    this.drag_coll = None;
-                                    crate::prefs::set_f32(
-                                        "explorer.collections_h",
-                                        this.collections_h,
-                                    );
-                                    cx.notify();
-                                }),
-                            ),
-                    )
-                    .with_priority(2),
-                )
-            })
-            .when(self.drag_env.is_some(), |el| {
-                el.child(
-                    deferred(
-                        div()
-                            .id("drag-env-overlay")
-                            .absolute()
-                            .inset_0()
-                            .cursor_row_resize()
-                            .on_mouse_move(cx.listener(|this, event: &MouseMoveEvent, _, cx| {
-                                if let Some((start_y, start_h)) = this.drag_env {
-                                    let delta = f32::from(event.position.y) - start_y;
-                                    this.env_h = (start_h - delta).clamp(80.0, 500.0);
-                                    cx.notify();
-                                }
-                            }))
-                            .on_mouse_up(
-                                MouseButton::Left,
-                                cx.listener(|this, _, _, cx| {
-                                    this.drag_env = None;
-                                    crate::prefs::set_f32("explorer.env_h", this.env_h);
-                                    cx.notify();
-                                }),
-                            ),
-                    )
-                    .with_priority(2),
-                )
-            })
             .when(self.env_row_drag.is_some(), |el| {
                 el.child(
                     deferred(
@@ -221,9 +113,9 @@ impl Render for ExplorerPanel {
                                         .unwrap_or(0);
                                     if len > 1 {
                                         let delta = f32::from(event.position.y) - start_y;
-                                        let idx = (src as i32 + (delta / 40.0).round() as i32)
-                                            .clamp(0, len as i32 - 1)
-                                            as usize;
+                                        let rows = (delta / sizes::INPUT_MD).round() as i32;
+                                        let idx =
+                                            (src as i32 + rows).clamp(0, len as i32 - 1) as usize;
                                         if this.env_row_drag_over != Some(idx) {
                                             this.env_row_drag_over = Some(idx);
                                             cx.notify();

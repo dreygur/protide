@@ -1,85 +1,75 @@
+//! The API key's ADD TO segmented control: Header or Query Param.
+
 use gpui::{ParentElement, Styled, div, prelude::*, px};
 
 use super::super::request_types::ApiKeyLocation;
+use crate::theme::{self, MONO_FONT, sizes, text};
 use protide_core::execution::ws::WebSocketExecutor;
 
+/// Each place the key can go: its id, glyph and label.
+const LOCATIONS: [(ApiKeyLocation, &str, &str, &str); 2] = [
+    (ApiKeyLocation::Header, "api-key-header", "H", "Header"),
+    (
+        ApiKeyLocation::QueryParam,
+        "api-key-query",
+        "?",
+        "Query Param",
+    ),
+];
+
 pub(super) fn render_apikey_location_selector<E: WebSocketExecutor>(
-    theme: &crate::theme::Theme,
     location: ApiKeyLocation,
     cx: &mut gpui::Context<super::RequestPanel<E>>,
 ) -> gpui::Div {
+    let c = theme::current(cx).colors;
     div()
-        .flex_shrink_0()
+        .flex_none()
         .flex()
         .flex_col()
         .gap(px(6.0))
         .child(
             div()
-                .text_size(px(11.0))
+                .text_size(px(text::META))
                 .font_weight(gpui::FontWeight::MEDIUM)
-                .text_color(theme.colors.text_secondary)
+                .text_color(c.text_secondary)
                 .child("ADD TO"),
         )
         .child(
             div()
+                .h(px(sizes::INPUT_MD))
                 .flex()
                 .items_center()
                 .gap(px(4.0))
                 .p(px(3.0))
-                .bg(theme.colors.bg_primary)
-                .child(
+                .bg(c.bg_primary)
+                .text_size(px(text::META))
+                .whitespace_nowrap()
+                .children(LOCATIONS.iter().map(|&(at, id, glyph, label)| {
+                    let on = at == location;
                     div()
-                        .id("api-key-header")
+                        .id(id)
+                        .h_full()
                         .flex()
                         .items_center()
                         .gap(px(6.0))
                         .px(px(10.0))
-                        .py(px(5.0))
                         .cursor_pointer()
-                        .text_size(px(11.0))
-                        .when(location == ApiKeyLocation::Header, |el| {
-                            el.bg(theme.colors.bg_tertiary)
+                        .when(on, |el| {
+                            el.bg(c.bg_chip)
                                 .font_weight(gpui::FontWeight::MEDIUM)
-                                .text_color(theme.colors.text_primary)
-                                .child("H")
+                                .text_color(c.text_primary)
+                                .child(div().font_family(MONO_FONT).child(glyph))
                         })
-                        .when(location != ApiKeyLocation::Header, |el| {
-                            el.text_color(theme.colors.text_muted)
-                                .hover(|s| s.text_color(theme.colors.text_secondary))
+                        .when(!on, |el| {
+                            el.text_color(c.text_muted)
+                                .hover(|s| s.text_color(c.text_secondary))
                         })
-                        .on_click(cx.listener(|this, _, _, cx| {
-                            if this.api_key_location != ApiKeyLocation::Header {
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            if this.api_key_location != at {
                                 this.toggle_api_key_location(cx);
                             }
                         }))
-                        .child("Header"),
-                )
-                .child(
-                    div()
-                        .id("api-key-query")
-                        .flex()
-                        .items_center()
-                        .gap(px(6.0))
-                        .px(px(10.0))
-                        .py(px(5.0))
-                        .cursor_pointer()
-                        .text_size(px(11.0))
-                        .when(location == ApiKeyLocation::QueryParam, |el| {
-                            el.bg(theme.colors.bg_tertiary)
-                                .font_weight(gpui::FontWeight::MEDIUM)
-                                .text_color(theme.colors.text_primary)
-                                .child("?")
-                        })
-                        .when(location != ApiKeyLocation::QueryParam, |el| {
-                            el.text_color(theme.colors.text_muted)
-                                .hover(|s| s.text_color(theme.colors.text_secondary))
-                        })
-                        .on_click(cx.listener(|this, _, _, cx| {
-                            if this.api_key_location != ApiKeyLocation::QueryParam {
-                                this.toggle_api_key_location(cx);
-                            }
-                        }))
-                        .child("Query Param"),
-                ),
+                        .child(label)
+                })),
         )
 }

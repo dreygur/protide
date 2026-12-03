@@ -41,7 +41,7 @@ pub(super) fn render_json_row_content(
     paint: &LinePaint,
 ) -> gpui::AnyElement {
     let key_color = colors.info;
-    let colon_color = colors.text_secondary.opacity(0.45);
+    let colon_color = colors.text_secondary;
     let c_accent = colors.accent;
     let key_span = move |k: &str| -> gpui::AnyElement {
         let quoted = quoted_key(k);
@@ -67,7 +67,7 @@ pub(super) fn render_json_row_content(
     let c_secondary = colors.text_secondary;
     let c_patch = colors.method_patch;
     let c_put = colors.method_put;
-    let c_success = colors.status_success;
+    let c_success = colors.success;
 
     match &row.kind {
         RowKind::Leaf { key, val, path } => {
@@ -113,8 +113,8 @@ pub(super) fn render_json_row_content(
                         div()
                             .id(SharedString::from(format!("str-toggle-{line_num}")))
                             .cursor_pointer()
-                            .text_size(px(9.0))
-                            .text_color(c_secondary.opacity(0.6))
+                            .text_size(px(crate::theme::text::META))
+                            .text_color(c_secondary)
                             .hover(|s| s.text_color(c_accent))
                             .on_click(move |_, _, cx| expand(path.clone(), cx))
                             .child(btn_label),
@@ -210,7 +210,7 @@ pub(super) fn render_json_row_content(
             let summary = folded_summary(*arr, *count);
             let summary_at = body_at + open.len();
             let close_at = summary_at + summary.len();
-            let dim = c_secondary.opacity(0.5);
+            let chip_bg = colors.bg_chip;
             div()
                 .flex_1()
                 .overflow_hidden()
@@ -227,7 +227,8 @@ pub(super) fn render_json_row_content(
                 .child(
                     div()
                         .flex_shrink_0()
-                        .text_color(dim)
+                        .bg(chip_bg)
+                        .text_color(c_secondary)
                         .child(paint.text(summary, summary_at)),
                 )
                 .child(

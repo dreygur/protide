@@ -90,7 +90,9 @@ async fn a_loaded_script_runs_only_after_the_user_trusts_it(cx: &mut TestAppCont
     let (panel, explorer, cx) = loaded_panel(cx, SCRIPT);
 
     send(&panel, cx);
-    panel.read_with(cx, |p, _| assert!(p.pending_trust.is_some() && !p.loading));
+    panel.read_with(cx, |p, _| {
+        assert!(p.pending_trust.is_some() && !p.is_loading())
+    });
     panel.update(cx, |p, cx| p.resolve_trust(false, cx));
     cx.run_until_parked();
     assert_eq!(env_var(&explorer, cx), None, "a cancelled script ran");
@@ -110,13 +112,15 @@ async fn a_connect_asks_only_about_the_pre_script(cx: &mut TestAppContext) {
     panel.update(cx, |p, cx| {
         p.run_trusted(
             PRE_SCRIPT,
-            |p, _| {
-                p.loading = true;
+            |p, cx| {
+                p.begin_request(cx);
             },
             cx,
         );
     });
-    panel.read_with(cx, |p, _| assert!(p.pending_trust.is_none() && p.loading));
+    panel.read_with(cx, |p, _| {
+        assert!(p.pending_trust.is_none() && p.is_loading())
+    });
 }
 
 #[gpui::test]

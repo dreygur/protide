@@ -1,88 +1,82 @@
 use super::RequestPanel;
 use super::script_trust::ALL_SCRIPTS;
 use super::select::{DATA_RESULT, DATA_ROW, DATA_STATUS};
+use crate::components::ui_kit::{ButtonKind, button};
 use crate::panels::file_dialog::{self, Pick};
 use crate::panels::request_types::DataRunRow;
-use crate::theme;
-use gpui::{Context, IntoElement, MouseButton, ParentElement, Styled, div, prelude::*, px};
+use crate::theme::{self, MONO_FONT, text};
+use gpui::{
+    Context, FontWeight, IntoElement, MouseButton, ParentElement, Styled, div, prelude::*, px,
+};
 use protide_core::execution::ws::WebSocketExecutor;
 use std::collections::HashMap;
 
 impl<E: WebSocketExecutor> RequestPanel<E> {
     pub(super) fn render_data_tab(&mut self, cx: &mut Context<Self>) -> gpui::AnyElement {
-        let theme = theme::current(cx);
-        let csv_path = self.csv_path.clone();
-        let results = self.data_results.clone();
+        let c = theme::current(cx).colors;
         let running = self.data_running;
-
-        let csv_label = csv_path
+        let csv_name = self
+            .csv_path
             .as_ref()
-            .and_then(|p| p.file_name()?.to_str().map(str::to_string))
-            .unwrap_or_else(|| "No CSV selected".to_string());
+            .and_then(|p| p.file_name()?.to_str().map(str::to_string));
+        // Each column: its width (None fills the rest) and its header.
+        let cols = [
+            (Some(40.0), "Row"),
+            (Some(60.0), "Status"),
+            (None, "Result"),
+        ];
+        let cell = |(w, _): (Option<f32>, &str)| {
+            div().map(|el| match w {
+                Some(w) => el.w(px(w)).flex_none(),
+                None => el.flex_1().min_w_0(),
+            })
+        };
 
         div()
             .w_full()
+            .p(px(12.0))
             .flex()
             .flex_col()
-            .gap_3()
-            // CSV file picker
+            .gap(px(12.0))
             .child(
                 div()
                     .flex()
                     .items_center()
-                    .gap_2()
+                    .gap(px(8.0))
                     .child(
-                        div()
-                            .id("data-csv-btn")
-                            .px_2()
+                        button("data-csv-btn", ButtonKind::Secondary, cx)
                             .h(px(26.0))
-                            .flex()
-                            .items_center()
-                            .rounded_sm()
-                            .bg(theme.colors.bg_tertiary)
-                            .text_xs()
-                            .text_color(theme.colors.text_primary)
-                            .cursor_pointer()
-                            .hover(|s| s.bg(theme.colors.border))
+                            .px(px(10.0))
+                            .bg(c.bg_chip)
+                            .border_color(gpui::transparent_black())
                             .on_mouse_down(
                                 MouseButton::Left,
-                                cx.listener(|this, _, _, cx| {
-                                    this.pick_csv_file(cx);
-                                }),
+                                cx.listener(|this, _, _, cx| this.pick_csv_file(cx)),
                             )
                             .child("Browse CSV"),
                     )
                     .child(
-                        div()
-                            .flex_1()
-                            .text_xs()
-                            .text_color(theme.colors.text_muted)
-                            .child(csv_label),
+                        div().flex_1().min_w_0().text_size(px(text::BODY)).map(
+                            |el| match &csv_name {
+                                Some(name) => el
+                                    .font_family(MONO_FONT)
+                                    .text_color(c.text_primary)
+                                    .child(name.clone()),
+                                None => el.text_color(c.text_muted).child("No CSV selected"),
+                            },
+                        ),
                     ),
             )
-            // Run button
             .child(
-                div()
-                    .id("data-run-btn")
+                button("data-run-btn", ButtonKind::Primary, cx)
                     .w_full()
-                    .h(px(28.0))
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .rounded_sm()
-                    .bg(if running {
-                        theme.colors.bg_tertiary
-                    } else {
-                        theme.colors.accent
+                    .when(running, |el| {
+                        el.bg(c.bg_chip)
+                            .text_color(c.text_muted)
+                            .font_weight(FontWeight::MEDIUM)
+                            .cursor_default()
+                            .hover(|s| s.bg(c.bg_chip))
                     })
-                    .text_color(if running {
-                        theme.colors.text_muted
-                    } else {
-                        gpui::white()
-                    })
-                    .text_xs()
-                    .cursor_pointer()
-                    .hover(|s| s.opacity(0.85))
                     .on_mouse_down(
                         MouseButton::Left,
                         cx.listener(|this, _, _, cx| {
@@ -97,85 +91,62 @@ impl<E: WebSocketExecutor> RequestPanel<E> {
                         "Run with CSV"
                     }),
             )
-            // Results table
-            .when(!results.is_empty(), |el| {
+            .when(!self.data_results.is_empty(), |el| {
                 el.child(
                     div()
                         .flex()
                         .flex_col()
                         .gap_px()
+                        .text_size(px(text::META))
                         .child(
                             div()
+                                .h(px(22.0))
+                                .px(px(4.0))
                                 .flex()
                                 .items_center()
-                                .h(px(22.0))
-                                .px_1()
-                                .bg(theme.colors.bg_tertiary)
-                                .child(
-                                    div()
-                                        .w(px(40.0))
-                                        .text_xs()
-                                        .text_color(theme.colors.text_muted)
-                                        .child("Row"),
-                                )
-                                .child(
-                                    div()
-                                        .w(px(60.0))
-                                        .text_xs()
-                                        .text_color(theme.colors.text_muted)
-                                        .child("Status"),
-                                )
-                                .child(
-                                    div()
-                                        .flex_1()
-                                        .text_xs()
-                                        .text_color(theme.colors.text_muted)
-                                        .child("Result"),
-                                ),
+                                .bg(c.bg_chip)
+                                .text_color(c.text_muted)
+                                .children(cols.map(|col| cell(col).child(col.1))),
                         )
-                        .children(results.iter().enumerate().map(|(i, row)| {
-                            let status_txt = row
-                                .status
-                                .map(|s| s.to_string())
-                                .unwrap_or_else(|| "-".to_string());
-                            let result_txt = if row.passed {
-                                "Passed".to_string()
+                        .children(self.data_results.iter().enumerate().map(|(i, row)| {
+                            let status = row.status.map_or_else(|| "-".into(), |s| s.to_string());
+                            let (result, color) = if row.passed {
+                                ("Passed".to_string(), c.success)
                             } else {
-                                row.error.clone().unwrap_or_else(|| "Failed".to_string())
+                                let err = row.error.clone();
+                                (err.unwrap_or_else(|| "Failed".into()), c.error)
                             };
-                            let result_color = if row.passed {
-                                theme.colors.status_success
-                            } else {
-                                theme.colors.status_client_error
-                            };
-                            let row_num = row.row + 1;
-
                             div()
+                                .min_h(px(22.0))
+                                .px(px(4.0))
+                                .pt(px(4.0))
+                                .pb(px(3.0))
                                 .flex()
-                                .items_center()
-                                .h(px(22.0))
-                                .px_1()
+                                .items_start()
+                                .line_height(px(15.0))
                                 .child(
-                                    div()
-                                        .w(px(40.0))
-                                        .text_xs()
-                                        .text_color(theme.colors.text_muted)
-                                        .child(self.text(DATA_ROW, i, row_num.to_string(), cx)),
+                                    cell(cols[0])
+                                        .font_family(MONO_FONT)
+                                        .text_color(c.text_muted)
+                                        .child(self.text(
+                                            DATA_ROW,
+                                            i,
+                                            (row.row + 1).to_string(),
+                                            cx,
+                                        )),
                                 )
                                 .child(
-                                    div()
-                                        .w(px(60.0))
-                                        .text_xs()
-                                        .text_color(theme.colors.text_secondary)
-                                        .child(self.text(DATA_STATUS, i, status_txt, cx)),
+                                    cell(cols[1])
+                                        .font_family(MONO_FONT)
+                                        .text_color(c.text_primary)
+                                        .child(self.text(DATA_STATUS, i, status, cx)),
                                 )
-                                .child(
-                                    div()
-                                        .flex_1()
-                                        .text_xs()
-                                        .text_color(result_color)
-                                        .child(self.text(DATA_RESULT, i, result_txt, cx)),
-                                )
+                                .child(cell(cols[2]).text_color(color).child(self.text(
+                                    DATA_RESULT,
+                                    i,
+                                    result,
+                                    cx,
+                                )))
                         })),
                 )
             })

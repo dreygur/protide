@@ -20,8 +20,30 @@ fn load_app_icon() -> Option<Arc<image::RgbaImage>> {
     Some(Arc::new(img.to_rgba8()))
 }
 
-/// gpui-component's bundled assets (icons, fonts) plus Protide's own logo, so the
-/// UI can reference the logo by path without reaching into this crate's `assets/`.
+/// Lucide icons (ISC) gpui-component-assets lacks, served at `icons/<name>.svg`.
+macro_rules! bundled_icons {
+    ($($name:literal),+) => {
+        &[$((
+            concat!("icons/", $name, ".svg"),
+            include_bytes!(concat!("../assets/icons/", $name, ".svg")),
+        )),+]
+    };
+}
+
+const ICONS: &[(&str, &[u8])] = bundled_icons!(
+    "braces",
+    "grip-vertical",
+    "history",
+    "inbox",
+    "key-round",
+    "pencil",
+    "square",
+    "trash-2"
+);
+
+/// gpui-component's bundled assets (icons, fonts) plus Protide's own logo and
+/// icons, so the UI can reference them by path without reaching into this
+/// crate's `assets/`.
 struct ProtideAssets;
 
 impl AssetSource for ProtideAssets {
@@ -29,11 +51,21 @@ impl AssetSource for ProtideAssets {
         if path == protide_ui::LOGO_ASSET_PATH {
             return Ok(Some(Cow::Borrowed(APP_ICON_PNG)));
         }
+        if let Some((_, bytes)) = ICONS.iter().find(|(p, _)| *p == path) {
+            return Ok(Some(Cow::Borrowed(bytes)));
+        }
         Assets.load(path)
     }
 
     fn list(&self, path: &str) -> Result<Vec<SharedString>> {
-        Assets.list(path)
+        let mut paths = Assets.list(path)?;
+        paths.extend(
+            ICONS
+                .iter()
+                .filter(|(p, _)| p.starts_with(path))
+                .map(|(p, _)| SharedString::from(*p)),
+        );
+        Ok(paths)
     }
 }
 
@@ -120,8 +152,11 @@ fn main() -> Result<()> {
                     // macOS draws its own titlebar on top of ours unless this is
                     // transparent - opaque here means two stacked title bars.
                     appears_transparent: true,
-                    // Vertically centered for the 40px toolbar: (40 - 12) / 2.
-                    traffic_light_position: Some(gpui::point(px(9.0), px(14.0))),
+                    // Vertically centered in the title bar; the lights are 12px tall.
+                    traffic_light_position: Some(gpui::point(
+                        px(9.0),
+                        px((protide_ui::theme::sizes::TITLE_BAR - 12.0) / 2.0),
+                    )),
                 }),
                 window_decorations: Some(gpui::WindowDecorations::Client),
                 app_id: Some("protide".into()),

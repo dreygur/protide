@@ -2,82 +2,46 @@
 
 use crate::components::code_input;
 use gpui::{Context, IntoElement, ParentElement, Styled, div, prelude::*, px};
+use gpui_component::input::Escape;
 
 use super::RequestPanel;
-use crate::components::icons::{ICON_CLOSE, ICON_FOLDER, ICON_MD, ICON_SM, icon};
-use crate::theme;
+use crate::components::icons::{ICON_CLOSE, ICON_FOLDER, ICON_SM, icon};
+use crate::components::ui_kit::{
+    ButtonKind, button, dialog_footer, dialog_header, dialog_surface, icon_btn, modal_backdrop,
+    tooltip_text,
+};
+use crate::theme::{self, sizes, text};
 use protide_core::execution::ws::WebSocketExecutor;
 
 impl<E: WebSocketExecutor> RequestPanel<E> {
     pub fn render_import_modal(&mut self, cx: &mut Context<Self>) -> gpui::AnyElement {
-        let theme = theme::current(cx);
+        let c = theme::current(cx).colors;
         let import_error = self.import_error.clone();
 
-        div()
+        modal_backdrop(cx)
             .id("import-modal-overlay")
-            .absolute()
-            .inset_0()
-            .bg(theme.colors.overlay)
-            .flex()
-            .items_center()
-            .justify_center()
-            .on_click(cx.listener(|this, _, _, cx| {
-                this.close_import_modal(cx);
-            }))
+            .on_click(cx.listener(|this, _, _, cx| this.close_import_modal(cx)))
             .child(
-                div()
+                dialog_surface(600.0, cx)
                     .id("import-modal")
-                    .w(px(600.0))
-                    .bg(theme.colors.bg_primary)
-                    .border_1()
-                    .border_color(theme.colors.border)
-                    .shadow_lg()
-                    .flex()
-                    .flex_col()
-                    .on_mouse_down(
-                        gpui::MouseButton::Left,
-                        cx.listener(|_, _, _, cx| {
-                            cx.stop_propagation();
-                        }),
-                    )
-                    .on_click(cx.listener(|_, _, _, cx| {
-                        cx.stop_propagation();
-                    }))
-                    // Header
+                    .bg(c.bg_primary)
+                    .on_click(cx.listener(|_, _, _, cx| cx.stop_propagation()))
+                    // Escape the editor leaves unused closes the dialog.
+                    .on_action(cx.listener(|this, _: &Escape, _, cx| this.close_import_modal(cx)))
                     .child(
-                        div()
-                            .h(px(48.0))
-                            .px(px(16.0))
-                            .flex()
-                            .items_center()
-                            .justify_between()
-                            .border_b_1()
-                            .border_color(theme.colors.border)
-                            .child(
-                                div()
-                                    .text_size(px(14.0))
-                                    .font_weight(gpui::FontWeight::SEMIBOLD)
-                                    .text_color(theme.colors.text_primary)
-                                    .child("Import Request"),
-                            )
-                            .child(
-                                div()
-                                    .id("close-import-modal")
-                                    .size(px(28.0))
-                                    .flex()
-                                    .items_center()
-                                    .justify_center()
-                                    .text_size(px(14.0))
-                                    .text_color(theme.colors.text_muted)
-                                    .cursor_pointer()
-                                    .hover(|s| s.bg(theme.colors.bg_tertiary))
-                                    .on_click(cx.listener(|this, _, _, cx| {
-                                        this.close_import_modal(cx);
-                                    }))
-                                    .child(icon(ICON_CLOSE, ICON_SM, theme.colors.text_muted)),
-                            ),
+                        dialog_header(
+                            "Import Request",
+                            icon_btn("close-import-modal", ICON_CLOSE, cx)
+                                .tooltip(tooltip_text("Close"))
+                                .on_click(cx.listener(|this, _, _, cx| {
+                                    this.close_import_modal(cx);
+                                })),
+                            cx,
+                        )
+                        .h(px(48.0))
+                        .px(px(16.0))
+                        .py_0(),
                     )
-                    // Content
                     .child(
                         div()
                             .p(px(16.0))
@@ -86,38 +50,27 @@ impl<E: WebSocketExecutor> RequestPanel<E> {
                             .gap(px(12.0))
                             .child(
                                 div()
-                                    .w_full()
                                     .flex()
                                     .items_center()
                                     .justify_between()
                                     .child(
                                         div()
-                                            .text_size(px(12.0))
-                                            .text_color(theme.colors.text_secondary)
+                                            .text_size(px(text::BODY))
+                                            .text_color(c.text_secondary)
                                             .child("Paste cURL command or Postman collection:"),
                                     )
                                     .child(
-                                        div()
-                                            .id("browse-import")
+                                        button("browse-import", ButtonKind::Ghost, cx)
+                                            .h(px(26.0))
                                             .px(px(10.0))
-                                            .py(px(5.0))
-                                            .text_size(px(11.0))
-                                            .text_color(theme.colors.text_secondary)
-                                            .cursor_pointer()
-                                            .border_1()
-                                            .border_color(theme.colors.border)
-                                            .flex()
-                                            .items_center()
                                             .gap(px(5.0))
-                                            .hover(|s| s.bg(theme.colors.bg_tertiary))
+                                            .text_size(px(text::META))
+                                            .border_1()
+                                            .border_color(c.border_control)
                                             .on_click(cx.listener(|this, _, window, cx| {
                                                 this.browse_import_file(window, cx);
                                             }))
-                                            .child(icon(
-                                                ICON_FOLDER,
-                                                ICON_MD,
-                                                theme.colors.text_secondary,
-                                            ))
+                                            .child(icon(ICON_FOLDER, ICON_SM, c.text_secondary))
                                             .child("Browse..."),
                                     ),
                             )
@@ -126,65 +79,45 @@ impl<E: WebSocketExecutor> RequestPanel<E> {
                                     .id("import-editor-wrap")
                                     .w_full()
                                     .h(px(220.0))
-                                    .border_1()
-                                    .border_color(theme.colors.border)
                                     .overflow_hidden()
+                                    // The input draws its border, accent while focused.
                                     .child(
-                                        code_input(&self.import_editor).appearance(false).h_full(),
+                                        code_input(&self.import_editor).h_full().bg(c.bg_primary),
                                     ),
                             )
-                            .when(import_error.is_some(), |el| {
+                            .when_some(import_error, |el, error| {
                                 el.child(
                                     div()
                                         .px(px(10.0))
                                         .py(px(8.0))
-                                        .bg(theme.colors.status_client_error.opacity(0.1))
+                                        .bg(c.error.opacity(0.1))
                                         .border_1()
-                                        .border_color(theme.colors.status_client_error.opacity(0.3))
-                                        .text_size(px(12.0))
-                                        .text_color(theme.colors.status_client_error)
-                                        .child(import_error.unwrap_or_default()),
+                                        .border_color(c.error.opacity(0.3))
+                                        .text_size(px(text::BODY))
+                                        .text_color(c.error)
+                                        .child(error),
                                 )
                             }),
                     )
-                    // Footer
                     .child(
-                        div()
+                        dialog_footer(cx)
                             .h(px(56.0))
                             .px(px(16.0))
-                            .flex()
-                            .items_center()
-                            .justify_end()
-                            .gap(px(8.0))
-                            .border_t_1()
-                            .border_color(theme.colors.border)
+                            .py_0()
                             .child(
-                                div()
-                                    .id("clear-import")
+                                button("clear-import", ButtonKind::Secondary, cx)
+                                    .h(px(sizes::INPUT_MD))
                                     .px(px(14.0))
-                                    .py(px(8.0))
-                                    .text_size(px(12.0))
-                                    .text_color(theme.colors.text_secondary)
-                                    .cursor_pointer()
-                                    .border_1()
-                                    .border_color(theme.colors.border)
-                                    .hover(|s| s.bg(theme.colors.bg_tertiary))
+                                    .bg(gpui::transparent_black())
                                     .on_click(cx.listener(|this, _, window, cx| {
                                         this.set_import_text(String::new(), window, cx);
                                     }))
                                     .child("Clear"),
                             )
                             .child(
-                                div()
-                                    .id("execute-import")
+                                button("execute-import", ButtonKind::Primary, cx)
+                                    .h(px(sizes::INPUT_MD))
                                     .px(px(14.0))
-                                    .py(px(8.0))
-                                    .text_size(px(12.0))
-                                    .font_weight(gpui::FontWeight::SEMIBOLD)
-                                    .text_color(theme.colors.bg_primary)
-                                    .bg(theme.colors.accent)
-                                    .cursor_pointer()
-                                    .hover(|s| s.bg(theme.colors.accent_hover))
                                     .on_click(cx.listener(|this, _, _, cx| {
                                         this.execute_import(cx);
                                     }))

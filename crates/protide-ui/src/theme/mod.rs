@@ -1,19 +1,14 @@
-//! Theme configuration - follows system preference
+//! Theme configuration, following the system preference.
 //!
-//! This module provides a comprehensive design token system including:
-//! - Colors (semantic and contextual)
-//! - Typography (sizes, weights, line heights)
-//! - Spacing (8pt grid system)
-//! - Component dimensions
-//! - Border radius scale
-//! - Opacity levels
-//! - Focus indicators
+//! Design tokens: colours (`Colors`), component dimensions (`sizes`), spacing
+//! (`space`) and the type scale (`text`). Corners are square everywhere, so
+//! there is no radius scale.
 
 mod colors;
 mod tokens;
 
 pub use colors::Colors;
-pub use tokens::{BorderRadius, ComponentSizes, Opacity, Spacing, Typography, sizes};
+pub use tokens::{ComponentSizes, DISABLED_OPACITY, sizes, space, text};
 
 use gpui::{App, Hsla};
 
@@ -76,13 +71,7 @@ pub struct Theme {
     pub colors: Colors,
     pub is_dark: bool,
     pub mode: ThemeMode,
-
-    // Design tokens
-    pub spacing: Spacing,
-    pub typography: Typography,
     pub sizes: ComponentSizes,
-    pub radius: BorderRadius,
-    pub opacity: Opacity,
 }
 
 impl Theme {
@@ -91,11 +80,7 @@ impl Theme {
             colors: Colors::dark(),
             is_dark: true,
             mode: ThemeMode::System,
-            spacing: Spacing::new(),
-            typography: Typography::new(),
             sizes: ComponentSizes::new(),
-            radius: BorderRadius::new(),
-            opacity: Opacity::new(),
         }
     }
 
@@ -104,11 +89,7 @@ impl Theme {
             colors: Colors::light(),
             is_dark: false,
             mode: ThemeMode::System,
-            spacing: Spacing::new(),
-            typography: Typography::new(),
             sizes: ComponentSizes::new(),
-            radius: BorderRadius::new(),
-            opacity: Opacity::new(),
         }
     }
 
@@ -157,8 +138,9 @@ fn theme_for_appearance(appearance: gpui::WindowAppearance, mode: ThemeMode) -> 
 }
 
 /// Install `theme` as the global and bring gpui-component's theme (which
-/// draws every `Input`, including the code editors' active line) to the same
-/// light/dark mode, otherwise a light Protide renders dark editor chrome.
+/// draws every `Input`, `Button`, dialog and popover, including the code
+/// editors' active line) to the same light/dark mode and palette, otherwise a
+/// light Protide renders dark editor chrome.
 fn install(theme: Theme, cx: &mut App) {
     let mode = if theme.is_dark {
         gpui_component::ThemeMode::Dark
@@ -167,13 +149,49 @@ fn install(theme: Theme, cx: &mut App) {
     };
     gpui_component::Theme::change(mode, None, cx);
     let t = gpui_component::Theme::global_mut(cx);
-    t.radius = gpui::px(2.0);
-    t.radius_lg = gpui::px(4.0);
-    t.window_border = gpui::transparent_black();
-    t.colors.ring = theme.colors.focus_ring;
-    t.colors.foreground = theme.colors.text_primary;
-    t.colors.muted_foreground = theme.colors.text_secondary;
+    t.radius = gpui::px(0.0);
+    t.radius_lg = gpui::px(0.0);
+    t.shadow = false;
     t.mono_font_family = MONO_FONT.into();
+    let c = &theme.colors;
+    let k = &mut t.colors;
+    k.window_border = gpui::transparent_black();
+    k.ring = c.focus_ring;
+    k.foreground = c.text_primary;
+    k.muted_foreground = c.text_secondary;
+    // Dialogs draw on `background`; the main window paints its own.
+    k.background = c.bg_elevated;
+    k.popover = c.bg_elevated;
+    k.popover_foreground = c.text_primary;
+    k.border = c.border_control;
+    k.input = c.border_control;
+    k.overlay = c.overlay;
+    // Menu and list items highlight with `accent`.
+    k.accent = c.menu_hover;
+    k.accent_foreground = c.text_primary;
+    (k.primary, k.button_primary) = (c.accent, c.accent);
+    (k.primary_hover, k.button_primary_hover) = (c.accent_hover, c.accent_hover);
+    (k.primary_active, k.button_primary_active) = (c.accent_hover, c.accent_hover);
+    (k.primary_foreground, k.button_primary_foreground) = (c.text_on_accent, c.text_on_accent);
+    let danger_hover = c.error.opacity(0.85);
+    (k.danger, k.button_danger) = (c.error, c.error);
+    (k.danger_hover, k.button_danger_hover) = (danger_hover, danger_hover);
+    (k.danger_active, k.button_danger_active) = (danger_hover, danger_hover);
+    (k.danger_foreground, k.button_danger_foreground) = (c.text_on_accent, c.text_on_accent);
+    (k.secondary, k.button_secondary, k.button) = (c.bg_elevated, c.bg_elevated, c.bg_elevated);
+    let (hover, fg) = (c.menu_hover, c.text_primary);
+    (k.secondary_hover, k.button_secondary_hover, k.button_hover) = (hover, hover, hover);
+    (
+        k.secondary_active,
+        k.button_secondary_active,
+        k.button_active,
+    ) = (hover, hover, hover);
+    (
+        k.secondary_foreground,
+        k.button_secondary_foreground,
+        k.button_foreground,
+    ) = (fg, fg, fg);
+    t.tokens = gpui_component::ThemeTokens::from(&t.colors);
     cx.set_global(theme);
 }
 
@@ -355,6 +373,23 @@ mod tests {
                     want_dark,
                     "active line {active_line:?}"
                 );
+            }
+        });
+    }
+
+    #[gpui::test]
+    fn gpui_component_draws_square_corners_in_the_protide_palette(cx: &mut gpui::TestAppContext) {
+        cx.update(|cx| {
+            gpui_component::init(cx);
+            for theme in [Theme::dark(), Theme::light()] {
+                let c = theme.colors.clone();
+                install(theme, cx);
+                let component = gpui_component::Theme::global(cx);
+                assert_eq!(component.radius, gpui::px(0.0));
+                assert_eq!(component.radius_lg, gpui::px(0.0));
+                assert_eq!(component.button_primary, c.accent);
+                assert_eq!(component.button_primary_foreground, c.text_on_accent);
+                assert_eq!(component.background, c.bg_elevated);
             }
         });
     }

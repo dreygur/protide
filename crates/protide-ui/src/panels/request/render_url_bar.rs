@@ -1,282 +1,163 @@
-//! URL bar rendering for RequestPanel
+//! The URL row: mode and method selects, the URL field, Send, Save and the
+//! "..." More menu. The window draws it above the request and response.
 
 use gpui::{
-    Context, IntoElement, KeyDownEvent, MouseDownEvent, MouseMoveEvent, MouseUpEvent,
-    ParentElement, Styled, Window, canvas, div, prelude::*, px,
+    AnyElement, Context, FontWeight, IntoElement, KeyDownEvent, MouseButton, MouseDownEvent,
+    MouseMoveEvent, MouseUpEvent, ParentElement, Styled, Window, canvas, div, prelude::*, px,
 };
 
-use super::super::request_types::{RequestMode, SioConnectionState, WsConnectionState};
+use super::super::request_types::RequestMode;
 use super::RequestPanel;
-use super::render_url_bar_actions::COMPACT_BAR_W;
 use super::url_metrics::URL_INPUT_PADDING;
-use crate::components::icons::{ICON_CHEVRON_DOWN, ICON_CHEVRON_UP, ICON_SM, icon};
-use crate::theme;
+use crate::components::ui_kit::{field, select_trigger};
+use crate::theme::{self, MONO_FONT, sizes, space};
 use protide_core::execution::ws::WebSocketExecutor;
 
+/// Gap between a select and the menu it opens.
+pub(super) const MENU_GAP: f32 = 4.0;
+
+/// The label the mode select shows for `mode`.
+pub(super) fn mode_label(mode: RequestMode) -> &'static str {
+    match mode {
+        RequestMode::Http => "HTTP",
+        RequestMode::GraphQL => "GraphQL",
+        RequestMode::WebSocket => "WebSocket",
+        RequestMode::Grpc => "gRPC",
+        RequestMode::Trpc => "tRPC",
+        RequestMode::SocketIo => "Socket.IO",
+    }
+}
+
 impl<E: WebSocketExecutor> RequestPanel<E> {
-    pub(super) fn render_url_bar(
+    /// The 56px URL row (contract C1). Its menus are anchored to their
+    /// buttons and close on Escape or on any mouse down outside them.
+    pub fn render_url_row(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+        div()
+            .id("url-row")
+            .flex_none()
+            .w_full()
+            .h(px(sizes::URL_BAR))
+            .px(px(space::XL))
+            .flex()
+            .items_center()
+            .gap(px(space::MD))
+            .bg(theme::current(cx).colors.bg_primary)
+            .child(self.render_mode_select(window, cx))
+            .when(self.request_mode == RequestMode::Http, |el| {
+                el.child(self.render_method_select(window, cx))
+            })
+            .child(self.render_url_field(window, cx))
+            .child(self.render_send_button(cx))
+            .child(self.render_save_button(cx))
+            .child(self.render_more_button(window, cx))
+            .into_any_element()
+    }
+
+    fn render_mode_select(&mut self, window: &Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let open = self.mode_dropdown_open;
+        let width = match self.request_mode {
+            RequestMode::WebSocket | RequestMode::SocketIo => 120.0,
+            _ => 104.0,
+        };
+        div()
+            .relative()
+            .flex_none()
+            .child(
+                select_trigger("mode-selector", mode_label(self.request_mode), open, cx)
+                    .debug_selector(|| "mode-selector".to_string())
+                    .w(px(width))
+                    .h(px(sizes::INPUT_MD))
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.close_url_menus();
+                        this.mode_dropdown_open = true;
+                        cx.notify();
+                    })),
+            )
+            .when(open, |el| el.children(self.render_mode_menu(window, cx)))
+    }
+
+    fn render_method_select(
         &mut self,
         window: &Window,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
-        let theme = theme::current(cx);
-        let method = self.method.clone();
-        let method_color = theme.method_color(method.as_str());
-        let is_url_focused = self.url_focus.is_focused(window);
-
+        let open = self.method_dropdown_open;
+        let color = theme::current(cx).method_color(self.method.as_str());
+        let label = div()
+            .font_family(MONO_FONT)
+            .font_weight(FontWeight::SEMIBOLD)
+            .text_color(color)
+            .overflow_hidden()
+            .child(self.method.as_str().to_string());
         div()
             .relative()
-            .w_full()
-            .h(px(64.0))
-            .flex()
-            .items_center()
-            .gap(px(12.0))
-            .px(px(20.0))
-            .bg(theme.colors.bg_primary)
-            .border_b_1()
-            .border_color(theme.colors.border.opacity(0.5))
-            // Compact mode selector dropdown
+            .flex_none()
             .child(
-                div()
-                    .id("mode-selector")
-                    .debug_selector(|| "mode-selector".to_string())
-                    .w(px(110.0))
-                    .h(px(32.0))
-                    .px(px(12.0))
-                    .flex()
-                    .items_center()
-                    .justify_between()
-                    .gap(px(8.0))
-                    .bg(theme.colors.bg_secondary)
-                    .border_1()
-                    .border_color(if self.mode_dropdown_open {
-                        theme.colors.accent
-                    } else {
-                        theme.colors.border
-                    })
-                    .cursor_pointer()
-                    .when(!self.mode_dropdown_open, |s| {
-                        s.hover(|s| s.border_color(theme.colors.border_focused))
-                    })
+                select_trigger("method-selector", label, open, cx)
+                    .debug_selector(|| "method-selector".to_string())
+                    .min_w(px(92.0))
+                    .h(px(sizes::INPUT_MD))
                     .on_click(cx.listener(|this, _, _, cx| {
-                        this.mode_dropdown_open = !this.mode_dropdown_open;
+                        this.close_url_menus();
+                        this.method_dropdown_open = true;
                         cx.notify();
-                    }))
-                    .child(
-                        div()
-                            .text_size(px(13.0))
-                            .font_weight(gpui::FontWeight::MEDIUM)
-                            .text_color(theme.colors.text_primary)
-                            .child(match self.request_mode {
-                                RequestMode::Http => "HTTP",
-                                RequestMode::GraphQL => "GraphQL",
-                                RequestMode::WebSocket => "WebSocket",
-                                RequestMode::Grpc => "gRPC",
-                                RequestMode::Trpc => "tRPC",
-                                RequestMode::SocketIo => "Socket.IO",
-                            }),
-                    )
-                    .child(div().flex().items_center().child(icon(
-                        if self.mode_dropdown_open {
-                            ICON_CHEVRON_UP
-                        } else {
-                            ICON_CHEVRON_DOWN
-                        },
-                        ICON_SM,
-                        if self.mode_dropdown_open {
-                            theme.colors.accent
-                        } else {
-                            theme.colors.text_muted
-                        },
-                    ))),
+                    })),
             )
-            // Method selector button (dropdown rendered separately as overlay) - only show for HTTP mode
-            .when(self.request_mode == RequestMode::Http, |el| {
-                el.child(
-                    div()
-                        .id("method-selector")
-                        .min_w(px(100.0))
-                        .h(px(32.0))
-                        .px(px(12.0))
-                        .bg(method_color.opacity(0.1))
-                        .border_1()
-                        .border_color(method_color.opacity(0.2))
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .gap(px(4.0))
-                        .text_size(px(12.0))
-                        .font_weight(gpui::FontWeight::BOLD)
-                        .text_color(method_color)
-                        .cursor_pointer()
-                        .hover(|s| s.bg(method_color.opacity(0.15)))
-                        .on_click(cx.listener(|this, _, _, cx| {
-                            this.skip_blur = true;
-                            this.toggle_method_dropdown(cx);
-                        }))
-                        .child(method.as_str().to_string())
-                        .child(div().flex().items_center().child(icon(
-                            ICON_CHEVRON_DOWN,
-                            ICON_SM,
-                            method_color.opacity(0.7),
-                        ))),
-                )
-            })
-            // URL input with selection support
-            .child(
-                div()
-                    .id("url-input")
-                    .debug_selector(|| "url-input".to_string())
-                    .flex_1()
-                    .min_w(px(0.0))
-                    .h(px(32.0))
-                    .px(px(URL_INPUT_PADDING))
-                    .flex()
-                    .items_center()
-                    .overflow_hidden()
-                    .border_1()
-                    .when(is_url_focused, |el| {
-                        el.border_color(theme.colors.accent)
-                            .bg(theme.colors.bg_primary)
-                    })
-                    .when(!is_url_focused, |el| {
-                        el.border_color(theme.colors.border)
-                            .bg(theme.colors.bg_tertiary)
-                    })
-                    .cursor_text()
-                    .track_focus(&self.url_focus)
-                    .on_mouse_down(
-                        gpui::MouseButton::Left,
-                        cx.listener(|this, event: &MouseDownEvent, window, cx| {
-                            this.skip_blur = true;
-                            this.focus_url(window, cx);
-                            this.handle_url_mouse_down(event, cx);
-                        }),
-                    )
-                    .on_mouse_move(cx.listener(|this, event: &MouseMoveEvent, _, cx| {
-                        this.handle_url_mouse_move(event, cx);
-                    }))
-                    .on_mouse_up(
-                        gpui::MouseButton::Left,
-                        cx.listener(|this, event: &MouseUpEvent, _, cx| {
-                            this.handle_url_mouse_up(event, cx);
-                        }),
-                    )
-                    .on_mouse_up_out(
-                        gpui::MouseButton::Left,
-                        cx.listener(|this, event: &MouseUpEvent, _, cx| {
-                            this.handle_url_mouse_up(event, cx);
-                        }),
-                    )
-                    .on_key_down(cx.listener(|this, event: &KeyDownEvent, _, cx| {
-                        this.handle_url_key(event, cx);
-                    }))
-                    // Capture this div's bounds so url_input_left = text content start in window coords
-                    .child({
-                        let entity = cx.entity();
-                        canvas(
-                            move |bounds, _, cx| {
-                                entity.update(cx, |this, _| {
-                                    this.url_input_left =
-                                        f32::from(bounds.origin.x) + URL_INPUT_PADDING;
-                                    this.url_input_width = f32::from(bounds.size.width);
-                                    // Record what this frame actually painted, so a
-                                    // click against it maps to the right character.
-                                    this.url_render_scroll =
-                                        this.effective_url_scroll(is_url_focused);
-                                });
-                            },
-                            |_, _, _, _| {},
-                        )
-                        .absolute()
-                        .top_0()
-                        .left_0()
-                        .size_full()
-                    })
-                    .child(self.render_url_text(is_url_focused, cx)),
-            )
-            // Send button
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap(px(8.0))
-                    .child({
-                        let is_loading = self.loading;
-                        let ws_connecting = self.request_mode == RequestMode::WebSocket
-                            && matches!(self.ws_state, WsConnectionState::Connecting);
-                        let sio_connecting = self.request_mode == RequestMode::SocketIo
-                            && matches!(self.sio_state, SioConnectionState::Connecting);
-                        let is_blocked = is_loading || ws_connecting || sio_connecting;
+            .when(open, |el| el.children(self.render_method_menu(window, cx)))
+    }
 
-                        let (send_label, btn_bg) = match self.request_mode {
-                            RequestMode::WebSocket => match self.ws_state {
-                                WsConnectionState::Connected => {
-                                    ("Disconnect", theme.colors.method_delete)
-                                }
-                                WsConnectionState::Connecting => {
-                                    ("Connecting...", theme.colors.text_muted)
-                                }
-                                _ => ("Connect", theme.colors.accent),
-                            },
-                            RequestMode::SocketIo => match self.sio_state {
-                                SioConnectionState::Connected => {
-                                    ("Disconnect", theme.colors.method_delete)
-                                }
-                                SioConnectionState::Connecting => {
-                                    ("Connecting...", theme.colors.text_muted)
-                                }
-                                _ => ("Connect", theme.colors.accent),
-                            },
-                            _ => ("Send", theme.colors.accent),
-                        };
-                        div()
-                            .id("send-button")
-                            .h(px(32.0))
-                            .px(px(16.0))
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .cursor_pointer()
-                            .bg(btn_bg.opacity(if is_blocked { 0.5 } else { 1.0 }))
-                            .text_color(theme.colors.bg_primary)
-                            .text_size(px(12.0))
-                            .font_weight(gpui::FontWeight::SEMIBOLD)
-                            .when(!is_blocked, |el| el.hover(|s| s.opacity(0.85)))
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                if this.loading {
-                                    return;
-                                }
-                                match this.request_mode {
-                                    RequestMode::WebSocket
-                                        if this.ws_state == WsConnectionState::Connected =>
-                                    {
-                                        this.disconnect_websocket(cx)
-                                    }
-                                    RequestMode::SocketIo
-                                        if this.sio_state == SioConnectionState::Connected =>
-                                    {
-                                        this.disconnect_socketio(cx)
-                                    }
-                                    _ => this.send_or_connect(cx),
-                                }
-                            }))
-                            .child(send_label)
-                    })
-                    .child(self.render_url_bar_actions(cx)),
+    fn render_url_field(&self, window: &Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let c = theme::current(cx).colors;
+        let is_url_focused = self.url_focus.is_focused(window);
+        field(is_url_focused, cx)
+            .id("url-input")
+            .debug_selector(|| "url-input".to_string())
+            .flex_1()
+            .min_w(px(0.0))
+            .h(px(sizes::INPUT_MD))
+            .px(px(URL_INPUT_PADDING))
+            .overflow_hidden()
+            .when(is_url_focused, |el| el.bg(c.bg_primary))
+            .cursor_text()
+            .track_focus(&self.url_focus)
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(|this, event: &MouseDownEvent, window, cx| {
+                    this.skip_blur = true;
+                    this.focus_url(window, cx);
+                    this.handle_url_mouse_down(event, cx);
+                }),
             )
-            // The whole bar's width, which the collapse does not change, so
-            // the decision cannot flip back and forth between frames.
+            .on_mouse_move(cx.listener(|this, event: &MouseMoveEvent, _, cx| {
+                this.handle_url_mouse_move(event, cx);
+            }))
+            .on_mouse_up(
+                MouseButton::Left,
+                cx.listener(|this, event: &MouseUpEvent, _, cx| {
+                    this.handle_url_mouse_up(event, cx);
+                }),
+            )
+            .on_mouse_up_out(
+                MouseButton::Left,
+                cx.listener(|this, event: &MouseUpEvent, _, cx| {
+                    this.handle_url_mouse_up(event, cx);
+                }),
+            )
+            .on_key_down(cx.listener(|this, event: &KeyDownEvent, _, cx| {
+                this.handle_url_key(event, cx);
+            }))
+            // Records this field's bounds, so `url_input_left` is where the
+            // text starts in window coordinates.
             .child({
                 let entity = cx.entity();
                 canvas(
                     move |bounds, _, cx| {
-                        entity.update(cx, |this, cx| {
-                            let compact = f32::from(bounds.size.width) < COMPACT_BAR_W;
-                            if compact != this.url_bar_compact {
-                                this.url_bar_compact = compact;
-                                cx.notify();
-                            }
+                        entity.update(cx, |this, _| {
+                            this.url_input_left = f32::from(bounds.origin.x) + URL_INPUT_PADDING;
+                            this.url_input_width = f32::from(bounds.size.width);
+                            // Record what this frame actually painted, so a
+                            // click against it maps to the right character.
+                            this.url_render_scroll = this.effective_url_scroll(is_url_focused);
                         });
                     },
                     |_, _, _, _| {},
@@ -286,5 +167,6 @@ impl<E: WebSocketExecutor> RequestPanel<E> {
                 .left_0()
                 .size_full()
             })
+            .child(self.render_url_text(is_url_focused, cx))
     }
 }

@@ -1,68 +1,75 @@
-use gpui::{ParentElement, SharedString, Styled, div, prelude::*, px};
+use gpui::{FontWeight, ParentElement, SharedString, Styled, div, prelude::*, px};
 
-use crate::components::icons::{ICON_TEAM, icon};
-use crate::theme;
+use crate::components::icons::{ICON_SM, ICON_TEAM, icon};
+use crate::components::ui_kit::status_dot;
+use crate::theme::{self, MONO_FONT, text};
 
 use super::presence::PresenceManager;
+
+/// Height of a title bar avatar and of the name badge.
+const AVATAR: f32 = 22.0;
 
 impl PresenceManager {
     /// Render the presence bar: peer avatars + pairing code badge.
     /// Used in the title bar area of main_window.
     pub fn render_presence_bar(&self, theme: &theme::Theme) -> gpui::AnyElement {
-        let enabled = self.enabled;
+        let c = &theme.colors;
         let count = self.peers.len();
 
         div()
+            .h_full()
+            .px(px(12.0))
             .flex()
             .items_center()
-            .gap(px(4.0))
-            .mr(px(6.0))
+            .gap(px(8.0))
             // Network status indicator
-            .child(div().size(px(6.0)).rounded_full().bg(if enabled {
-                theme.colors.sync_active
-            } else {
-                theme.colors.text_muted
-            }))
-            // Peer avatar circles
-            .children(self.peers.iter().take(3).map(|peer| {
-                let initials = peer.initials();
-                div()
-                    .size(px(20.0))
-                    .rounded_full()
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .bg(theme.colors.team_accent.opacity(0.2))
-                    .border_1()
-                    .border_color(theme.colors.team_accent.opacity(0.4))
-                    .child(
+            .child(status_dot(
+                6.0,
+                if self.enabled {
+                    c.sync_active
+                } else {
+                    c.text_muted
+                },
+                true,
+            ))
+            // Peer avatars, alternating the two avatar colours
+            .when(count > 0, |el| {
+                el.child(div().flex().gap(px(2.0)).children(
+                    self.peers.iter().take(3).enumerate().map(|(i, peer)| {
+                        let (bg, fg) = if i % 2 == 0 {
+                            (c.avatar_a_bg, c.avatar_a_fg)
+                        } else {
+                            (c.avatar_b_bg, c.avatar_b_fg)
+                        };
                         div()
-                            .text_size(px(8.0))
-                            .font_weight(gpui::FontWeight::BOLD)
-                            .text_color(theme.colors.team_accent)
-                            .child(initials),
-                    )
-            }))
+                            .size(px(AVATAR))
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .bg(bg)
+                            .text_size(px(text::META))
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_color(fg)
+                            .child(peer.initials())
+                    }),
+                ))
+            })
             // "+N more" badge if more than 3 peers
             .when(count > 3, |el| {
                 el.child(
                     div()
+                        .h(px(20.0))
                         .px(px(4.0))
-                        .h(px(18.0))
                         .flex()
                         .items_center()
-                        .bg(theme.colors.bg_elevated)
+                        .bg(c.bg_chip)
                         .border_1()
-                        .border_color(theme.colors.border)
-                        .child(
-                            div()
-                                .text_size(px(9.0))
-                                .text_color(theme.colors.text_secondary)
-                                .child(format!("+{}", count - 3)),
-                        ),
+                        .border_color(c.border_control)
+                        .text_size(px(text::HINT))
+                        .text_color(c.text_soft)
+                        .child(format!("+{}", count - 3)),
                 )
             })
-            // Name badge (clickable)
             .child(self.render_name_badge(theme))
             .into_any_element()
     }
@@ -70,37 +77,35 @@ impl PresenceManager {
     /// Render this node's name badge. The pairing code is a secret, so it
     /// only appears inside the pairing flyout.
     pub(super) fn render_name_badge(&self, theme: &theme::Theme) -> gpui::AnyElement {
+        let c = &theme.colors;
+        let accent = c.team_accent;
         let name = self.display_name.clone();
         let has_name = !name.is_empty();
 
         div()
+            .h(px(AVATAR))
             .px(px(6.0))
-            .h(px(20.0))
             .flex()
             .items_center()
             .gap(px(4.0))
-            .bg(if self.show_pairing {
-                theme.colors.team_accent.opacity(0.15)
-            } else {
-                theme.colors.bg_elevated
-            })
             .border_1()
-            .border_color(if self.show_pairing {
-                theme.colors.team_accent
-            } else {
-                theme.colors.team_accent.opacity(0.35)
+            .when(self.show_pairing, |el| {
+                el.bg(accent.opacity(0.15)).border_color(accent)
             })
-            .hover(|s| s.border_color(theme.colors.team_accent))
-            .child(icon(ICON_TEAM, 10.0, theme.colors.team_accent))
+            .when(!self.show_pairing, |el| {
+                el.bg(c.bg_chip).border_color(accent.opacity(0.35))
+            })
+            .hover(|s| s.border_color(accent))
+            .child(icon(ICON_TEAM, ICON_SM, accent))
             .child(
                 div()
-                    .text_size(px(9.0))
-                    .font_weight(gpui::FontWeight::SEMIBOLD)
-                    .font_family("JetBrains Mono")
-                    .text_color(if has_name {
-                        theme.colors.team_accent
+                    .font_family(MONO_FONT)
+                    .text_size(px(text::META))
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .text_color(if has_name && self.enabled {
+                        accent
                     } else {
-                        theme.colors.text_muted
+                        c.text_muted
                     })
                     .child(if !self.enabled {
                         SharedString::from("OFF")

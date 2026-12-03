@@ -1,65 +1,169 @@
 use super::*;
 use crate::components::selection::selection_root;
+use crate::components::ui_kit::{alert_shell, begin_popup_frame, resize_handle};
+use crate::panels::collapsed_response_strip;
+use crate::theme::sizes;
 use gpui::{
-    App, Context, IntoElement, MouseButton, ParentElement, Render, Styled, Window, deferred, div,
-    prelude::*, px,
+    AnyElement, App, Axis, Context, IntoElement, MouseButton, ParentElement, Render, Styled,
+    Window, canvas, div, prelude::*, px, relative,
 };
 use gpui_component::WindowExt;
 
+/// The request mode whose response panel starts folded.
+const FOLDED_RESPONSE_MODE: &str = "tRPC";
+
+/// The narrowest the request pane gets beside the response: its widest tab
+/// strip (HTTP with counts) still fits, so no tab is cut off when a wide aside
+/// such as the API Explorer leaves less room.
+const REQUEST_MIN_W: f32 = 480.0;
+
+impl MainWindow {
+    /// Open the alert queued by `show_modal` or `show_confirm_delete`.
+    fn open_pending_alert(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some((title, msg, is_confirm)) = self.pending_alert.take() else {
+            return;
+        };
+        if !is_confirm {
+            window.open_alert_dialog(cx, move |alert, _, cx| {
+                alert_shell(alert, title.clone(), msg.clone(), cx)
+            });
+            return;
+        }
+        let Some(path) = self.pending_delete.take() else {
+            return;
+        };
+        let explorer = self.explorer.downgrade();
+        window.open_alert_dialog(cx, move |alert, _, cx| {
+            let (explorer, path) = (explorer.clone(), path.clone());
+            alert_shell(alert, title.clone(), msg.clone(), cx)
+                .confirm()
+                .on_ok(move |_, _, cx| {
+                    explorer
+                        .update(cx, |panel, cx| panel.execute_delete(path.clone(), cx))
+                        .ok();
+                    true
+                })
+        });
+    }
+
+    /// The URL row over the request and response, side by side, and the dock.
+    fn render_workspace(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+        let request = self.request_panel.read(cx);
+        let show_response = request.shows_response_panel();
+        let mode = request.mode_label();
+        if mode != self.shown_mode {
+            self.shown_mode = mode;
+            self.response_collapsed = mode == FOLDED_RESPONSE_MODE;
+        }
+        let url_row = self
+            .request_panel
+            .update(cx, |p, cx| p.render_url_row(window, cx));
+        let split = show_response && !self.response_collapsed;
+        let entity = cx.entity().downgrade();
+        let measure = canvas(
+            move |bounds, _, cx| {
+                entity
+                    .update(cx, |this, _| {
+                        this.split_width = f32::from(bounds.size.width)
+                    })
+                    .ok();
+            },
+            |_, _, _, _| {},
+        )
+        .absolute()
+        .size_full();
+
+        let request = div()
+            .h_full()
+            .min_w_0()
+            .overflow_hidden()
+            .when(split, |el| {
+                el.flex_none()
+                    .w(relative(self.request_ratio))
+                    .min_w(px(REQUEST_MIN_W))
+            })
+            .when(!split, |el| el.flex_1())
+            .child(self.request_panel.clone());
+        let response: Vec<AnyElement> = match (show_response, self.response_collapsed) {
+            (false, _) => vec![],
+            (true, true) => {
+                let this = cx.entity().downgrade();
+                let expand = move |_: &gpui::ClickEvent, _: &mut Window, cx: &mut App| {
+                    this.update(cx, |this, cx| {
+                        this.response_collapsed = false;
+                        cx.notify();
+                    })
+                    .ok();
+                };
+                vec![collapsed_response_strip(expand, cx).into_any_element()]
+            }
+            (true, false) => {
+                let ratio = self.request_ratio;
+                vec![
+                    self.split_handle(
+                        "response-resize-handle",
+                        Axis::Horizontal,
+                        self.drag_response.is_some(),
+                        move |this, event| {
+                            this.drag_response = Some((f32::from(event.position.x), ratio))
+                        },
+                        cx,
+                    )
+                    .into_any_element(),
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .h_full()
+                        .overflow_hidden()
+                        .child(self.response_panel.clone())
+                        .into_any_element(),
+                ]
+            }
+        };
+        let dock = self.dock_open.then(|| self.render_dock(cx));
+
+        div()
+            .flex_1()
+            .min_w_0()
+            .h_full()
+            .flex()
+            .flex_col()
+            .child(url_row)
+            .child(
+                div()
+                    .relative()
+                    .flex_1()
+                    .min_h_0()
+                    .flex()
+                    .border_t_1()
+                    .border_color(theme::current(cx).colors.border)
+                    .child(measure)
+                    .child(request)
+                    .children(response),
+            )
+            .children(dock.into_iter().flatten())
+            .into_any_element()
+    }
+}
+
 impl Render for MainWindow {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        begin_popup_frame();
         self.open_discard_dialog(window, cx);
         self.open_trust_dialog(window, cx);
-        if let Some((title, msg, is_confirm)) = self.pending_alert.take() {
-            if is_confirm {
-                if let Some(path) = self.pending_delete.take() {
-                    let self_weak = cx.entity().downgrade();
-                    window.open_alert_dialog(cx, move |alert, _, _| {
-                        let sw = self_weak.clone();
-                        let p = path.clone();
-                        alert
-                            .confirm()
-                            .title(title.clone())
-                            .description(msg.clone())
-                            .on_ok(move |_, _, cx| {
-                                sw.update(cx, |win, cx| {
-                                    win.explorer.update(cx, |panel, cx| {
-                                        panel.execute_delete(p.clone(), cx)
-                                    });
-                                })
-                                .ok();
-                                true
-                            })
-                    });
-                }
-            } else {
-                window.open_alert_dialog(cx, move |alert, _, _| {
-                    alert.title(title.clone()).description(msg.clone())
-                });
-            }
-        }
+        self.open_pending_alert(window, cx);
         let theme = theme::current(cx);
-        let show_response = self.request_panel.read(cx).shows_response_panel();
         let show_codegen = self.request_panel.read(cx).codegen_content.is_some();
-        let import_modal: Option<gpui::AnyElement> =
-            if self.request_panel.read(cx).import_modal_open {
-                Some(
-                    self.request_panel
-                        .update(cx, |p, cx| p.render_import_modal(cx)),
-                )
-            } else {
-                None
-            };
-        let is_dragging = self.drag_sidebar.is_some()
-            || self.drag_response.is_some()
-            || self.drag_mock_server.is_some()
-            || self.drag_codegen.is_some()
-            || self.drag_console.is_some()
-            || self.drag_docs.is_some();
+        let import_modal: Option<AnyElement> =
+            self.request_panel.read(cx).import_modal_open.then(|| {
+                self.request_panel
+                    .update(cx, |p, cx| p.render_import_modal(cx))
+            });
         let is_col_drag = self.drag_sidebar.is_some()
-            || self.drag_mock_server.is_some()
-            || self.drag_codegen.is_some()
-            || self.drag_docs.is_some();
+            || self.drag_response.is_some()
+            || self.drag_codegen.is_some();
+        let is_dragging = is_col_drag || self.drag_dock.is_some();
+        let aside = (!self.sidebar_collapsed).then(|| self.render_aside(cx));
 
         div()
             .size_full()
@@ -72,243 +176,97 @@ impl Render for MainWindow {
                 this.request_panel.update(cx, |p, cx| p.save_request(cx));
             }))
             .on_action(cx.listener(|this, _: &ToggleSidebar, _, cx| this.toggle_sidebar(cx)))
-            .on_action(cx.listener(|this, _: &ToggleMockServer, _, cx| this.toggle_mock_server(cx)))
-            .on_action(cx.listener(|this, _: &ToggleConsole, _, cx| this.toggle_console(cx)))
-            .on_action(cx.listener(|this, _: &ToggleDocs, _, cx| this.toggle_docs(cx)))
-            .on_action(cx.listener(|this, _: &ShowHelp, _, cx| { this.close_all_overlays(); this.show_help = true; cx.notify(); }))
-            .on_action(cx.listener(|this, _: &ShowAbout, _, cx| { this.close_all_overlays(); this.show_about = true; cx.notify(); }))
+            .on_action(cx.listener(|this, _: &ToggleMockServer, _, cx| {
+                this.toggle_dock(DockTab::MockServer, cx)
+            }))
+            .on_action(
+                cx.listener(|this, _: &ToggleConsole, _, cx| {
+                    this.toggle_dock(DockTab::Console, cx)
+                }),
+            )
+            .on_action(cx.listener(|this, _: &ToggleDocs, _, cx| {
+                this.toggle_sidebar_view(SidebarView::ApiExplorer, cx)
+            }))
+            .on_action(cx.listener(|this, _: &ShowHelp, _, cx| {
+                this.close_all_overlays();
+                this.show_help = true;
+                cx.notify();
+            }))
+            .on_action(cx.listener(|this, _: &ShowAbout, _, cx| {
+                this.close_all_overlays();
+                this.show_about = true;
+                cx.notify();
+            }))
             .on_action(cx.listener(|this, _: &DismissOverlay, _, cx| this.dismiss_overlay(cx)))
-            .on_action(|_: &Quit, _, cx: &mut App| { cx.quit(); })
-            .child(selection_root(&self.selection, cx)
-            .size_full()
-            .flex()
-            .flex_col()
-            .bg(theme.colors.bg_primary)
-            .border_1()
-            .border_color(theme.colors.border)
-            .text_color(theme.colors.text_primary)
-            .child(self.render_title_bar(cx))
+            .on_action(|_: &Quit, _, cx: &mut App| cx.quit())
             .child(
-                div()
-                    .flex_1()
+                selection_root(&self.selection, cx)
+                    .size_full()
                     .flex()
-                    .overflow_hidden()
-                    .when(self.sidebar_collapsed, |el| el.child(self.render_collapsed_sidebar(cx)))
-                    .when(!self.sidebar_collapsed, |el| el.child(self.render_sidebar(cx)))
+                    .flex_col()
+                    .bg(theme.colors.bg_primary)
+                    .text_color(theme.colors.text_primary)
+                    .child(self.render_title_bar(window, cx))
                     .child(
                         div()
                             .flex_1()
+                            .min_h_0()
                             .flex()
-                            .flex_col()
                             .overflow_hidden()
-                            .child(
-                                div()
-                                    .flex()
-                                    .flex_col()
-                                    .w_full()
-                                    .overflow_hidden()
-                                    .when(show_response, |el| el.flex_shrink_0().min_h(px(150.0)).h(px(self.request_height)))
-                                    .when(!show_response, |el| el.flex_1())
-                                    .child(self.request_panel.clone()),
-                            )
-                            .when(show_response, |el| {
-                                let collapsed = self.response_collapsed;
-                                el
-                                    // 4-px resize handle — only while expanded
-                                    .when(!collapsed, |el| el.child(
-                                        div()
-                                            .id("response-resize-handle")
-                                            .w_full()
-                                            .h(px(4.0))
-                                            .flex_shrink_0()
-                                            .border_t_1()
-                                            .border_color(theme.colors.border)
-                                            .cursor_row_resize()
-                                            .hover(|s| s.bg(theme.colors.accent.opacity(0.25)))
-                                            .on_mouse_down(
-                                                MouseButton::Left,
-                                                cx.listener(|this, event: &gpui::MouseDownEvent, _, _| {
-                                                    this.drag_response = Some((f32::from(event.position.y), this.request_height));
-                                                }),
-                                            ),
-                                    ))
-                                    // Accordion strip: chevron + "Response" + live status
-                                    .child(self.render_response_strip(collapsed, cx))
-                                    // Response panel body
-                                    .when(!collapsed, |el| el.child(
-                                        div()
-                                            .flex_1()
-                                            .min_h(px(100.0))
-                                            .w_full()
-                                            .overflow_hidden()
-                                            .child(self.response_panel.clone()),
-                                    ))
-                            })
-                            .when(self.show_console, |el| {
+                            .child(self.render_rail(cx))
+                            .children(aside.into_iter().flatten())
+                            .child(self.render_workspace(window, cx))
+                            .when(show_codegen, |el| {
+                                // The panel draws its own left border.
                                 el.child(
-                                    div()
-                                        .id("console-resize-handle")
-                                        .w_full()
-                                        .h(px(4.0))
-                                        .flex_shrink_0()
-                                        .border_t_1()
-                                        .border_color(theme.colors.border)
-                                        .cursor_row_resize()
-                                        .hover(|s| s.bg(theme.colors.accent.opacity(0.25)))
-                                        .on_mouse_down(
-                                            MouseButton::Left,
-                                            cx.listener(|this, event: &gpui::MouseDownEvent, _, _| {
-                                                this.drag_console = Some((f32::from(event.position.y), this.console_height));
-                                            }),
-                                        ),
+                                    resize_handle(
+                                        "codegen-resize-handle",
+                                        Axis::Horizontal,
+                                        self.drag_codegen.is_some(),
+                                        cx,
+                                    )
+                                    .on_mouse_down(
+                                        MouseButton::Left,
+                                        cx.listener(|this, event: &gpui::MouseDownEvent, _, _| {
+                                            this.drag_codegen = Some((
+                                                f32::from(event.position.x),
+                                                this.codegen_panel_width,
+                                            ));
+                                        }),
+                                    ),
                                 )
-                                .child(
-                                    div()
-                                        .w_full()
-                                        .h(px(self.console_height))
-                                        .flex_shrink_0()
-                                        .overflow_hidden()
-                                        .child(self.console_panel.clone()),
-                                )
+                                .child(self.render_codegen_panel(cx))
+                            })
+                            .when(is_dragging, |el| {
+                                el.child(self.render_drag_overlay(is_col_drag, cx))
                             }),
                     )
-                    .when(self.show_mock_server, |el| {
+                    .child(self.render_status_bar(cx))
+                    // A click below the title bar closes the pairing flyout.
+                    .when(self.presence.show_pairing, |el| {
                         el.child(
-                            div()
-                                .id("mock-server-resize-handle")
-                                .w(px(4.0))
-                                .h_full()
-                                .flex_shrink_0()
-                                .border_r_1()
-                                .border_color(theme.colors.border)
-                                .cursor_col_resize()
-                                .hover(|s| s.bg(theme.colors.accent.opacity(0.25)))
-                                .on_mouse_down(
-                                    MouseButton::Left,
-                                    cx.listener(|this, event: &gpui::MouseDownEvent, _, _| {
-                                        this.drag_mock_server = Some((f32::from(event.position.x), this.mock_server_width));
-                                    }),
-                                ),
-                        )
-                        .child(
-                            div()
-                                .w(px(self.mock_server_width))
-                                .h_full()
-                                .flex_shrink_0()
-                                .overflow_hidden()
-                                .child(self.mock_server_panel.clone()),
-                        )
-                    })
-                    .when(self.show_docs, |el| {
-                        el.child(
-                            div()
-                                .id("docs-resize-handle")
-                                .w(px(4.0))
-                                .h_full()
-                                .flex_shrink_0()
-                                .border_l_1()
-                                .border_color(theme.colors.border)
-                                .cursor_col_resize()
-                                .hover(|s| s.bg(theme.colors.accent.opacity(0.25)))
-                                .on_mouse_down(
-                                    MouseButton::Left,
-                                    cx.listener(|this, event: &gpui::MouseDownEvent, _, _| {
-                                        this.drag_docs = Some((f32::from(event.position.x), this.docs_width));
-                                    }),
-                                ),
-                        )
-                        .child(
-                            div()
-                                .w(px(self.docs_width))
-                                .h_full()
-                                .flex_shrink_0()
-                                .overflow_hidden()
-                                .child(self.docs_panel.clone()),
-                        )
-                    })
-                    .when(show_codegen, |el| {
-                        el.child(
-                            div()
-                                .id("codegen-resize-handle")
-                                .w(px(4.0))
-                                .h_full()
-                                .flex_shrink_0()
-                                .border_l_1()
-                                .border_color(theme.colors.border)
-                                .cursor_col_resize()
-                                .hover(|s| s.bg(theme.colors.accent.opacity(0.25)))
-                                .on_mouse_down(
-                                    MouseButton::Left,
-                                    cx.listener(|this, event: &gpui::MouseDownEvent, _, _| {
-                                        this.drag_codegen = Some((f32::from(event.position.x), this.codegen_panel_width));
-                                    }),
-                                ),
-                        )
-                        .child(self.render_codegen_panel(cx))
-                    })
-                    .when(is_dragging, |el| el.child(self.render_drag_overlay(is_col_drag, cx))),
-            )
-            .child(self.render_status_bar(cx))
-            .when(self.presence.show_pairing, |el| {
-                let flyout = self.render_pairing_flyout_panel(cx);
-                let toolbar_h = theme.sizes.toolbar;
-                el
-                    .child(
-                        div()
-                            .absolute().top(toolbar_h).left_0().w_full().h_full()
-                            .on_mouse_down(MouseButton::Left, cx.listener(|this, _, _, cx| {
-                                this.presence.show_pairing = false;
-                                this.presence.reset_connection();
-                                cx.notify();
-                            }))
-                    )
-                    .child(
-                        deferred(
                             div()
                                 .absolute()
-                                .top(px(40.0))
-                                .left(px(300.0))
-                                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                                .child(flyout)
-                        ).with_priority(10)
-                    )
-            })
-            .when(self.open_menu.is_some(), |el| el
-                .child(
-                    div()
-                        .absolute().top_0().left_0().w_full().h_full()
-                        .on_mouse_down(MouseButton::Left, cx.listener(|this, _, _, cx| {
-                            this.open_menu = None;
-                            cx.notify();
-                        }))
-                )
-                .child(deferred(self.render_menu_dropdown(cx)).with_priority(10))
-            )
-            .when_some(import_modal, |el, modal| el.child(modal))
-            .when(self.show_help, |el| el.child(self.render_help_overlay(cx)))
-            .when(self.show_about, |el| el.child(self.render_about_overlay(cx)))
-            .when(self.show_runner, |el| {
-                let theme = theme::current(cx);
-                el.child(
-                    div()
-                        .absolute().top_0().left_0().w_full().h_full()
-                        .flex().items_center().justify_center()
-                        .bg(theme.colors.bg_primary.opacity(0.6))
-                        .on_mouse_down(MouseButton::Left, cx.listener(|this, _, _, cx| {
-                            this.close_runner(cx);
-                        }))
-                        .child(
-                            div()
-                                .w(px(440.0)).h(px(520.0))
-                                .rounded_md()
-                                .overflow_hidden()
-                                .shadow_lg()
-                                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                                .child(self.runner_panel.clone()),
+                                .top(px(sizes::TITLE_BAR))
+                                .left_0()
+                                .size_full()
+                                .on_mouse_down(
+                                    MouseButton::Left,
+                                    cx.listener(|this, _, _, cx| {
+                                        this.presence.show_pairing = false;
+                                        this.presence.reset_connection();
+                                        cx.notify();
+                                    }),
+                                ),
                         )
-                )
-            })
-            // Without this layer open_alert_dialog registers a dialog that never draws.
-            .children(gpui_component::Root::render_dialog_layer(window, cx)))
+                    })
+                    .when_some(import_modal, |el, modal| el.child(modal))
+                    .when(self.show_help, |el| el.child(self.render_help_overlay(cx)))
+                    .when(self.show_about, |el| {
+                        el.child(self.render_about_overlay(cx))
+                    })
+                    // Without this layer open_alert_dialog registers a dialog that never draws.
+                    .children(gpui_component::Root::render_dialog_layer(window, cx)),
+            )
     }
 }

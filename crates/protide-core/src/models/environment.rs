@@ -86,26 +86,27 @@ impl Environment {
 
     /// Get all variable names referenced in a string (simple parser, no regex)
     pub fn find_variables(input: &str) -> Vec<String> {
-        let mut vars = Vec::new();
-        let mut chars = input.chars().peekable();
+        Self::variable_spans(input)
+            .into_iter()
+            .map(|span| input[span.start + 2..span.end - 2].to_string())
+            .filter(|name| !name.is_empty())
+            .collect()
+    }
 
-        while let Some(c) = chars.next() {
-            if c == '{' && chars.peek() == Some(&'{') {
-                chars.next(); // consume second '{'
-                let mut var_name = String::new();
-                while let Some(c) = chars.next() {
-                    if c == '}' && chars.peek() == Some(&'}') {
-                        chars.next(); // consume second '}'
-                        if !var_name.is_empty() {
-                            vars.push(var_name);
-                        }
-                        break;
-                    }
-                    var_name.push(c);
-                }
-            }
+    /// The byte range of every `{{...}}` reference in `input`, braces
+    /// included, found the way `substitute` finds them.
+    pub fn variable_spans(input: &str) -> Vec<std::ops::Range<usize>> {
+        let mut spans = Vec::new();
+        let mut from = 0;
+        while let Some(open) = input[from..].find("{{").map(|i| from + i) {
+            let Some(close) = input[open + 2..].find("}}") else {
+                break;
+            };
+            let end = open + 2 + close + 2;
+            spans.push(open..end);
+            from = end;
         }
-        vars
+        spans
     }
 
     /// Check if a string contains any variable references

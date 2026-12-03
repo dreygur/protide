@@ -1,6 +1,10 @@
 use super::json_select::HEADERS_SURFACE;
 use super::*;
+use crate::components::icons::ICON_INBOX;
 use crate::components::selection::on_press;
+use crate::components::ui_kit::{
+    ButtonKind, button, count_chip, data_head, data_table, empty_state,
+};
 
 /// Between a header's name and value in its selectable line.
 pub(super) const HDR_SEP: &str = ": ";
@@ -35,12 +39,10 @@ impl ResponsePanel {
                     .w_full()
                     .flex()
                     .cursor_text()
-                    .when(i % 2 == 0, |el| {
-                        el.bg(theme.colors.bg_tertiary.opacity(0.3))
-                    })
+                    .when(i % 2 == 0, |el| el.bg(theme.colors.bg_chip.opacity(0.45)))
                     .when(i != last, |el| {
                         el.border_b_1()
-                            .border_color(theme.colors.border.opacity(0.5))
+                            .border_color(theme.colors.border.opacity(0.6))
                     })
                     .child(
                         div()
@@ -61,7 +63,7 @@ impl ResponsePanel {
                             .py(px(8.0))
                             .debug_selector(move || format!("hdr-value-{i}"))
                             .text_size(px(12.0))
-                            .font_family(SharedString::from("JetBrains Mono"))
+                            .font_family(theme::MONO_FONT)
                             .text_color(theme.colors.text_primary)
                             .child(paint.text(value.clone(), key.len() + HDR_SEP.len())),
                     )
@@ -75,178 +77,99 @@ impl ResponsePanel {
     ) -> gpui::AnyElement {
         let theme = theme::current(cx);
         let headers = shown_headers(response);
-        let header_count = headers.len();
-
-        if header_count == 0 {
-            return div()
-                .size_full()
-                .flex()
-                .items_center()
-                .justify_center()
-                .child(
-                    div()
-                        .flex()
-                        .flex_col()
-                        .items_center()
-                        .gap(px(8.0))
-                        .child(div().flex().items_center().child(icon(
-                            ICON_COPY,
-                            ICON_MD,
-                            theme.colors.text_muted.opacity(0.5),
-                        )))
-                        .child(
-                            div()
-                                .text_size(px(12.0))
-                                .text_color(theme.colors.text_muted)
-                                .child("No headers in response"),
-                        ),
-                )
+        if headers.is_empty() {
+            return empty_state(ICON_INBOX, "No headers in response", "", None, cx)
                 .into_any_element();
         }
+        let copied = matches!(
+            self.copy_feedback,
+            Some(CopyFeedback::Headers) | Some(CopyFeedback::HdrVal)
+        );
+        let headers_text: String = response
+            .headers
+            .iter()
+            .map(|(k, v)| format!("{k}{HDR_SEP}{v}"))
+            .collect::<Vec<_>>()
+            .join("\n");
+        let copy = copy_button("copy-headers-btn", copied, cx).on_click(cx.listener(
+            move |this, _, _, cx| {
+                cx.write_to_clipboard(ClipboardItem::new_string(headers_text.clone()));
+                this.show_copy_feedback(CopyFeedback::Headers, cx);
+            },
+        ));
+        let cell = || div().px(px(12.0)).py(px(6.0));
 
         div()
             .w_full()
             .flex()
             .flex_col()
             .gap(px(8.0))
-            // Header toolbar
-            .child({
-                let header_is_copied = matches!(
-                    self.copy_feedback,
-                    Some(CopyFeedback::Headers) | Some(CopyFeedback::HdrVal)
-                );
-                let headers_text: String = response
-                    .headers
-                    .iter()
-                    .map(|(k, v)| format!("{}: {}", k, v))
-                    .collect::<Vec<_>>()
-                    .join("\n");
+            .child(
                 div()
                     .w_full()
                     .flex()
                     .items_center()
-                    .relative()
+                    .justify_between()
                     .child(
                         div()
                             .flex()
                             .items_center()
                             .gap(px(8.0))
+                            .child(count_chip(
+                                headers.len().to_string(),
+                                Some(theme.colors.accent),
+                                cx,
+                            ))
                             .child(
                                 div()
-                                    .px(px(8.0))
-                                    .py(px(3.0))
-                                    .bg(theme.colors.accent.opacity(0.12))
-                                    .text_size(px(10.0))
-                                    .font_weight(gpui::FontWeight::SEMIBOLD)
-                                    .text_color(theme.colors.accent)
-                                    .child(format!("{}", header_count)),
-                            )
-                            .child(
-                                div()
-                                    .text_size(px(11.0))
-                                    .text_color(theme.colors.text_muted)
+                                    .text_size(px(theme::text::META))
+                                    .text_color(theme.colors.text_secondary)
                                     .child("response headers"),
                             ),
                     )
-                    // Copy headers button - deferred so it paints above the headers table below
-                    .child(
-                        deferred(
-                            div()
-                                .id("copy-headers-btn")
-                                .absolute()
-                                .right_0()
-                                .flex()
-                                .items_center()
-                                .gap(px(4.0))
-                                .px(px(10.0))
-                                .py(px(5.0))
-                                .text_size(px(11.0))
-                                .when(header_is_copied, |el| {
-                                    el.text_color(theme.colors.status_success)
-                                        .border_color(theme.colors.status_success)
-                                })
-                                .when(!header_is_copied, |el| {
-                                    el.text_color(theme.colors.text_secondary)
-                                        .border_color(theme.colors.border)
-                                })
-                                .cursor_pointer()
-                                .border_1()
-                                .bg(theme.colors.bg_primary)
-                                .hover(|s| {
-                                    s.bg(theme.colors.bg_tertiary)
-                                        .border_color(theme.colors.text_muted)
-                                })
-                                .on_click(cx.listener(move |this, _, _, cx| {
-                                    cx.write_to_clipboard(gpui::ClipboardItem::new_string(
-                                        headers_text.clone(),
-                                    ));
-                                    this.show_copy_feedback(CopyFeedback::Headers, cx);
-                                }))
-                                .child(
-                                    div()
-                                        .flex()
-                                        .items_center()
-                                        .when(header_is_copied, |el| {
-                                            el.child(icon(
-                                                ICON_CHECK,
-                                                ICON_SM,
-                                                theme.colors.status_success,
-                                            ))
-                                        })
-                                        .when(!header_is_copied, |el| {
-                                            el.child(icon(
-                                                ICON_COPY,
-                                                ICON_MD,
-                                                theme.colors.text_secondary,
-                                            ))
-                                        }),
-                                )
-                                .child(if header_is_copied { "Copied!" } else { "Copy" }),
-                        )
-                        .with_priority(1),
-                    )
-            })
-            // Headers table
+                    .child(copy),
+            )
             .child(
-                div()
+                data_table(cx)
                     .id("hdr-table")
                     .w_full()
-                    .border_1()
-                    .border_color(theme.colors.border)
                     .overflow_hidden()
-                    // Table header
                     .child(
-                        div()
+                        data_head(cx)
                             .w_full()
-                            .flex()
-                            .bg(theme.colors.bg_secondary)
-                            .border_b_1()
-                            .border_color(theme.colors.border)
                             .child(
-                                div()
+                                cell()
                                     .w(px(self.resp_header_col1_w))
                                     .min_w(px(60.0))
-                                    .px(px(12.0))
-                                    .py(px(6.0))
-                                    .text_size(px(10.0))
-                                    .font_weight(gpui::FontWeight::SEMIBOLD)
-                                    .text_color(theme.colors.text_muted)
                                     .child("NAME"),
                             )
                             .child(self.render_col_drag_handle(0, cx))
-                            .child(
-                                div()
-                                    .flex_1()
-                                    .px(px(12.0))
-                                    .py(px(6.0))
-                                    .text_size(px(10.0))
-                                    .font_weight(gpui::FontWeight::SEMIBOLD)
-                                    .text_color(theme.colors.text_muted)
-                                    .child("VALUE"),
-                            ),
+                            .child(cell().flex_1().child("VALUE")),
                     )
                     .child(self.render_header_rows(&headers, cx)),
             )
             .into_any_element()
     }
+}
+
+/// The 24px outline Copy button of a response tab, "Copied!" in green for
+/// a moment after a copy.
+pub(super) fn copy_button(
+    id: &'static str,
+    copied: bool,
+    cx: &Context<ResponsePanel>,
+) -> gpui::Stateful<gpui::Div> {
+    let c = theme::current(cx).colors.clone();
+    let (tone, icon_path, label) = if copied {
+        (Some(c.success), ICON_CHECK, "Copied!")
+    } else {
+        (None, ICON_COPY, "Copy")
+    };
+    button(id, ButtonKind::Outline(tone), cx)
+        .h(px(24.0))
+        .px(px(10.0))
+        .gap(px(4.0))
+        .text_size(px(theme::text::META))
+        .child(icon(icon_path, ICON_MD, tone.unwrap_or(c.text_soft)))
+        .child(label)
 }

@@ -1,4 +1,5 @@
 use super::env_input::{ordered, selected_bytes};
+use super::render_inputs::{FIELD_CHAR_W, FIELD_PAD};
 use super::*;
 use gpui::{Context, Window};
 
@@ -12,26 +13,6 @@ impl ExplorerPanel {
         }
     }
 
-    pub(super) fn toggle_env_dropdown(&mut self, cx: &mut Context<Self>) {
-        self.env_dropdown_open = !self.env_dropdown_open;
-        if self.env_dropdown_open {
-            self.env_editor_open = false;
-        }
-        cx.notify();
-    }
-
-    pub(super) fn toggle_env_editor(&mut self, cx: &mut Context<Self>) {
-        self.env_editor_open = !self.env_editor_open;
-        if self.env_editor_open {
-            self.env_dropdown_open = false;
-            // The icon edits the selected environment; only "+ New Environment" creates one.
-            if self.show_new_env_input {
-                self.cancel_new_env(cx);
-            }
-        }
-        cx.notify();
-    }
-
     pub(super) fn select_environment(&mut self, index: Option<usize>, cx: &mut Context<Self>) {
         self.env_state.set_active(index);
         self.persist_envs();
@@ -39,13 +20,16 @@ impl ExplorerPanel {
         cx.notify();
     }
 
-    /// Select an environment and immediately open its editor.
+    /// Select an environment and show its editor in the Environments view.
     pub(super) fn open_env_editor_for(&mut self, index: usize, cx: &mut Context<Self>) {
         self.env_state.set_active(Some(index));
         self.persist_envs();
+        // The edit button edits; only "New Environment" creates one.
+        if self.show_new_env_input {
+            self.cancel_new_env(cx);
+        }
         self.env_dropdown_open = false;
-        self.env_editor_open = true;
-        cx.notify();
+        self.show_view(SidebarView::Environments, cx);
     }
 
     pub(super) fn add_variable(&mut self, cx: &mut Context<Self>) {
@@ -235,8 +219,8 @@ impl ExplorerPanel {
     }
 
     pub(super) fn update_env_scroll(&mut self, target: EnvEditTarget) {
-        let char_width = 11.0 * 0.6;
-        let padding = 6.0 * 2.0;
+        let char_width = FIELD_CHAR_W;
+        let padding = FIELD_PAD * 2.0;
         let container_width = self
             .edit_input_widths
             .get(&target)
@@ -304,6 +288,7 @@ impl ExplorerPanel {
 #[cfg(test)]
 mod tests {
     use super::ExplorerPanel;
+    use crate::main_window::SidebarView;
     use gpui::{AppContext as _, TestAppContext, WeakEntity};
 
     /// REGRESSION: a New Environment form left open survived closing the
@@ -313,11 +298,10 @@ mod tests {
     fn the_edit_icon_opens_the_selected_environment_not_the_new_form(cx: &mut TestAppContext) {
         let panel = cx.new(|cx| ExplorerPanel::new(cx, WeakEntity::new_invalid()));
         panel.update(cx, |p, cx| {
-            p.env_editor_open = true;
             p.start_new_env(cx);
-            p.toggle_env_editor(cx);
-            p.toggle_env_editor(cx);
-            assert!(p.env_editor_open);
+            p.open_env_editor_for(1, cx);
+            assert_eq!(p.view, SidebarView::Environments);
+            assert_eq!(p.env_state.active_index, Some(1));
             assert!(!p.show_new_env_input);
             assert!(p.active_edit.is_none());
         });

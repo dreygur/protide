@@ -7,7 +7,8 @@ mod render_auth_basic_apikey;
 mod render_auth_content;
 mod render_body;
 mod render_body_form;
-mod render_body_form_type_btn;
+mod render_body_type;
+mod render_compose;
 mod render_data;
 mod render_dropdowns;
 mod render_dropdowns_grpc;
@@ -62,6 +63,7 @@ mod execution_ws;
 mod file_state;
 mod graphql;
 mod import;
+mod in_flight;
 mod init;
 mod save;
 mod script_trust;
@@ -85,6 +87,8 @@ mod tests_save;
 mod tests_sio;
 #[cfg(test)]
 mod tests_trust;
+#[cfg(test)]
+mod tests_url_row;
 
 use super::console::{ConsoleEntry, ConsoleEntrySource, ConsolePanel, LogLevel};
 use super::explorer::ExplorerPanel;
@@ -100,6 +104,7 @@ use crate::last_paths;
 use gpui::{Context, Entity, FocusHandle, Subscription, Window, prelude::*};
 use gpui_component::input::InputState;
 use http_parser::VariableExtraction;
+use in_flight::run_blocking;
 use protide_core::codegen::Language as CodegenLanguage;
 use protide_core::execution::sio::{
     SioCommand, SioConnectionParams, SioEvent, SioUiEvent, SocketIoExecutor,
@@ -110,7 +115,8 @@ use protide_core::execution::ws::{
     WsMessage,
 };
 use protide_core::execution::{
-    ExecutionBody, ExecutionMode, ExecutionRequest, FormPart, FormPartValue, add_default_header,
+    CancelToken, ExecutionBody, ExecutionMode, ExecutionRequest, FormPart, FormPartValue,
+    add_default_header, run_cancellable,
 };
 pub use script_trust::ScriptTrust;
 use std::marker::PhantomData;
@@ -133,18 +139,6 @@ pub enum GraphqlSchemaState {
     Error(String),
 }
 
-/// Run blocking work on its own thread and await it from a `cx.spawn` task.
-/// Joining the thread directly inside the task would block the UI thread
-/// until the work finished, so nothing (not even a loading state) renders.
-async fn run_blocking<T: Send + 'static>(
-    cx: &gpui::AsyncApp,
-    work: impl FnOnce() -> T + Send + 'static,
-) -> std::thread::Result<T> {
-    cx.background_executor()
-        .spawn(async move { std::thread::spawn(work).join() })
-        .await
-}
-
 fn char_to_byte_offset(text: &str, char_idx: usize) -> usize {
     text.char_indices()
         .nth(char_idx)
@@ -161,13 +155,12 @@ pub struct RequestPanel<E: WebSocketExecutor = TungsteniteExecutor> {
     pub(super) url_selection: Range<usize>,
     pub(super) method_dropdown_open: bool,
     pub(super) mode_dropdown_open: bool,
+    /// The URL row's "..." menu holding Code and Import.
+    pub(super) more_menu_open: bool,
     pub(super) url_focus: FocusHandle,
     pub(super) is_selecting: bool,
     pub(super) url_input_left: f32,
     pub(super) url_input_width: f32,
-    /// Whether the URL bar painted last frame was too narrow for labelled
-    /// Code and Import buttons. Measured on the bar, so side panels count.
-    pub(super) url_bar_compact: bool,
     pub(super) url_scroll_offset: f32,
     /// Scroll the last painted frame applied to the URL text. Click mapping
     /// reads this rather than `url_scroll_offset`, because a click arrives
@@ -176,12 +169,16 @@ pub struct RequestPanel<E: WebSocketExecutor = TungsteniteExecutor> {
     pub(super) url_render_scroll: f32,
     _edit_blur_sub: Option<Subscription>,
     pub(super) response_panel: Entity<ResponsePanel>,
-    pub(super) loading: bool,
+    pub(super) in_flight: Option<CancelToken>,
     pub(super) headers: Vec<KeyValuePair>,
     pub(super) params: Vec<KeyValuePair>,
     pub(super) form_data: Vec<FormField>,
     pub(super) body: String,
     pub(super) body_type: BodyType,
+    /// The body type listbox: `Some(highlighted option)` while open.
+    pub(super) body_type_menu: Option<BodyType>,
+    /// Focus of the open body type listbox, so its keys reach it.
+    pub(super) body_type_focus: FocusHandle,
     pub(super) binary_file_path: Option<std::path::PathBuf>,
     pub(super) syncing_params: bool,
     pub(super) auth_type: AuthType,
@@ -229,7 +226,9 @@ pub struct RequestPanel<E: WebSocketExecutor = TungsteniteExecutor> {
     pub(super) ws_message_editor: Entity<InputState>,
     ws_send_tx: Option<std::sync::mpsc::Sender<WsCommand>>,
     pub(super) ws_compose_h: f32,
-    pub(super) ws_compose_drag: Option<(f32, f32)>,
+    pub(super) sio_compose_h: f32,
+    /// A drag of the WS or Socket.IO compose divider: start y, start height.
+    pub(super) compose_drag: Option<(f32, f32)>,
     /// Bumped on every `connect_websocket` call; lets the spawned event loop
     /// detect it belongs to a stale (superseded) connection and no-op.
     pub(super) ws_generation: u64,

@@ -32,11 +32,13 @@ pub(super) enum Site {
     TestExpected,
     TestActual,
     ExtractError,
+    /// The status row's short form of a request error.
+    ErrorSummary,
 }
 
 impl Site {
     /// Every site, in key order.
-    const ALL: [Site; 13] = [
+    const ALL: [Site; 14] = [
         Site::Json,
         Site::Headers,
         Site::Error,
@@ -50,6 +52,7 @@ impl Site {
         Site::TestExpected,
         Site::TestActual,
         Site::ExtractError,
+        Site::ErrorSummary,
     ];
 
     /// The surface key of row `row` of this site.
@@ -60,7 +63,7 @@ impl Site {
     /// The tab this site shows on; an error shows over every tab.
     fn tab(self) -> Option<usize> {
         match self {
-            Site::Error => None,
+            Site::Error | Site::ErrorSummary => None,
             Site::Json | Site::InvalidJson | Site::Preview => Some(BODY_TAB),
             Site::Headers => Some(HEADERS_TAB),
             Site::CookieName | Site::CookieValue | Site::CookiePath | Site::CookieFlags => {

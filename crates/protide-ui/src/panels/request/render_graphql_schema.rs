@@ -1,248 +1,189 @@
 //! GraphQL schema tab rendering for RequestPanel
 
-use gpui::{Context, IntoElement, ParentElement, SharedString, Styled, div, prelude::*, px};
+use crate::components::ui_kit::counted;
+use gpui::{
+    Context, FontWeight, IntoElement, ParentElement, SharedString, Styled, div, prelude::*, px,
+};
 
 use super::super::request_types::EditTarget;
+use super::render_graphql_query::field_frame;
 use super::select::{GQL_ERROR, GQL_KIND, GQL_NAME};
 use super::{GraphqlSchemaState, RequestPanel};
-use crate::components::icons::{ICON_FILE, ICON_MD, ICON_SM, icon};
-use crate::theme;
+use crate::components::icons::{
+    ICON_FILE, ICON_INBOX, ICON_LOADER, ICON_MD, ICON_REFRESH, ICON_SEARCH, ICON_SM, icon,
+};
+use crate::components::ui_kit::{ButtonKind, button, empty_state};
+use crate::theme::{self, MONO_FONT, text};
 use protide_core::execution::ws::WebSocketExecutor;
 
 impl<E: WebSocketExecutor> RequestPanel<E> {
     pub(super) fn render_graphql_schema_tab(&mut self, cx: &mut Context<Self>) -> gpui::AnyElement {
-        use crate::components::icons::{ICON_LOADER, ICON_REFRESH, ICON_SEARCH};
-        let theme = theme::current(cx);
+        let c = theme::current(cx).colors;
         let schema = self.graphql_schema.clone();
         let search = self.graphql_schema_search.clone();
 
         let toolbar = div()
+            .flex_none()
             .flex()
-            .items_center()
-            .gap(px(8.0))
-            .px(px(4.0))
-            .pb(px(8.0))
+            .gap(px(6.0))
+            .px(px(12.0))
+            .py(px(10.0))
             .child(
-                div()
-                    .id("gql-schema-refresh")
-                    .h(px(28.0))
-                    .px(px(12.0))
-                    .flex()
-                    .items_center()
-                    .gap(px(6.0))
-                    .bg(theme.colors.accent.opacity(0.1))
-                    .border_1()
-                    .border_color(theme.colors.accent.opacity(0.3))
-                    .cursor_pointer()
-                    .hover(|s| s.bg(theme.colors.accent.opacity(0.18)))
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        this.fetch_graphql_schema(cx);
-                    }))
-                    .child(icon(ICON_REFRESH, ICON_SM, theme.colors.accent))
-                    .child(
-                        div()
-                            .text_size(px(12.0))
-                            .text_color(theme.colors.accent)
-                            .child("Refresh Schema"),
-                    ),
+                button("gql-schema-refresh", ButtonKind::Secondary, cx)
+                    .px(px(10.0))
+                    .text_color(c.accent)
+                    .border_color(c.accent.opacity(0.4))
+                    .on_click(cx.listener(|this, _, _, cx| this.fetch_graphql_schema(cx)))
+                    .child(icon(ICON_REFRESH, ICON_SM, c.accent))
+                    .child("Refresh Schema"),
             )
             .child(
-                div()
-                    .id("gql-schema-import")
-                    .h(px(28.0))
-                    .px(px(12.0))
-                    .flex()
-                    .items_center()
-                    .gap(px(6.0))
-                    .bg(theme.colors.bg_secondary)
-                    .border_1()
-                    .border_color(theme.colors.border)
-                    .cursor_pointer()
-                    .hover(|s| s.bg(theme.colors.bg_tertiary))
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        this.import_graphql_schema_file(cx);
-                    }))
-                    .child(icon(ICON_FILE, ICON_SM, theme.colors.text_muted))
-                    .child(
-                        div()
-                            .text_size(px(12.0))
-                            .text_color(theme.colors.text_secondary)
-                            .child("Import File"),
-                    ),
+                button("gql-schema-import", ButtonKind::Secondary, cx)
+                    .px(px(10.0))
+                    .on_click(cx.listener(|this, _, _, cx| this.import_graphql_schema_file(cx)))
+                    .child(icon(ICON_FILE, ICON_SM, c.text_primary))
+                    .child("Import File"),
             );
 
-        let body: gpui::AnyElement = match &schema {
-            GraphqlSchemaState::Idle => div()
+        let centred = || {
+            div()
                 .w_full()
                 .flex_1()
                 .flex()
                 .items_center()
                 .justify_center()
+        };
+
+        let body: gpui::AnyElement = match &schema {
+            GraphqlSchemaState::Idle => empty_state(
+                ICON_INBOX,
+                "No schema loaded",
+                "Use \"Refresh Schema\" to fetch via introspection, \
+                 or \"Import File\" to load a .graphql / .json schema.",
+                None,
+                cx,
+            )
+            .flex_1()
+            .into_any_element(),
+
+            GraphqlSchemaState::Loading => centred()
+                .gap(px(8.0))
+                .child(icon(ICON_LOADER, ICON_MD, c.accent))
+                .child(
+                    div()
+                        .text_size(px(text::EMPHASIS))
+                        .text_color(c.text_secondary)
+                        .child("Fetching schema..."),
+                )
+                .into_any_element(),
+
+            GraphqlSchemaState::Error(msg) => centred()
+                .px(px(20.0))
                 .child(
                     div()
                         .flex()
                         .flex_col()
                         .items_center()
-                        .gap(px(8.0))
+                        .gap(px(4.0))
                         .child(
                             div()
-                                .text_size(px(13.0))
-                                .text_color(theme.colors.text_muted)
-                                .child("No schema loaded."),
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .text_color(c.error)
+                                .child("Introspection failed"),
                         )
                         .child(
                             div()
-                                .text_size(px(11.0))
-                                .text_color(theme.colors.text_muted.opacity(0.7))
-                                .child("Use \"Refresh Schema\" to fetch via introspection,"),
-                        )
-                        .child(
-                            div()
-                                .text_size(px(11.0))
-                                .text_color(theme.colors.text_muted.opacity(0.7))
-                                .child("or \"Import File\" to load a .graphql / .json schema."),
+                                .text_size(px(text::META))
+                                .font_family(MONO_FONT)
+                                .text_color(c.text_secondary)
+                                .child(self.text(GQL_ERROR, 0, msg.clone(), cx)),
                         ),
                 )
                 .into_any_element(),
 
-            GraphqlSchemaState::Loading => div()
-                .w_full()
-                .flex_1()
-                .flex()
-                .items_center()
-                .justify_center()
-                .gap(px(8.0))
-                .child(icon(ICON_LOADER, ICON_MD, theme.colors.accent))
-                .child(
-                    div()
-                        .text_size(px(13.0))
-                        .text_color(theme.colors.text_muted)
-                        .child("Fetching schema…"),
-                )
-                .into_any_element(),
-
-            GraphqlSchemaState::Error(msg) => {
-                let msg = msg.clone();
-                div()
-                    .w_full()
-                    .flex_1()
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .child(
-                        div()
-                            .flex()
-                            .flex_col()
-                            .items_center()
-                            .gap(px(4.0))
-                            .child(
-                                div()
-                                    .text_size(px(12.0))
-                                    .font_weight(gpui::FontWeight::SEMIBOLD)
-                                    .text_color(theme.colors.error)
-                                    .child("Introspection failed"),
-                            )
-                            .child(
-                                div()
-                                    .text_size(px(11.0))
-                                    .text_color(theme.colors.text_muted)
-                                    .child(self.text(GQL_ERROR, 0, msg, cx)),
-                            ),
-                    )
-                    .into_any_element()
-            }
-
             GraphqlSchemaState::Loaded(types) => {
-                let types = types.clone();
-                let search_lower = search.to_lowercase();
+                let q = search.to_lowercase();
                 let filtered: Vec<_> = types
                     .iter()
-                    .filter(|t| {
-                        search_lower.is_empty() || t.name.to_lowercase().contains(&search_lower)
-                    })
+                    .filter(|t| q.is_empty() || t.name.to_lowercase().contains(&q))
                     .cloned()
                     .collect();
+                let focused = self.active_edit == Some(EditTarget::GqlSchemaSearch);
 
                 div()
                     .w_full()
                     .flex_1()
+                    .min_h_0()
                     .flex()
                     .flex_col()
-                    .gap(px(4.0))
                     .child(
-                        div()
-                            .w_full()
-                            .flex()
-                            .items_center()
-                            .gap(px(6.0))
-                            .pl(px(8.0))
-                            .bg(theme.colors.bg_tertiary)
-                            .border_1()
-                            .border_color(theme.colors.border)
-                            .child(icon(ICON_SEARCH, ICON_SM, theme.colors.text_muted))
-                            .child(self.render_input(
-                                EditTarget::GqlSchemaSearch,
-                                "Filter types…",
-                                cx,
-                            )),
+                        div().flex_none().px(px(12.0)).pb(px(8.0)).child(
+                            field_frame(focused, cx)
+                                .pl(px(8.0))
+                                .child(icon(ICON_SEARCH, ICON_SM, c.text_secondary))
+                                .child(self.render_input(
+                                    EditTarget::GqlSchemaSearch,
+                                    "Filter types...",
+                                    cx,
+                                )),
+                        ),
                     )
                     .child(
                         div()
-                            .px(px(4.0))
-                            .text_size(px(10.0))
-                            .text_color(theme.colors.text_muted)
-                            .child(SharedString::from(format!(
-                                "{} type{}",
-                                filtered.len(),
-                                if filtered.len() == 1 { "" } else { "s" }
-                            ))),
+                            .flex_none()
+                            .px(px(12.0))
+                            .pt(px(2.0))
+                            .pb(px(6.0))
+                            .text_size(px(text::META))
+                            .text_color(c.text_secondary)
+                            .child(SharedString::from(counted(filtered.len(), "type"))),
                     )
                     .child(
                         div()
+                            .id("gql-schema-type-list")
                             .w_full()
                             .flex_1()
                             .flex()
                             .flex_col()
-                            .id("gql-schema-type-list")
                             .overflow_scroll()
                             .track_scroll(&self.texts.gql_types_scroll)
                             .children(filtered.iter().enumerate().map(|(i, t)| {
                                 let kind_color = match t.kind.as_str() {
-                                    "OBJECT" => theme.colors.method_post,
-                                    "INTERFACE" => theme.colors.accent,
-                                    "ENUM" => theme.colors.method_patch,
-                                    "INPUT_OBJECT" | "INPUT" => theme.colors.method_put,
-                                    "SCALAR" => theme.colors.text_muted,
-                                    _ => theme.colors.text_secondary,
+                                    "OBJECT" => c.method_post,
+                                    "INTERFACE" => c.accent,
+                                    "ENUM" => c.method_patch,
+                                    "INPUT_OBJECT" | "INPUT" => c.method_put,
+                                    "SCALAR" => c.text_muted,
+                                    _ => c.text_secondary,
                                 };
                                 div()
-                                    .id(SharedString::from(format!("gql-type-{}", i)))
+                                    .id(SharedString::from(format!("gql-type-{i}")))
                                     .debug_selector(move || format!("gql-type-{i}"))
+                                    .flex_none()
                                     .w_full()
                                     .h(px(26.0))
+                                    .px(px(12.0))
                                     .flex()
                                     .items_center()
-                                    .px(px(8.0))
-                                    .gap(px(8.0))
-                                    .hover(|s| s.bg(theme.colors.hover_overlay))
+                                    .gap(px(10.0))
+                                    .font_family(MONO_FONT)
+                                    .hover(|s| s.bg(c.row_hover))
                                     .child(
                                         div()
-                                            .px(px(4.0))
+                                            .flex_none()
+                                            .min_w(px(88.0))
+                                            .px(px(5.0))
                                             .py(px(1.0))
-                                            .min_w(px(52.0))
-                                            .flex()
-                                            .justify_center()
-                                            .bg(kind_color.opacity(0.12))
-                                            .text_size(px(9.0))
-                                            .font_weight(gpui::FontWeight::BOLD)
+                                            .text_size(px(text::META))
+                                            .font_weight(FontWeight::SEMIBOLD)
                                             .text_color(kind_color)
                                             .child(self.text(GQL_KIND, i, t.kind.clone(), cx)),
                                     )
                                     .child(
                                         div()
                                             .flex_1()
-                                            .text_size(px(12.0))
-                                            .text_color(theme.colors.text_primary)
+                                            .text_size(px(text::BODY))
+                                            .text_color(c.text_primary)
                                             .child(self.text(GQL_NAME, i, t.name.clone(), cx)),
                                     )
                             })),
@@ -253,11 +194,9 @@ impl<E: WebSocketExecutor> RequestPanel<E> {
 
         div()
             .id("graphql-schema-tab")
-            .w_full()
-            .h_full()
+            .size_full()
             .flex()
             .flex_col()
-            .gap(px(4.0))
             .track_focus(&self.edit_focus)
             .child(toolbar)
             .child(body)

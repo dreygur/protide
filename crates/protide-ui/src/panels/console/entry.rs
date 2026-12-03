@@ -71,7 +71,7 @@ impl ConsoleEntry {
         }
     }
 
-    /// Build a warning about a request that is about to be sent.
+    /// Build a warning about a request: about to be sent, or cancelled.
     pub fn warning(message: impl Into<String>) -> Self {
         Self {
             level: LogLevel::Warn,

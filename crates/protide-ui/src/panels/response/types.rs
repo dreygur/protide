@@ -9,6 +9,25 @@ pub(crate) enum BodyViewMode {
     Preview,
 }
 
+impl BodyViewMode {
+    pub(crate) const ALL: [BodyViewMode; 3] = [Self::Pretty, Self::Raw, Self::Preview];
+
+    pub(crate) fn label(self) -> &'static str {
+        match self {
+            Self::Pretty => "Pretty",
+            Self::Raw => "Raw",
+            Self::Preview => "Preview",
+        }
+    }
+}
+
+/// What the panel asks of the window around it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ResponseEvent {
+    /// The Collapse response button: fold the panel to its 36px strip.
+    ToggleCollapse,
+}
+
 /// Response data from an HTTP request
 #[derive(Clone, Default)]
 pub struct ResponseData {
@@ -99,6 +118,7 @@ pub(crate) enum CopyFeedback {
     Body,
     Headers,
     HdrVal,
+    Extract,
 }
 
 pub fn format_size(bytes: usize) -> String {

@@ -25,11 +25,10 @@ pub mod runner;
 
 pub use console::{ConsoleEntry, ConsoleEntrySource, ConsolePanel, LogLevel};
 pub use docs::DocsPanel;
-pub use explorer::{ExplorerAction, ExplorerPanel};
+pub use explorer::{ExplorerAction, ExplorerEvent, ExplorerPanel};
 pub use history::RequestHistory;
 pub use mock_server::MockServerPanel;
 pub use request::{RequestPanel, ScriptTrust};
-pub use response::ResponsePanel;
 pub use response::format_size;
-pub(crate) use response::truncate_error;
+pub use response::{ResponseEvent, ResponsePanel, collapsed_response_strip};
 pub use runner::RunnerPanel;

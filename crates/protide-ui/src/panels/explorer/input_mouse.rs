@@ -1,3 +1,4 @@
+use super::render_inputs::FIELD_CHAR_W;
 use super::*;
 use gpui::{Context, MouseDownEvent, MouseMoveEvent, MouseUpEvent};
 
@@ -68,7 +69,7 @@ impl ExplorerPanel {
         cx: &mut Context<Self>,
     ) {
         let click_x = (f32::from(event.position.x) - self.rename_input_origin).max(0.0);
-        let idx = ((click_x / 7.2) as usize).min(self.rename_text.chars().count());
+        let idx = ((click_x / FIELD_CHAR_W) as usize).min(self.rename_text.chars().count());
         match event.click_count {
             2 => {
                 let start = crate::components::find_word_start(&self.rename_text, idx);
@@ -94,7 +95,7 @@ impl ExplorerPanel {
     ) {
         if self.rename_is_selecting {
             let click_x = (f32::from(event.position.x) - self.rename_input_origin).max(0.0);
-            let idx = ((click_x / 7.2) as usize).min(self.rename_text.chars().count());
+            let idx = ((click_x / FIELD_CHAR_W) as usize).min(self.rename_text.chars().count());
             if self.rename_selection.end != idx {
                 self.rename_selection.end = idx;
                 cx.notify();

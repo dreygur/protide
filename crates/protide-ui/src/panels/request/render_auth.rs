@@ -1,207 +1,108 @@
-//! Auth tab rendering for RequestPanel
+//! Auth tab rendering for RequestPanel: the 32px auth type strip over the
+//! card of the chosen type.
 
-use std::ops::Range;
-
-use gpui::{
-    Context, IntoElement, MouseDownEvent, MouseMoveEvent, MouseUpEvent, ParentElement,
-    SharedString, Styled, canvas, div, prelude::*, px,
-};
+use gpui::{Context, IntoElement, ParentElement, SharedString, Styled, div, prelude::*, px};
 
 use super::super::request_types::{AuthType, EditTarget};
 use super::RequestPanel;
-use crate::theme;
+use super::render_kv_input::AUTH_FRAME;
+use crate::components::ui_kit::{sub_strip, tab_item};
+use crate::theme::{self, text};
 use protide_core::execution::ws::WebSocketExecutor;
+
+/// Auth fields grow with the card but stop at this width.
+const AUTH_FIELD_MAX_W: f32 = 400.0;
+/// Auth fields cut idle text at this many characters.
+const AUTH_FIELD_CHARS: usize = 50;
+
+const AUTH_TYPES: [(AuthType, &str); 4] = [
+    (AuthType::None, "None"),
+    (AuthType::Bearer, "Bearer"),
+    (AuthType::Basic, "Basic"),
+    (AuthType::ApiKey, "API Key"),
+];
 
 impl<E: WebSocketExecutor> RequestPanel<E> {
     pub(super) fn render_auth_tab(&mut self, cx: &mut Context<Self>) -> gpui::AnyElement {
-        let theme = theme::current(cx);
         let auth_type = self.auth_type;
-        let active_edit = self.active_edit;
-        let edit_selection = self.edit_selection.clone();
-
-        let auth_types = [
-            (AuthType::None, "None"),
-            (AuthType::Bearer, "Bearer"),
-            (AuthType::Basic, "Basic"),
-            (AuthType::ApiKey, "API Key"),
-        ];
-
         div()
             .w_full()
             .flex()
             .flex_col()
-            .gap(px(12.0))
             .track_focus(&self.edit_focus)
             .child(
-                div()
-                    .h(px(40.0))
-                    .w_full()
-                    .flex()
-                    .items_center()
-                    .border_b_1()
-                    .border_color(theme.colors.border)
-                    .bg(theme.colors.bg_primary)
-                    .children(auth_types.iter().map(|(at, label)| {
-                        let is_selected = *at == auth_type;
-                        let at = *at;
-                        div()
-                            .id(SharedString::from(format!("auth-type-{:?}", at)))
-                            .h_full()
-                            .px(px(16.0))
-                            .flex()
-                            .items_center()
-                            .cursor_pointer()
-                            .border_b_2()
-                            .when(is_selected, |el| el.border_color(theme.colors.accent))
-                            .when(!is_selected, |el| {
-                                el.border_color(gpui::transparent_black())
-                                    .hover(|s| s.bg(theme.colors.hover_overlay))
-                            })
-                            .on_click(cx.listener(move |this, _, _, cx| {
-                                this.set_auth_type(at, cx);
-                            }))
-                            .child(
-                                div()
-                                    .text_size(px(13.0))
-                                    .font_weight(if is_selected {
-                                        gpui::FontWeight::MEDIUM
-                                    } else {
-                                        gpui::FontWeight::NORMAL
-                                    })
-                                    .text_color(if is_selected {
-                                        theme.colors.text_primary
-                                    } else {
-                                        theme.colors.text_secondary
-                                    })
-                                    .child(*label),
-                            )
+                sub_strip(cx)
+                    .px(px(4.0))
+                    .children(AUTH_TYPES.iter().map(|&(at, label)| {
+                        tab_item(
+                            SharedString::from(format!("auth-type-{at:?}")),
+                            label,
+                            at == auth_type,
+                            cx,
+                        )
+                        .px(px(14.0))
+                        .on_click(cx.listener(move |this, _, _, cx| this.set_auth_type(at, cx)))
                     })),
             )
-            .child(self.render_auth_content(auth_type, active_edit, edit_selection, cx))
+            .child(
+                div()
+                    .p(px(12.0))
+                    .child(self.render_auth_content(auth_type, cx)),
+            )
             .into_any_element()
     }
 
-    pub(super) fn render_auth_input(
+    /// An auth field under its 11px uppercase `label`, bound to `target`.
+    /// `masked` draws the text as dots (passwords, key values).
+    pub(super) fn render_auth_field(
         &mut self,
+        label: &'static str,
         id: &str,
         target: EditTarget,
-        text: &str,
         placeholder: &'static str,
-        is_editing: bool,
-        selection: Range<usize>,
-        cx: &mut Context<Self>,
-    ) -> impl IntoElement {
-        self.render_auth_input_impl(
-            id,
-            target,
-            text,
-            placeholder,
-            is_editing,
-            selection,
-            false,
-            cx,
-        )
-    }
-
-    pub(super) fn render_auth_input_masked(
-        &mut self,
-        id: &str,
-        target: EditTarget,
-        text: &str,
-        placeholder: &'static str,
-        is_editing: bool,
-        selection: Range<usize>,
-        cx: &mut Context<Self>,
-    ) -> impl IntoElement {
-        self.render_auth_input_impl(
-            id,
-            target,
-            text,
-            placeholder,
-            is_editing,
-            selection,
-            true,
-            cx,
-        )
-    }
-
-    pub(super) fn render_auth_input_impl(
-        &mut self,
-        id: &str,
-        target: EditTarget,
-        text: &str,
-        placeholder: &'static str,
-        is_editing: bool,
-        selection: Range<usize>,
         masked: bool,
         cx: &mut Context<Self>,
-    ) -> impl IntoElement {
-        let theme = theme::current(cx);
-        let display_text = if masked && !text.is_empty() {
-            "●".repeat(text.len())
+    ) -> gpui::Div {
+        let c = theme::current(cx).colors;
+        let text = self.get_edit_text(target);
+        let shown = if masked {
+            "●".repeat(text.chars().count())
         } else {
             text.to_string()
         };
-
+        let editing = self.active_edit == Some(target);
+        let selection = if editing {
+            self.edit_selection.clone()
+        } else {
+            0..0
+        };
         div()
-            .id(SharedString::from(id.to_string()))
-            .w_full()
-            .max_w(px(400.0))
+            .flex_1()
             .min_w(px(0.0))
-            .when(!is_editing, |el| el.h(px(32.0)).overflow_hidden())
-            .when(is_editing, |el| el.min_h(px(32.0)).py(px(6.0)))
-            .px(px(12.0))
             .flex()
-            .when(!is_editing, |el| el.items_center())
-            .border_1()
-            .cursor_text()
-            .when(is_editing, |el| el.border_color(theme.colors.accent))
-            .when(!is_editing, |el| {
-                el.border_color(gpui::transparent_black())
-                    .hover(|s| s.border_color(theme.colors.border))
-            })
-            .bg(theme.colors.bg_tertiary)
-            .text_size(px(12.0))
-            .on_mouse_down(
-                gpui::MouseButton::Left,
-                cx.listener(move |this, event: &MouseDownEvent, window, cx| {
-                    this.skip_blur = true;
-                    this.start_editing(target, window, cx);
-                    this.handle_edit_mouse_down(event, target, 7.2, cx);
-                }),
+            .flex_col()
+            .gap(px(6.0))
+            .child(
+                div()
+                    .text_size(px(text::META))
+                    .font_weight(gpui::FontWeight::MEDIUM)
+                    .text_color(c.text_secondary)
+                    .child(label),
             )
-            .on_mouse_move(cx.listener(|this, event: &MouseMoveEvent, _, cx| {
-                this.handle_edit_mouse_move(event, 7.2, cx);
-            }))
-            .on_mouse_up(
-                gpui::MouseButton::Left,
-                cx.listener(|this, event: &MouseUpEvent, _, cx| {
-                    this.handle_edit_mouse_up(event, cx);
-                }),
-            )
-            .child({
-                let entity = cx.entity();
-                canvas(
-                    move |bounds, _, cx| {
-                        entity.update(cx, |this, _| {
-                            this.edit_input_origins
-                                .insert(target, f32::from(bounds.origin.x) + 12.0);
-                        });
-                    },
-                    |_, _, _, _| {},
+            .child(
+                self.render_edit_box(
+                    id.to_string(),
+                    target,
+                    &shown,
+                    placeholder,
+                    editing,
+                    selection,
+                    AUTH_FRAME,
+                    Some(AUTH_FIELD_CHARS),
+                    cx,
                 )
-                .absolute()
-                .top_0()
-                .left_0()
-                .size_full()
-            })
-            .child(self.render_kv_text(
-                &display_text,
-                placeholder,
-                is_editing,
-                selection,
-                Some(50),
-                cx,
-            ))
+                .w_full()
+                .max_w(px(AUTH_FIELD_MAX_W)),
+            )
     }
 }

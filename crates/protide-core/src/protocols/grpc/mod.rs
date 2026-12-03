@@ -3,13 +3,11 @@
 mod grpc_encoding;
 mod grpc_streaming;
 
-use grpc_encoding::{grpc_decode_message, grpc_encode_message};
 pub use grpc_streaming::{
     StreamingResult, execute_bidi_streaming, execute_client_streaming, execute_server_streaming,
 };
 
-use prost::Message;
-use prost_reflect::{DescriptorPool, DynamicMessage};
+use prost_reflect::DescriptorPool;
 use std::path::Path;
 use std::time::Duration;
 
@@ -65,108 +63,28 @@ pub fn extract_services(pool: &DescriptorPool) -> Vec<GrpcService> {
         .collect()
 }
 
-/// Execute a unary gRPC call (blocking).
+/// Execute a unary gRPC call.
 ///
 /// `method_full_name` format: `ServiceName/MethodName` or `package.ServiceName/MethodName`
 /// (leading slash is optional).
 ///
 /// Returns `(response_json, elapsed)` on success.
-pub fn execute_unary_blocking(
+pub async fn execute_unary(
     url: &str,
     method_full_name: &str,
     message_json: &str,
     metadata: Vec<(String, String)>,
     proto_path: &Path,
 ) -> Result<(String, Duration), String> {
-    let start = std::time::Instant::now();
-
     let pool = parse_proto_file(proto_path)?;
     let method_desc = grpc_encoding::resolve_method(&pool, method_full_name)?;
-
-    let input_desc = method_desc.input();
-    let output_desc = method_desc.output();
-
-    // JSON → DynamicMessage → protobuf bytes
-    let request_msg = DynamicMessage::deserialize(
-        input_desc,
-        &mut serde_json::Deserializer::from_str(message_json),
-    )
-    .map_err(|e| format!("JSON parse error: {}", e))?;
-    let grpc_body = grpc_encode_message(&request_msg.encode_to_vec());
-
-    // Build HTTP URL: grpc:// → http://, grpcs:// → https://
-    let method_path = method_full_name.trim_start_matches('/');
-    let http_url = url
-        .trim_end_matches('/')
-        .replace("grpc://", "http://")
-        .replace("grpcs://", "https://");
-    let full_url = format!("{}/{}", http_url, method_path);
-    let use_h2c = http_url.starts_with("http://");
-
-    // Build reqwest blocking client with HTTP/2
-    let mut builder = reqwest::blocking::Client::builder().timeout(Duration::from_secs(30));
-    if use_h2c {
-        builder = builder.http2_prior_knowledge();
-    }
-    let client = builder
-        .build()
-        .map_err(|e| format!("Client build error: {}", e))?;
-
-    let mut req = client
-        .post(&full_url)
-        .header("content-type", "application/grpc+proto")
-        .header("te", "trailers")
-        .body(grpc_body);
-
-    for (key, value) in &metadata {
-        req = req.header(key.as_str(), value.as_str());
-    }
-
-    let response = req
-        .send()
-        .map_err(|e| format!("gRPC request failed: {}", e))?;
-
-    let elapsed = start.elapsed();
-
-    // Check grpc-status (status 0 = OK)
-    let grpc_status = response
-        .headers()
-        .get("grpc-status")
-        .and_then(|v| v.to_str().ok())
-        .and_then(|v| v.parse::<u32>().ok())
-        .unwrap_or(0);
-
-    if grpc_status != 0 {
-        let grpc_message = response
-            .headers()
-            .get("grpc-message")
-            .and_then(|v| v.to_str().ok())
-            .unwrap_or("Unknown gRPC error")
-            .to_string();
-        return Err(format!(
-            "gRPC error status {}: {}",
-            grpc_status, grpc_message
-        ));
-    }
-
-    let body_bytes = response
-        .bytes()
-        .map_err(|e| format!("Failed to read response body: {}", e))?;
-
-    let msg_bytes = grpc_decode_message(&body_bytes)?;
-
-    let response_msg = DynamicMessage::decode(output_desc, msg_bytes.as_ref())
-        .map_err(|e| format!("Protobuf decode error: {}", e))?;
-
-    let response_json = serde_json::to_string_pretty(&response_msg)
-        .map_err(|e| format!("JSON serialize error: {}", e))?;
-
-    Ok((response_json, elapsed))
+    let messages = [message_json.to_string()];
+    grpc_streaming::single_reply(url, method_full_name, &method_desc, &messages, metadata).await
 }
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use super::grpc_encoding::{grpc_decode_message, grpc_encode_message};
 
     #[test]
     fn test_grpc_encode_decode_roundtrip() {

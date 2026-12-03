@@ -13,7 +13,7 @@ pub(super) const URL_CHAR_WIDTH: f32 = URL_FONT_SIZE * 0.6;
 
 /// Horizontal padding inside the URL input. `url_input_left` already includes
 /// one of these; the visible text width is short by two.
-pub(super) const URL_INPUT_PADDING: f32 = 14.0;
+pub(super) const URL_INPUT_PADDING: f32 = 12.0;
 
 impl<E: WebSocketExecutor> RequestPanel<E> {
     /// Scroll actually applied to the painted URL text.

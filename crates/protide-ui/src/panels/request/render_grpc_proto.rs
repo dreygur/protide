@@ -3,71 +3,67 @@
 use gpui::{Context, IntoElement, ParentElement, Styled, div, prelude::*, px};
 
 use super::RequestPanel;
-use crate::theme;
+use super::select::GRPC_PROTO;
+use crate::components::ui_kit::{ButtonKind, button};
+use crate::theme::{self, MONO_FONT, sizes, text};
 use protide_core::execution::ws::WebSocketExecutor;
 
 impl<E: WebSocketExecutor> RequestPanel<E> {
     pub(super) fn render_grpc_proto_tab(&mut self, cx: &mut Context<Self>) -> gpui::AnyElement {
-        let theme = theme::current(cx);
-        let has_proto = self.grpc_proto_path.is_some();
+        let c = theme::current(cx).colors;
         let proto_path = self
             .grpc_proto_path
-            .clone()
-            .map(|p| p.display().to_string())
-            .unwrap_or_default();
+            .as_ref()
+            .map(|p| p.display().to_string());
+        let has_proto = proto_path.is_some();
 
         div()
             .id("grpc-proto-tab")
-            .w_full()
-            .h_full()
+            .size_full()
+            .p(px(12.0))
             .flex()
             .flex_col()
             .gap(px(12.0))
-            // Load proto button row
             .child(
                 div()
+                    .flex_none()
                     .w_full()
                     .flex()
                     .items_center()
                     .gap(px(12.0))
                     .child(
-                        div()
-                            .id("load-proto-btn")
+                        button("load-proto-btn", ButtonKind::Primary, cx)
+                            .h(px(sizes::INPUT_MD))
                             .px(px(16.0))
-                            .py(px(8.0))
-                            .bg(theme.colors.accent)
-                            .cursor_pointer()
-                            .hover(|s| s.opacity(0.9))
-                            .text_size(px(12.0))
-                            .text_color(theme.colors.bg_primary)
-                            .font_weight(gpui::FontWeight::MEDIUM)
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                this.load_proto_file(cx);
-                            }))
+                            .on_click(cx.listener(|this, _, _, cx| this.load_proto_file(cx)))
                             .child("Load .proto file"),
                     )
-                    .when(has_proto, |el| {
+                    .when_some(proto_path, |el, path| {
                         el.child(
                             div()
                                 .flex_1()
-                                .text_size(px(11.0))
-                                .text_color(theme.colors.text_muted)
-                                .overflow_x_hidden()
-                                .child(proto_path),
+                                .min_w_0()
+                                .overflow_hidden()
+                                .whitespace_nowrap()
+                                .text_ellipsis()
+                                .font_family(MONO_FONT)
+                                .text_size(px(text::META))
+                                .text_color(c.text_muted)
+                                .child(path),
                         )
                         .child(
                             div()
                                 .id("clear-proto-btn")
+                                .flex_none()
+                                .h(px(sizes::INPUT_MD))
                                 .px(px(12.0))
-                                .py(px(8.0))
-                                .bg(theme.colors.bg_tertiary)
+                                .flex()
+                                .items_center()
+                                .bg(c.bg_chip)
                                 .cursor_pointer()
-                                .text_size(px(11.0))
-                                .text_color(theme.colors.text_muted)
-                                .hover(|s| {
-                                    s.bg(theme.colors.method_delete.opacity(0.1))
-                                        .text_color(theme.colors.method_delete)
-                                })
+                                .text_size(px(text::META))
+                                .text_color(c.text_muted)
+                                .hover(|s| s.bg(c.error.opacity(0.1)).text_color(c.error))
                                 .on_click(cx.listener(|this, _, _, cx| {
                                     this.grpc_proto_path = None;
                                     this.grpc_proto_content.clear();
@@ -81,17 +77,17 @@ impl<E: WebSocketExecutor> RequestPanel<E> {
                         )
                     }),
             )
-            // Proto content display
             .child(
                 div()
                     .flex_1()
+                    .min_h_0()
                     .flex()
                     .flex_col()
                     .gap(px(4.0))
                     .child(
                         div()
-                            .text_size(px(11.0))
-                            .text_color(theme.colors.text_muted)
+                            .text_size(px(text::META))
+                            .text_color(c.text_muted)
                             .child("Proto Definition"),
                     )
                     .child(
@@ -100,29 +96,35 @@ impl<E: WebSocketExecutor> RequestPanel<E> {
                             .flex_1()
                             .w_full()
                             .border_1()
-                            .border_color(theme.colors.border)
-                            .bg(theme.colors.bg_secondary)
+                            .border_color(c.border_control)
+                            .bg(c.bg_secondary)
                             .p(px(12.0))
                             .overflow_scroll()
+                            .track_scroll(&self.texts.proto_scroll)
                             .when(has_proto, |el| {
                                 el.child(
                                     div()
-                                        .text_size(px(11.0))
-                                        .text_color(theme.colors.text_primary)
-                                        .font_family("monospace")
-                                        .child(self.grpc_proto_content.clone()),
+                                        .font_family(MONO_FONT)
+                                        .text_size(px(text::BODY))
+                                        .line_height(px(18.0))
+                                        .text_color(c.text_primary)
+                                        .child(self.text(
+                                            GRPC_PROTO,
+                                            0,
+                                            self.grpc_proto_content.clone(),
+                                            cx,
+                                        )),
                                 )
                             })
                             .when(!has_proto, |el| {
                                 el.child(
                                     div()
-                                        .w_full()
-                                        .h_full()
+                                        .size_full()
                                         .flex()
                                         .items_center()
                                         .justify_center()
-                                        .text_size(px(12.0))
-                                        .text_color(theme.colors.text_muted)
+                                        .text_size(px(text::BODY))
+                                        .text_color(c.text_muted)
                                         .child("No proto file loaded"),
                                 )
                             }),

@@ -133,8 +133,9 @@ fn describe_send_error(err: &reqwest::Error, url: &str) -> String {
     }
 }
 
-/// Execute a blocking HTTP (or GraphQL-over-HTTP) request.
-pub fn run_http(
+/// Execute an HTTP (or GraphQL-over-HTTP) request. Dropping the future
+/// closes its connection, which is how a request is cancelled.
+pub async fn run_http(
     url: &str,
     method: &str,
     headers: &[(String, String)],
@@ -156,7 +157,7 @@ pub fn run_http(
     let req_method = reqwest::Method::from_bytes(method.as_bytes())
         .map_err(|e| format!("Invalid HTTP method '{}': {}", method, e))?;
 
-    let client = reqwest::blocking::Client::builder()
+    let client = reqwest::Client::builder()
         .timeout(Duration::from_secs(timeout_secs))
         .danger_accept_invalid_certs(!verify_ssl)
         .build()
@@ -180,7 +181,7 @@ pub fn run_http(
             req_builder = req_builder.body(bytes.clone());
         }
         ExecutionBody::Multipart(parts) => {
-            let mut form = reqwest::blocking::multipart::Form::new();
+            let mut form = reqwest::multipart::Form::new();
             for part in parts {
                 match &part.value {
                     FormPartValue::Text(v) => {
@@ -191,7 +192,7 @@ pub fn run_http(
                         // silently dropping the part would send a request that
                         // looks successful but is missing the attachment.
                         let file_part =
-                            reqwest::blocking::multipart::Part::file(path).map_err(|e| {
+                            reqwest::multipart::Part::file(path).await.map_err(|e| {
                                 format!("Failed to attach file '{}': {}", path.display(), e)
                             })?;
                         form = form.part(part.name.clone(), file_part);
@@ -204,6 +205,7 @@ pub fn run_http(
 
     let response = req_builder
         .send()
+        .await
         .map_err(|e| describe_send_error(&e, &resolved_url))?;
     let elapsed = start.elapsed();
     let status = response.status().as_u16();
@@ -213,7 +215,7 @@ pub fn run_http(
         .iter()
         .map(|(k, v)| (k.to_string(), v.to_str().unwrap_or("").to_string()))
         .collect();
-    let body_str = response.text().unwrap_or_default();
+    let body_str = response.text().await.unwrap_or_default();
     let size = body_str.len();
 
     Ok(RawResponse {
@@ -260,8 +262,8 @@ pub(crate) fn status_text(status: u16) -> &'static str {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::execution::FormPart;
     use crate::execution::test_server::{TestServer, json_response, response};
+    use crate::execution::{CancelToken, FormPart, run_cancellable};
     use crate::test_support::TempDir;
 
     /// Send a plain HTTP request with the defaults every test wants:
@@ -272,7 +274,7 @@ mod tests {
         headers: &[(String, String)],
         body: &ExecutionBody,
     ) -> Result<RawResponse, String> {
-        run_http(
+        block(run_http(
             url,
             method,
             headers,
@@ -281,7 +283,12 @@ mod tests {
             5,
             true,
             false,
-        )
+        ))
+    }
+
+    /// Run `work` to completion; nothing in these tests cancels.
+    fn block<T>(work: impl Future<Output = Result<T, String>>) -> Result<T, String> {
+        run_cancellable(&CancelToken::default(), work)
     }
 
     fn hdr(k: &str, v: &str) -> (String, String) {
@@ -531,7 +538,7 @@ mod tests {
             variables: r#"{"id":1}"#.to_string(),
             operation_name: Some("Q".to_string()),
         };
-        run_http(
+        block(run_http(
             &server.url("/graphql"),
             "POST",
             &[],
@@ -540,7 +547,7 @@ mod tests {
             5,
             true,
             false,
-        )
+        ))
         .expect("send");
 
         let req = server.only_request();
@@ -646,7 +653,7 @@ mod tests {
     fn browser_profile_is_applied_but_user_headers_win() {
         let server = TestServer::json("{}");
         let headers = vec![hdr("user-agent", "protide-test/1.0")];
-        run_http(
+        block(run_http(
             &server.url("/"),
             "GET",
             &headers,
@@ -655,7 +662,7 @@ mod tests {
             5,
             true,
             true,
-        )
+        ))
         .expect("send");
 
         let req = server.only_request();
@@ -734,7 +741,7 @@ mod tests {
     fn honours_request_timeout() {
         let server = TestServer::stalled();
         let start = Instant::now();
-        let err = run_http(
+        let err = block(run_http(
             &server.url("/"),
             "GET",
             &[],
@@ -743,7 +750,7 @@ mod tests {
             1,
             true,
             false,
-        )
+        ))
         .expect_err("must time out or fail");
         assert!(
             start.elapsed() < Duration::from_secs(20),

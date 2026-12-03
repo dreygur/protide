@@ -1,7 +1,7 @@
 #[cfg(test)]
 mod tests {
     use crate::panels::response::{ResponseData, ResponsePanel};
-    use crate::test_support::init_theme;
+    use crate::test_support::{init_theme, menu_has};
     use gpui::TestAppContext;
 
     #[gpui::test]
@@ -243,10 +243,8 @@ mod tests {
             first_mouse: false,
         });
         cx.run_until_parked();
-        panel.read_with(cx, |p, _| {
-            assert!(p.json_context_menu.is_some(), "the row menu opens");
-            assert!(p.context_menu_pos.is_none(), "the body menu stays shut");
-        });
+        assert!(menu_has(cx, "Copy Path"), "the row menu opens");
+        assert!(!menu_has(cx, "Copy Response"), "the body menu stays shut");
     }
 
     // FIXED: the viewer's right click bubbled to the body, so the input's
@@ -286,9 +284,7 @@ mod tests {
             window.blur();
         });
         cx.run_until_parked();
-        panel.read_with(cx, |p, _| {
-            assert!(p.context_menu_pos.is_none(), "the input's own menu only");
-        });
+        assert!(!menu_has(cx, "Copy Response"), "the input's own menu only");
     }
 
     #[gpui::test]
@@ -325,7 +321,9 @@ mod tests {
 #[cfg(test)]
 mod header_selection_tests {
     use crate::panels::response::{ResponseData, ResponsePanel};
-    use crate::test_support::{bind_text_keys, drag, init_theme, painted};
+    use crate::test_support::{
+        bind_text_keys, copy_from_menu, drag, init_theme, menu_has, painted,
+    };
     use gpui::{Entity, Modifiers, MouseButton, TestAppContext, VisualTestContext, px};
 
     fn response(headers: Vec<(&str, &str)>) -> ResponseData {
@@ -393,7 +391,7 @@ mod header_selection_tests {
 
     #[gpui::test]
     async fn rows_copy_as_name_value_lines_by_key_and_by_menu(cx: &mut TestAppContext) {
-        let (panel, cx) = headers_panel(cx, vec![("a", "1"), ("b", "2")]);
+        let (_panel, cx) = headers_panel(cx, vec![("a", "1"), ("b", "2")]);
         let first = painted(cx, "hdr-row-0".to_string());
         let last = painted(cx, "hdr-value-1".to_string());
         drag(
@@ -407,12 +405,8 @@ mod header_selection_tests {
 
         cx.simulate_mouse_down(first.center(), MouseButton::Right, Modifiers::none());
         cx.run_until_parked();
-        panel.read_with(cx, |p, _| {
-            let menu = p.json_context_menu.as_ref().expect("the copy menu");
-            let copy = ("Copy".to_string(), "a: 1\nb: 2".to_string());
-            assert_eq!(menu.items, [copy]);
-            assert!(p.context_menu_pos.is_none(), "the body menu stays shut");
-        });
+        assert!(!menu_has(cx, "Copy Response"), "the body menu stays shut");
+        assert_eq!(copy_from_menu(cx, "Copy").as_deref(), Some("a: 1\nb: 2"));
     }
 
     #[gpui::test]
@@ -434,11 +428,10 @@ mod header_selection_tests {
 
         cx.simulate_mouse_down(text.center(), MouseButton::Right, Modifiers::none());
         cx.run_until_parked();
-        panel.read_with(cx, |p, _| {
-            let menu = p.json_context_menu.as_ref().expect("the copy menu");
-            let copy = ("Copy".to_string(), "connection refused".to_string());
-            assert_eq!(menu.items, [copy]);
-        });
+        assert_eq!(
+            copy_from_menu(cx, "Copy").as_deref(),
+            Some("connection refused")
+        );
     }
 
     // FIXED: a header selection outlived its tab, so Cmd+C on the Body tab
@@ -464,9 +457,9 @@ mod header_selection_tests {
         cx.run_until_parked();
         panel.read_with(cx, |p, _| {
             assert_eq!(crate::components::selection::selection_text(p), None);
-            let menu = p.json_context_menu.as_ref().expect("the row menu");
-            assert!(menu.items.iter().all(|(label, _)| label != "Copy"));
         });
+        assert!(menu_has(cx, "Copy Path"), "the row menu opens");
+        assert!(!menu_has(cx, "Copy"));
     }
 }
 
@@ -476,7 +469,9 @@ mod json_selection_tests {
 
     use crate::components::selection::selection_text;
     use crate::panels::response::{ResponseData, ResponsePanel};
-    use crate::test_support::{bind_text_keys, drag, init_theme, painted};
+    use crate::test_support::{
+        bind_text_keys, copy_from_menu, drag, init_theme, menu_has, painted,
+    };
 
     fn json_response(body: &str) -> ResponseData {
         ResponseData {
@@ -545,20 +540,16 @@ mod json_selection_tests {
 
     #[gpui::test]
     async fn the_row_menu_offers_copy_of_the_selection(cx: &mut TestAppContext) {
-        let (panel, cx) = panel_with(cx, r#"{"id":1,"name":"ada"}"#);
+        let (_panel, cx) = panel_with(cx, r#"{"id":1,"name":"ada"}"#);
         drag_rows(cx, 2, 3);
         let row = cx.debug_bounds("json-row-2").expect("the id row");
         cx.simulate_mouse_down(row.center(), MouseButton::Right, Modifiers::none());
         cx.run_until_parked();
-        panel.read_with(cx, |p, _| {
-            let menu = p.json_context_menu.as_ref().expect("the row menu");
-            let copy = (
-                "Copy".to_string(),
-                "\"id\": 1,\n  \"name\": \"ada\"".to_string(),
-            );
-            assert_eq!(menu.items.first(), Some(&copy));
-            assert!(menu.items.iter().any(|(label, _)| label == "Copy Value"));
-        });
+        assert!(menu_has(cx, "Copy Value"));
+        assert_eq!(
+            copy_from_menu(cx, "Copy").as_deref(),
+            Some("\"id\": 1,\n  \"name\": \"ada\"")
+        );
     }
 
     #[gpui::test]
@@ -602,5 +593,95 @@ mod json_selection_tests {
         });
         cx.run_until_parked();
         viewer.read_with(cx, |state, _| assert!(state.selected_range().is_empty()));
+    }
+}
+
+#[cfg(test)]
+mod chrome_tests {
+    use crate::panels::response::{BodyViewMode, ResponseData, ResponseEvent, ResponsePanel};
+    use crate::test_support::init_theme;
+    use gpui::{
+        AppContext, Context, Entity, IntoElement, Modifiers, MouseButton, ParentElement, Render,
+        Styled, TestAppContext, VisualTestContext, Window, div, px,
+    };
+
+    fn json(body: &str) -> ResponseData {
+        ResponseData {
+            status: 200,
+            status_text: "OK".to_string(),
+            headers: vec![("content-type".to_string(), "application/json".to_string())],
+            body: body.to_string(),
+            time: std::time::Duration::ZERO,
+            size: body.len(),
+        }
+    }
+
+    fn panel(cx: &mut TestAppContext) -> (Entity<ResponsePanel>, &mut VisualTestContext) {
+        init_theme(cx);
+        let (panel, cx) = cx.add_window_view(ResponsePanel::new);
+        panel.update(cx, |p, cx| p.set_response(json(r#"{"a":1}"#), cx));
+        cx.run_until_parked();
+        (panel, cx)
+    }
+
+    #[gpui::test]
+    async fn the_collapse_button_asks_the_window_to_fold_the_panel(cx: &mut TestAppContext) {
+        let (panel, cx) = panel(cx);
+        let events = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
+        let seen = events.clone();
+        cx.update(|_, cx| {
+            cx.subscribe(&panel, move |_, event: &ResponseEvent, _| {
+                seen.borrow_mut().push(*event)
+            })
+            .detach()
+        });
+        let button = cx.debug_bounds("response-collapse").expect("the button");
+        cx.simulate_click(button.center(), Modifiers::none());
+        assert_eq!(*events.borrow(), [ResponseEvent::ToggleCollapse]);
+    }
+
+    #[gpui::test]
+    async fn the_view_picker_switches_the_body_view(cx: &mut TestAppContext) {
+        let (panel, cx) = panel(cx);
+        let trigger = cx.debug_bounds("response-view-mode").expect("the picker");
+        cx.simulate_click(trigger.center(), Modifiers::none());
+        let raw = cx.debug_bounds("bvm-raw").expect("the Raw option");
+        cx.simulate_click(raw.center(), Modifiers::none());
+        panel.read_with(cx, |p, _| {
+            assert!(p.body_view_mode == BodyViewMode::Raw);
+            assert!(!p.view_menu_open);
+        });
+    }
+
+    /// The panel `left` px from the window's edge, as beside the request.
+    struct Offset(Entity<ResponsePanel>);
+
+    impl Render for Offset {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            div().size_full().pl(px(300.0)).child(self.0.clone())
+        }
+    }
+
+    // FIXED: the body menu took window coordinates as the panel's own, so
+    // beside the request it opened far right of the click.
+    #[gpui::test]
+    async fn the_body_menu_opens_at_the_click_in_a_panel_off_the_window_edge(
+        cx: &mut TestAppContext,
+    ) {
+        init_theme(cx);
+        let (_, cx) = cx.add_window_view(|window, cx| {
+            let panel = cx.new(|cx| ResponsePanel::new(window, cx));
+            panel.update(cx, |p, cx| p.set_response(json(r#"{"a":1}"#), cx));
+            Offset(panel)
+        });
+        cx.run_until_parked();
+        let tree = cx.debug_bounds("json-tree").expect("the tree");
+        let at = gpui::point(tree.left() + px(40.0), tree.bottom() - px(40.0));
+        cx.simulate_mouse_down(at, MouseButton::Right, Modifiers::none());
+        cx.run_until_parked();
+        let item = cx
+            .debug_bounds("menu-item-Copy Response")
+            .expect("the body menu");
+        assert!((item.left() - at.x).abs() < px(2.0), "{item:?} vs {at:?}");
     }
 }

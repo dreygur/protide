@@ -103,7 +103,18 @@ pub async fn execute_client_streaming(
     if !method_desc.is_client_streaming() {
         return Err("Method is not client streaming".to_string());
     }
+    single_reply(url, method_full_name, &method_desc, &messages, metadata).await
+}
 
+/// Send `messages` as one request and decode its single reply, with how long
+/// the exchange took. Unary and client streaming calls both end here.
+pub(super) async fn single_reply(
+    url: &str,
+    method_full_name: &str,
+    method_desc: &prost_reflect::MethodDescriptor,
+    messages: &[String],
+    metadata: Vec<(String, String)>,
+) -> Result<(String, Duration), String> {
     let method_path = method_full_name.trim_start_matches('/');
     let (client, full_url) = build_async_client(url, method_path)?;
 
@@ -116,7 +127,7 @@ pub async fn execute_client_streaming(
     }
 
     let mut body = Vec::new();
-    for msg_json in &messages {
+    for msg_json in messages {
         let request_msg = DynamicMessage::deserialize(
             method_desc.input(),
             &mut serde_json::Deserializer::from_str(msg_json),

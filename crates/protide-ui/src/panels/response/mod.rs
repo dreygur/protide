@@ -3,9 +3,9 @@
 use std::time::Duration;
 
 use gpui::{
-    Bounds, ClipboardItem, Context, Entity, IntoElement, MouseButton, MouseDownEvent, Pixels,
-    Point, Render, ScrollHandle, SharedString, Styled, UniformListScrollHandle, WeakEntity, Window,
-    canvas, deferred, div, prelude::*, px, uniform_list,
+    ClipboardItem, Context, Entity, IntoElement, MouseButton, MouseDownEvent, Render, ScrollHandle,
+    SharedString, Styled, UniformListScrollHandle, WeakEntity, Window, deferred, div, prelude::*,
+    px, uniform_list,
 };
 use gpui_component::scroll::ScrollableElement;
 
@@ -13,8 +13,7 @@ use gpui_component::scroll::ScrollableElement;
 pub(super) const WRAP_MODE_MAX_ROWS: usize = 2000;
 
 use crate::components::icons::{
-    ICON_ARROW_DOWN, ICON_CHECK, ICON_CIRCLE_CHECK, ICON_CLOSE, ICON_COPY, ICON_GLOBE, ICON_MD,
-    ICON_SM, icon,
+    ICON_ARROW_DOWN, ICON_CHECK, ICON_CIRCLE_X, ICON_CLOSE, ICON_COPY, ICON_MD, ICON_SM, icon,
 };
 use crate::components::json_tree::ROW_FONT;
 use crate::components::selection::TextSelection;
@@ -36,13 +35,15 @@ pub mod render_headers;
 pub mod render_html_preview;
 pub mod render_json;
 pub mod render_json_row;
+mod render_menus;
+mod render_status;
 pub mod render_tabs;
 pub mod render_tests;
 pub mod render_util;
 pub mod types;
 
 pub use crate::components::json_tree::JsonRow;
-pub use json::JsonCtxMenu;
+pub use render_tabs::collapsed_response_strip;
 pub use types::format_size;
 pub use types::*;
 
@@ -64,6 +65,8 @@ pub struct ResponsePanel {
     pub(super) body_pending: Option<(String, String)>,
     /// Which sub-view is active in the Body tab: Pretty / Raw / Preview
     pub(super) body_view_mode: BodyViewMode,
+    /// The status row's Pretty / Raw / Preview listbox is open
+    pub(super) view_menu_open: bool,
     /// Unmodified response body, used by the Raw view and Preview renderer
     pub(super) raw_body: String,
     /// Pretty-printed body text (same language as body_viewer was last set to)
@@ -102,15 +105,11 @@ pub struct ResponsePanel {
     /// Active column drag: (drag_id, start_x, start_width)
     /// drag_id: 0=resp_header_col1, 1=cookie_col1, 2=cookie_col3, 3=cookie_col4
     pub(super) resp_col_drag: Option<(u8, f32, f32)>,
-    /// Right-click context menu position (window coords) for body-level copy menu
-    pub(super) context_menu_pos: Option<gpui::Point<gpui::Pixels>>,
-    /// Window-space origin of this panel, captured each frame for JSON context-menu positioning
-    pub(super) bounds_origin: Point<Pixels>,
-    /// Active JSON tree right-click context menu
-    pub(super) json_context_menu: Option<JsonCtxMenu>,
     /// Over the JSON tree and the headers table
     pub(super) text_selection: TextSelection,
 }
+
+impl gpui::EventEmitter<ResponseEvent> for ResponsePanel {}
 
 impl ResponsePanel {
     pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
@@ -126,6 +125,7 @@ impl ResponsePanel {
             body_viewer,
             body_pending: None,
             body_view_mode: BodyViewMode::Pretty,
+            view_menu_open: false,
             raw_body: String::new(),
             formatted_body: String::new(),
             formatted_lang: String::new(),
@@ -146,9 +146,6 @@ impl ResponsePanel {
             cookie_col3_w: 100.0,
             cookie_col4_w: 80.0,
             resp_col_drag: None,
-            context_menu_pos: None,
-            bounds_origin: Point::default(),
-            json_context_menu: None,
             text_selection: TextSelection::new(Some(json_select::JSON_SURFACE), cx),
         }
     }

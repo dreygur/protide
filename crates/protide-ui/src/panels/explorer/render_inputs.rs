@@ -1,98 +1,23 @@
 use super::*;
+use crate::components::ui_kit::field;
+use crate::theme::text;
 use gpui::{
-    AnyElement, Context, IntoElement, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent,
-    ParentElement, SharedString, Styled, Window, canvas, div, px,
+    Context, IntoElement, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, ParentElement,
+    SharedString, Styled, Window, canvas, div, px,
 };
 
+/// Text size of the explorer's own inputs (env fields, rename), in the mono font.
+pub(super) const FIELD_TEXT: f32 = text::BODY;
+/// Width of one mono character at `FIELD_TEXT`.
+pub(super) const FIELD_CHAR_W: f32 = FIELD_TEXT * 0.6;
+/// Inner left and right padding of an env field.
+pub(super) const FIELD_PAD: f32 = 8.0;
+/// Inner left padding of the rename field.
+const RENAME_PAD: f32 = 4.0;
+
 impl ExplorerPanel {
-    pub(super) fn render_text_input_w(
-        &mut self,
-        id: impl Into<SharedString>,
-        target: EnvEditTarget,
-        text: &str,
-        placeholder: &'static str,
-        is_editing: bool,
-        selection: std::ops::Range<usize>,
-        width: f32,
-        cx: &mut Context<Self>,
-    ) -> impl IntoElement {
-        let theme = theme::current(cx);
-        let text = text.to_string();
-
-        div()
-            .id(id.into())
-            .w(px(width))
-            .min_w(px(40.0))
-            .h(px(28.0))
-            .px(px(6.0))
-            .flex()
-            .items_center()
-            .overflow_hidden()
-            .border_1()
-            .cursor_text()
-            .when(is_editing, |el| el.border_color(theme.colors.accent))
-            .when(!is_editing, |el| el.border_color(theme.colors.border))
-            .bg(theme.colors.bg_tertiary)
-            .text_size(px(11.0))
-            .on_mouse_down(
-                MouseButton::Left,
-                cx.listener(move |this, event: &MouseDownEvent, window, cx| {
-                    this.start_editing(target, window, cx);
-                    this.handle_edit_mouse_down(event, target, 6.6, cx);
-                }),
-            )
-            .on_mouse_move(cx.listener(|this, event: &MouseMoveEvent, _, cx| {
-                this.handle_edit_mouse_move(event, 6.6, cx);
-            }))
-            .on_mouse_up(
-                MouseButton::Left,
-                cx.listener(|this, event: &MouseUpEvent, _, cx| {
-                    this.handle_edit_mouse_up(event, cx);
-                }),
-            )
-            .child({
-                let entity = cx.entity();
-                canvas(
-                    move |bounds, _, cx| {
-                        entity.update(cx, |this, _| {
-                            this.edit_input_origins
-                                .insert(target, f32::from(bounds.origin.x) + 6.0);
-                            this.edit_input_widths
-                                .insert(target, f32::from(bounds.size.width));
-                        });
-                    },
-                    |_, _, _, _| {},
-                )
-                .absolute()
-                .top_0()
-                .left_0()
-                .size_full()
-            })
-            .child({
-                let max_chars = (((width - 12.0) / 6.6).max(1.0)) as usize;
-                let scroll = if is_editing {
-                    self.edit_scroll_offsets
-                        .get(&target)
-                        .copied()
-                        .unwrap_or(0.0)
-                } else {
-                    0.0
-                };
-                render_text_view_with_max_scrolled(
-                    &text,
-                    &selection,
-                    is_editing,
-                    11.0,
-                    theme.colors.text_primary,
-                    Some(placeholder),
-                    theme.colors.text_muted,
-                    Some(max_chars),
-                    theme.colors.accent.opacity(0.25),
-                    scroll,
-                )
-            })
-    }
-
+    /// An env editor field over `target`: `width` px wide, or filling the row
+    /// when `None`.
     pub(super) fn render_text_input(
         &mut self,
         id: impl Into<SharedString>,
@@ -101,38 +26,39 @@ impl ExplorerPanel {
         placeholder: &'static str,
         is_editing: bool,
         selection: std::ops::Range<usize>,
+        width: Option<f32>,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
         let theme = theme::current(cx);
-        let text = text.to_string();
+        let scroll = if is_editing {
+            self.edit_scroll_offsets
+                .get(&target)
+                .copied()
+                .unwrap_or(0.0)
+        } else {
+            0.0
+        };
+        let max_chars = width.map(|w| ((w - 2.0 * FIELD_PAD) / FIELD_CHAR_W).max(1.0) as usize);
 
-        div()
+        field(is_editing, cx)
             .id(id.into())
-            .flex_1()
-            .min_w(px(0.0))
-            .h(px(28.0))
-            .px(px(6.0))
-            .flex()
-            .items_center()
+            .px(px(FIELD_PAD))
+            .when_some(width, |el, w| el.flex_none().w(px(w)).min_w(px(40.0)))
+            .when(width.is_none(), |el| el.flex_1().min_w(px(0.0)))
             .overflow_hidden()
-            .border_1()
             .cursor_text()
-            .when(is_editing, |el| el.border_color(theme.colors.accent))
-            .when(!is_editing, |el| el.border_color(theme.colors.border))
-            .bg(theme.colors.bg_tertiary)
-            .text_size(px(11.0))
             .on_mouse_down(
-                gpui::MouseButton::Left,
+                MouseButton::Left,
                 cx.listener(move |this, event: &MouseDownEvent, window, cx| {
                     this.start_editing(target, window, cx);
-                    this.handle_edit_mouse_down(event, target, 6.6, cx);
+                    this.handle_edit_mouse_down(event, target, FIELD_CHAR_W, cx);
                 }),
             )
             .on_mouse_move(cx.listener(|this, event: &MouseMoveEvent, _, cx| {
-                this.handle_edit_mouse_move(event, 6.6, cx);
+                this.handle_edit_mouse_move(event, FIELD_CHAR_W, cx);
             }))
             .on_mouse_up(
-                gpui::MouseButton::Left,
+                MouseButton::Left,
                 cx.listener(|this, event: &MouseUpEvent, _, cx| {
                     this.handle_edit_mouse_up(event, cx);
                 }),
@@ -143,7 +69,7 @@ impl ExplorerPanel {
                     move |bounds, _, cx| {
                         entity.update(cx, |this, _| {
                             this.edit_input_origins
-                                .insert(target, f32::from(bounds.origin.x) + 6.0);
+                                .insert(target, f32::from(bounds.origin.x) + FIELD_PAD);
                             this.edit_input_widths
                                 .insert(target, f32::from(bounds.size.width));
                         });
@@ -155,64 +81,36 @@ impl ExplorerPanel {
                 .left_0()
                 .size_full()
             })
-            .child({
-                let scroll = if is_editing {
-                    self.edit_scroll_offsets
-                        .get(&target)
-                        .copied()
-                        .unwrap_or(0.0)
-                } else {
-                    0.0
-                };
-                self.render_text_content_scrolled(
-                    text,
-                    placeholder,
-                    is_editing,
-                    selection,
-                    scroll,
-                    cx,
-                )
-            })
+            .child(render_text_view_with_max_scrolled(
+                text,
+                &selection,
+                is_editing,
+                FIELD_TEXT,
+                theme.colors.text_primary,
+                Some(placeholder),
+                theme.colors.text_muted,
+                max_chars,
+                theme.colors.accent.opacity(0.25),
+                scroll,
+                &[],
+            ))
     }
 
-    pub(super) fn render_text_content_scrolled(
-        &self,
-        text: String,
-        placeholder: &'static str,
-        is_focused: bool,
-        selection: std::ops::Range<usize>,
-        scroll_offset_x: f32,
-        cx: &Context<Self>,
-    ) -> AnyElement {
-        let theme = theme::current(cx);
-        render_text_view_with_max_scrolled(
-            &text,
-            &selection,
-            is_focused,
-            11.0,
-            theme.colors.text_primary,
-            Some(placeholder),
-            theme.colors.text_muted,
-            None,
-            theme.colors.accent.opacity(0.25),
-            scroll_offset_x,
-        )
-    }
-
+    /// The rename field over a tree row's name: accent border, whole name
+    /// selected when it opens.
     pub(super) fn render_rename_input(&self, cx: &Context<Self>) -> impl IntoElement {
         let theme = theme::current(cx);
-        let text = self.rename_text.clone();
-        let selection = self.rename_selection.clone();
 
         div()
             .id("rename-input")
             .flex_1()
             .min_w(px(0.0))
-            .h(px(28.0))
-            .px(px(4.0))
+            .h(px(theme::sizes::INPUT_SM))
+            .mr(px(6.0))
+            .px(px(RENAME_PAD))
             .flex()
             .items_center()
-            .bg(theme.colors.bg_tertiary)
+            .bg(theme.colors.bg_elevated)
             .border_1()
             .border_color(theme.colors.accent)
             .overflow_hidden()
@@ -242,7 +140,7 @@ impl ExplorerPanel {
                 canvas(
                     move |bounds, _, cx| {
                         entity.update(cx, |this, _| {
-                            this.rename_input_origin = f32::from(bounds.origin.x) + 4.0;
+                            this.rename_input_origin = f32::from(bounds.origin.x) + RENAME_PAD;
                         });
                     },
                     |_, _, _, _| {},
@@ -253,16 +151,17 @@ impl ExplorerPanel {
                 .size_full()
             })
             .child(render_text_view_with_max_scrolled(
-                &text,
-                &selection,
+                &self.rename_text,
+                &self.rename_selection,
                 true,
-                12.0,
+                FIELD_TEXT,
                 theme.colors.text_primary,
                 None,
                 theme.colors.text_muted,
                 None,
                 theme.colors.accent.opacity(0.25),
                 0.0,
+                &[],
             ))
     }
 }

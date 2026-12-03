@@ -1,5 +1,7 @@
 use super::*;
 use crate::components::read_only_input;
+use crate::components::ui_kit::{ButtonKind, button, icon_btn, tooltip_text};
+use crate::theme::text;
 use gpui::{
     Context, FontWeight, IntoElement, ParentElement, SharedString, Styled, div, prelude::*, px,
 };
@@ -48,7 +50,7 @@ impl MainWindow {
                                 .id(SharedString::from(format!("codegen-tab-{}", label)))
                                 .px(px(8.0))
                                 .py(px(3.0))
-                                .text_size(px(11.0))
+                                .text_size(px(text::META))
                                 .font_weight(FontWeight::MEDIUM)
                                 .cursor_pointer()
                                 .when(is_active, |el| {
@@ -58,10 +60,13 @@ impl MainWindow {
                                         .border_color(theme.colors.accent.opacity(0.3))
                                 })
                                 .when(!is_active, |el| {
-                                    el.text_color(theme.colors.text_secondary).hover(|s| {
-                                        s.bg(theme.colors.bg_tertiary)
-                                            .text_color(theme.colors.text_primary)
-                                    })
+                                    el.text_color(theme.colors.text_secondary)
+                                        .border_1()
+                                        .border_color(gpui::transparent_black())
+                                        .hover(|s| {
+                                            s.bg(theme.colors.hover)
+                                                .text_color(theme.colors.text_primary)
+                                        })
                                 })
                                 .on_click(cx.listener(move |this, _, window, cx| {
                                     this.request_panel.update(cx, |panel, cx| {
@@ -72,20 +77,11 @@ impl MainWindow {
                         }),
                     ))
                     .child(
-                        div()
-                            .id("codegen-copy")
-                            .h(px(28.0))
+                        button("codegen-copy", ButtonKind::Secondary, cx)
                             .px(px(10.0))
-                            .flex()
-                            .items_center()
                             .gap(px(4.0))
-                            .text_size(px(11.0))
+                            .text_size(px(text::META))
                             .text_color(theme.colors.text_secondary)
-                            .cursor_pointer()
-                            .bg(theme.colors.bg_elevated)
-                            .border_1()
-                            .border_color(theme.colors.border)
-                            .hover(|s| s.bg(theme.colors.bg_tertiary))
                             .on_click(cx.listener(|this, _, _, cx| {
                                 this.request_panel
                                     .update(cx, |panel, cx| panel.copy_generated_code(cx));
@@ -94,23 +90,12 @@ impl MainWindow {
                             .child("Copy"),
                     )
                     .child(
-                        div()
-                            .id("codegen-close")
-                            .size(px(28.0))
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .cursor_pointer()
-                            .text_color(theme.colors.text_muted)
-                            .hover(|s| {
-                                s.bg(theme.colors.bg_elevated)
-                                    .text_color(theme.colors.text_primary)
-                            })
+                        icon_btn("codegen-close", ICON_CLOSE, cx)
+                            .tooltip(tooltip_text("Close code panel"))
                             .on_click(cx.listener(|this, _, _, cx| {
                                 this.request_panel
                                     .update(cx, |panel, cx| panel.close_codegen_panel(cx));
-                            }))
-                            .child(icon(ICON_CLOSE, ICON_SM, theme.colors.text_muted)),
+                            })),
                     ),
             )
             .child(div().flex_1().overflow_hidden().child(editor))

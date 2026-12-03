@@ -84,7 +84,7 @@ pub fn run_collection(config: RunConfig, tx: Sender<RunProgress>) {
 
         let result = check_trusted(&req, &path, &config.trust).and_then(|()| {
             let exec_req = build_execution_request(&req, &env);
-            std::thread::spawn(move || execution::execute(exec_req))
+            std::thread::spawn(move || execution::execute(exec_req, &Default::default()))
                 .join()
                 .unwrap_or_else(|_| Err("Request thread panicked".to_string()))
         });

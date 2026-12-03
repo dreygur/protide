@@ -12,7 +12,7 @@ impl<E: WebSocketExecutor> RequestPanel<E> {
     /// opened when down and sends the composed message once live, so the
     /// shortcut never drops a session the way the button's disconnect does.
     pub(crate) fn send_or_connect(&mut self, cx: &mut Context<Self>) {
-        if self.loading {
+        if self.is_loading() {
             return;
         }
         match self.request_mode {

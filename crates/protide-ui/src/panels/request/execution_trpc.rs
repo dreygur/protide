@@ -33,7 +33,6 @@ impl<E: WebSocketExecutor> RequestPanel<E> {
             }
         };
 
-        self.loading = false;
         self.trpc_pg_loading = false;
         self.trpc_pg_status = Some(status);
         self.trpc_pg_elapsed = Some(elapsed);
@@ -61,7 +60,6 @@ impl<E: WebSocketExecutor> RequestPanel<E> {
             return;
         }
 
-        self.loading = true;
         self.trpc_pg_loading = true;
         self.trpc_pg_response = None;
         self.trpc_pg_error = None;
@@ -96,19 +94,15 @@ impl<E: WebSocketExecutor> RequestPanel<E> {
 
         log::info!("tRPC {} {}", url, procedure);
 
-        cx.spawn(
-            async move |this: gpui::WeakEntity<Self>, cx: &mut gpui::AsyncApp| {
-                let result = run_blocking(cx, move || {
-                    protide_core::protocols::trpc::execute_trpc(&url, &procedure, &params, headers)
-                })
-                .await
-                .unwrap_or_else(|_| Err("tRPC thread panicked".to_string()));
-
-                cx.update(|cx| {
-                    let _ = this.update(cx, |panel, cx| panel.apply_trpc_result(result, cx));
-                });
+        self.spawn_request(
+            move |cancel| {
+                run_cancellable(
+                    cancel,
+                    protide_core::protocols::trpc::execute_trpc(&url, &procedure, &params, headers),
+                )
             },
-        )
-        .detach();
+            Self::apply_trpc_result,
+            cx,
+        );
     }
 }
