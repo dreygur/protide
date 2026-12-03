@@ -61,12 +61,8 @@ impl ResponsePanel {
         self.json_value = serde_json::from_str::<serde_json::Value>(&response.body).ok();
         self.json_tree_collapsed.clear();
         self.expanded_strings.clear();
-        self.json_sel = None;
-        self.json_selecting = false;
-        // Header selections are byte offsets into the *old* response's header
-        // values; carrying them over would highlight (and copy) arbitrary spans
-        // of the new response's headers.
-        self.hdr_sel = None;
+        // Header and JSON selections are offsets into the old response.
+        self.text_selection.clear();
         self.rebuild_json_rows();
 
         self.response = Some(response);

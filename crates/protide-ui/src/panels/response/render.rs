@@ -1,5 +1,6 @@
 use super::*;
 use crate::components::clip::clip_lines;
+use crate::components::selection::{selection_root, selection_text};
 
 impl Render for ResponsePanel {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
@@ -50,24 +51,30 @@ impl Render for ResponsePanel {
             )
             .child(self.render_tabs(cx))
             .child(
-                div()
+                selection_root(&self.text_selection, cx)
                     .id("response-content")
                     .flex_1()
                     .w_full()
                     .p(px(12.0))
                     .overflow_hidden()
                     .relative()
-                    // Right-click to show copy context menu
-                    .when(has_response, |el| {
-                        el.on_mouse_down(
-                            MouseButton::Right,
-                            cx.listener(|this, event: &MouseDownEvent, _, cx| {
+                    // A right click on a selection offers to copy it, and
+                    // anywhere else opens the body's menu.
+                    .on_mouse_down(
+                        MouseButton::Right,
+                        cx.listener(move |this, event: &MouseDownEvent, _, cx| {
+                            if let Some(text) = selection_text(this) {
+                                let items = vec![("Copy".to_string(), text)];
+                                this.open_copy_menu(event.position, items, cx);
+                            } else if has_response {
                                 this.context_menu_pos = Some(event.position);
-                                cx.stop_propagation();
                                 cx.notify();
-                            }),
-                        )
-                    })
+                            } else {
+                                return;
+                            }
+                            cx.stop_propagation();
+                        }),
+                    )
                     .child(self.render_content(cx)),
             )
             // Body-level right-click context menu (copy / clear)

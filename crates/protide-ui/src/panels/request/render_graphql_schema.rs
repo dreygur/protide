@@ -2,6 +2,8 @@
 
 use gpui::{Context, IntoElement, ParentElement, SharedString, Styled, div, prelude::*, px};
 
+use super::super::request_types::EditTarget;
+use super::select::{GQL_ERROR, GQL_KIND, GQL_NAME};
 use super::{GraphqlSchemaState, RequestPanel};
 use crate::components::icons::{ICON_FILE, ICON_MD, ICON_SM, icon};
 use crate::theme;
@@ -144,7 +146,7 @@ impl<E: WebSocketExecutor> RequestPanel<E> {
                                 div()
                                     .text_size(px(11.0))
                                     .text_color(theme.colors.text_muted)
-                                    .child(SharedString::from(msg)),
+                                    .child(self.text(GQL_ERROR, 0, msg, cx)),
                             ),
                     )
                     .into_any_element()
@@ -169,32 +171,20 @@ impl<E: WebSocketExecutor> RequestPanel<E> {
                     .gap(px(4.0))
                     .child(
                         div()
-                            .id("gql-schema-search-box")
                             .w_full()
-                            .h(px(28.0))
                             .flex()
                             .items_center()
                             .gap(px(6.0))
-                            .px(px(8.0))
-                            .bg(theme.colors.bg_secondary)
+                            .pl(px(8.0))
+                            .bg(theme.colors.bg_tertiary)
                             .border_1()
                             .border_color(theme.colors.border)
                             .child(icon(ICON_SEARCH, ICON_SM, theme.colors.text_muted))
-                            .child(
-                                div()
-                                    .flex_1()
-                                    .text_size(px(12.0))
-                                    .text_color(if search.is_empty() {
-                                        theme.colors.text_muted
-                                    } else {
-                                        theme.colors.text_primary
-                                    })
-                                    .child(if search.is_empty() {
-                                        SharedString::from("Filter types…")
-                                    } else {
-                                        SharedString::from(search.clone())
-                                    }),
-                            ),
+                            .child(self.render_input(
+                                EditTarget::GqlSchemaSearch,
+                                "Filter types…",
+                                cx,
+                            )),
                     )
                     .child(
                         div()
@@ -215,6 +205,7 @@ impl<E: WebSocketExecutor> RequestPanel<E> {
                             .flex_col()
                             .id("gql-schema-type-list")
                             .overflow_scroll()
+                            .track_scroll(&self.texts.gql_types_scroll)
                             .children(filtered.iter().enumerate().map(|(i, t)| {
                                 let kind_color = match t.kind.as_str() {
                                     "OBJECT" => theme.colors.method_post,
@@ -226,6 +217,7 @@ impl<E: WebSocketExecutor> RequestPanel<E> {
                                 };
                                 div()
                                     .id(SharedString::from(format!("gql-type-{}", i)))
+                                    .debug_selector(move || format!("gql-type-{i}"))
                                     .w_full()
                                     .h(px(26.0))
                                     .flex()
@@ -244,14 +236,14 @@ impl<E: WebSocketExecutor> RequestPanel<E> {
                                             .text_size(px(9.0))
                                             .font_weight(gpui::FontWeight::BOLD)
                                             .text_color(kind_color)
-                                            .child(SharedString::from(t.kind.clone())),
+                                            .child(self.text(GQL_KIND, i, t.kind.clone(), cx)),
                                     )
                                     .child(
                                         div()
                                             .flex_1()
                                             .text_size(px(12.0))
                                             .text_color(theme.colors.text_primary)
-                                            .child(SharedString::from(t.name.clone())),
+                                            .child(self.text(GQL_NAME, i, t.name.clone(), cx)),
                                     )
                             })),
                     )
@@ -266,6 +258,7 @@ impl<E: WebSocketExecutor> RequestPanel<E> {
             .flex()
             .flex_col()
             .gap(px(4.0))
+            .track_focus(&self.edit_focus)
             .child(toolbar)
             .child(body)
             .into_any_element()

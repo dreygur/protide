@@ -3,9 +3,10 @@ use std::collections::HashSet;
 
 use gpui::{SharedString, div, prelude::*, px};
 
-use super::{COLLAPSE_CHARS, JsonRow, JsonRowActions, PrimVal, ROW_FONT, RowKind};
+use super::lines::{KEY_SEP, brackets, folded_summary, key_len, quoted_key, row_key};
+use super::{COLLAPSE_CHARS, JsonRow, JsonRowActions, PrimVal, RowKind};
 use crate::components::clip::clip_body;
-use crate::components::selectable_text::{SelectionRange, render_selectable_json_value};
+use crate::components::selection::LinePaint;
 
 /// `txt` cut by `clip_body`, shared as is when nothing is cut. Layout takes
 /// the whole text even on a fixed height line.
@@ -37,30 +38,36 @@ pub(super) fn render_json_row_content(
     actions: &JsonRowActions,
     wrap_mode: bool,
     expanded: &HashSet<String>,
-    sel_range: Option<&SelectionRange>,
+    paint: &LinePaint,
 ) -> gpui::AnyElement {
     let key_color = colors.info;
     let colon_color = colors.text_secondary.opacity(0.45);
+    let c_accent = colors.accent;
     let key_span = move |k: &str| -> gpui::AnyElement {
+        let quoted = quoted_key(k);
+        let sep_at = quoted.len();
         div()
             .flex_shrink_0()
             .flex()
             .items_center()
             .whitespace_nowrap()
+            .child(div().text_color(key_color).child(paint.text(quoted, 0)))
             .child(
                 div()
-                    .text_color(key_color)
-                    .child(SharedString::from(format!("\"{}\"", k))),
+                    .flex_shrink_0()
+                    .text_color(colon_color)
+                    .child(paint.text(KEY_SEP, sep_at)),
             )
-            .child(div().flex_shrink_0().text_color(colon_color).child(": "))
             .into_any_element()
     };
+    // Where the value or opening bracket starts in the line.
+    let body_at = key_len(row_key(row));
+    let body = move |text: SharedString| paint.text(text, body_at);
 
     let c_secondary = colors.text_secondary;
     let c_patch = colors.method_patch;
     let c_put = colors.method_put;
     let c_success = colors.status_success;
-    let c_accent = colors.accent;
 
     match &row.kind {
         RowKind::Leaf { key, val, path } => {
@@ -96,7 +103,12 @@ pub(super) fn render_json_row_content(
                     .flex()
                     .flex_col()
                     .gap(px(2.0))
-                    .child(div().whitespace_normal().text_color(col).child(display))
+                    .child(
+                        div()
+                            .whitespace_normal()
+                            .text_color(col)
+                            .child(body(display)),
+                    )
                     .child(
                         div()
                             .id(SharedString::from(format!("str-toggle-{line_num}")))
@@ -128,15 +140,9 @@ pub(super) fn render_json_row_content(
                         div()
                             .flex_1()
                             .min_w(px(0.))
-                            .child(render_selectable_json_value(
-                                gpui::ElementId::Integer(line_num as u64),
-                                &txt,
-                                sel_range,
-                                line_num - 1,
-                                col,
-                                c_accent.opacity(0.3),
-                                ROW_FONT,
-                            )),
+                            .cursor_text()
+                            .text_color(col)
+                            .child(body(txt)),
                     )
                     .into_any_element()
             } else {
@@ -157,14 +163,14 @@ pub(super) fn render_json_row_content(
                             .text_ellipsis()
                             .whitespace_nowrap()
                             .text_color(col)
-                            .child(clipped(&txt)),
+                            .child(body(clipped(&txt))),
                     )
                     .into_any_element()
             }
         }
 
         RowKind::Open { key, arr, .. } => {
-            let bracket = if *arr { "[" } else { "{" };
+            let bracket = SharedString::new_static(brackets(*arr).0);
             div()
                 .flex_1()
                 .min_w(px(0.))
@@ -173,29 +179,37 @@ pub(super) fn render_json_row_content(
                 .items_center()
                 .whitespace_nowrap()
                 .when_some(key.as_deref(), |el, k| el.child(key_span(k)))
-                .child(div().flex_shrink_0().text_color(c_secondary).child(bracket))
+                .child(
+                    div()
+                        .flex_shrink_0()
+                        .text_color(c_secondary)
+                        .child(body(bracket)),
+                )
                 .into_any_element()
         }
         RowKind::Close { arr, .. } => {
-            let bracket = if *arr { "]" } else { "}" };
+            let bracket = SharedString::new_static(brackets(*arr).1);
             div()
                 .flex_1()
                 .overflow_hidden()
                 .flex()
                 .items_center()
                 .whitespace_nowrap()
-                .child(div().flex_shrink_0().text_color(c_secondary).child(bracket))
+                .child(
+                    div()
+                        .flex_shrink_0()
+                        .text_color(c_secondary)
+                        .child(body(bracket)),
+                )
                 .into_any_element()
         }
         RowKind::Folded {
             key, arr, count, ..
         } => {
-            let (open, close) = if *arr { ("[", "]") } else { ("{", "}") };
-            let summary = SharedString::from(format!(
-                " {} {} ",
-                count,
-                if *arr { "items" } else { "keys" }
-            ));
+            let (open, close) = brackets(*arr);
+            let summary = folded_summary(*arr, *count);
+            let summary_at = body_at + open.len();
+            let close_at = summary_at + summary.len();
             let dim = c_secondary.opacity(0.5);
             div()
                 .flex_1()
@@ -204,9 +218,24 @@ pub(super) fn render_json_row_content(
                 .items_center()
                 .whitespace_nowrap()
                 .when_some(key.as_deref(), |el, k| el.child(key_span(k)))
-                .child(div().flex_shrink_0().text_color(c_secondary).child(open))
-                .child(div().flex_shrink_0().text_color(dim).child(summary))
-                .child(div().flex_shrink_0().text_color(c_secondary).child(close))
+                .child(
+                    div()
+                        .flex_shrink_0()
+                        .text_color(c_secondary)
+                        .child(body(open.into())),
+                )
+                .child(
+                    div()
+                        .flex_shrink_0()
+                        .text_color(dim)
+                        .child(paint.text(summary, summary_at)),
+                )
+                .child(
+                    div()
+                        .flex_shrink_0()
+                        .text_color(c_secondary)
+                        .child(paint.text(close, close_at)),
+                )
                 .into_any_element()
         }
     }

@@ -5,47 +5,13 @@ use gpui::{Context, IntoElement, ParentElement, SharedString, Styled, div, prelu
 
 use super::super::request_types::EditTarget;
 use super::RequestPanel;
-use super::render_socketio_helpers::{
-    sio_action_button, sio_chip, sio_chip_remove, sio_section_label,
-};
+use super::render_socketio_helpers::{sio_action_button, sio_chip, sio_chip_remove};
 use crate::theme;
 use protide_core::execution::ws::WebSocketExecutor;
 
 const EVENT_NAME_W: f32 = 90.0;
 
 impl<E: WebSocketExecutor> RequestPanel<E> {
-    /// A labelled single line input bound to `target`.
-    pub(super) fn render_sio_field(
-        &mut self,
-        label: &'static str,
-        target: EditTarget,
-        placeholder: &'static str,
-        cx: &mut Context<Self>,
-    ) -> gpui::Div {
-        let theme = theme::current(cx);
-        let editing = self.active_edit == Some(target);
-        let selection = if editing {
-            self.edit_selection.clone()
-        } else {
-            0..0
-        };
-        let text = self.get_edit_text(target).to_string();
-        div()
-            .flex()
-            .flex_col()
-            .gap(px(4.0))
-            .child(sio_section_label(&theme, label))
-            .child(self.render_kv_input_flex(
-                format!("sio-field-{target:?}"),
-                target,
-                &text,
-                placeholder,
-                editing,
-                selection,
-                cx,
-            ))
-    }
-
     pub(super) fn render_socketio_rooms(
         &mut self,
         is_connected: bool,
@@ -63,21 +29,16 @@ impl<E: WebSocketExecutor> RequestPanel<E> {
                     .gap(px(6.0))
                     .items_end()
                     .child(
-                        self.render_sio_field("ROOMS", EditTarget::SioRoomName, "room-name", cx)
+                        self.render_field("ROOMS", EditTarget::SioRoomName, "room-name", cx)
                             .flex_1(),
                     )
                     .child(
-                        self.render_sio_field("JOIN EVENT", EditTarget::SioJoinEvent, "join", cx)
+                        self.render_field("JOIN EVENT", EditTarget::SioJoinEvent, "join", cx)
                             .w(px(EVENT_NAME_W)),
                     )
                     .child(
-                        self.render_sio_field(
-                            "LEAVE EVENT",
-                            EditTarget::SioLeaveEvent,
-                            "leave",
-                            cx,
-                        )
-                        .w(px(EVENT_NAME_W)),
+                        self.render_field("LEAVE EVENT", EditTarget::SioLeaveEvent, "leave", cx)
+                            .w(px(EVENT_NAME_W)),
                     )
                     .child(
                         sio_action_button(&theme, "sio-join-btn", "Join", is_connected).on_click(

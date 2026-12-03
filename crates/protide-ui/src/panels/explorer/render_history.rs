@@ -1,5 +1,27 @@
 use super::*;
-use gpui::{Context, IntoElement, ParentElement, SharedString, Styled, div, px};
+use crate::components::selection::{
+    Scroller, SelectionHost, TextSelection, plain_click, selectable, selection_root, surface_of,
+};
+use gpui::{ClickEvent, Context, IntoElement, ParentElement, SharedString, Styled, div, px};
+
+/// Text sites of a history row, each keyed by row through `surface_of`.
+const METHOD: u8 = 0;
+pub(super) const URL: u8 = 1;
+const SUMMARY: u8 = 2;
+
+impl SelectionHost for ExplorerPanel {
+    fn text_selection(&self) -> &TextSelection {
+        &self.history_selection
+    }
+
+    fn text_selection_mut(&mut self) -> &mut TextSelection {
+        &mut self.history_selection
+    }
+
+    fn scroller(&self, _surface: usize) -> Scroller {
+        Scroller::Div(self.history_scroll.clone())
+    }
+}
 
 impl ExplorerPanel {
     pub(super) fn render_history_section(&self, cx: &Context<Self>) -> impl IntoElement {
@@ -8,7 +30,7 @@ impl ExplorerPanel {
         let has_entries = !entries.is_empty();
         let entry_count = entries.len();
 
-        div()
+        selection_root(&self.history_selection, cx)
             .w_full()
             .flex()
             .flex_col()
@@ -119,6 +141,12 @@ impl ExplorerPanel {
                             let method_color = theme.method_color(&method);
                             let summary = entry.summary();
                             let status_color = entry.status.map(|s| theme.status_color(s));
+                            // Keyed by id, so a new entry above leaves a
+                            // selection on the row it was made on.
+                            let text = |site: u8, value: String| {
+                                let surface = surface_of(site, entry_id as usize);
+                                selectable(&self.history_selection, surface, value, cx)
+                            };
 
                             ActionRow::new(
                                 SharedString::from(format!("history-{}", entry_id)),
@@ -126,8 +154,10 @@ impl ExplorerPanel {
                                 &theme,
                             )
                             .height(px(32.0))
-                            .on_click(cx.listener(move |this, _, _, cx| {
-                                this.load_history_item(entry_id, cx);
+                            .on_click(cx.listener(move |this, event: &ClickEvent, _, cx| {
+                                if plain_click(this, event) {
+                                    this.load_history_item(entry_id, cx);
+                                }
                             }))
                             .child(
                                 div()
@@ -153,7 +183,7 @@ impl ExplorerPanel {
                                                     .font_weight(gpui::FontWeight::BOLD)
                                                     .font_family("JetBrains Mono")
                                                     .text_color(method_color)
-                                                    .child(method),
+                                                    .child(text(METHOD, method)),
                                             ),
                                     )
                                     .child(
@@ -164,16 +194,16 @@ impl ExplorerPanel {
                                             .whitespace_nowrap()
                                             .text_size(px(12.0))
                                             .text_color(theme.colors.text_primary)
-                                            .child(display_url),
+                                            .child(text(URL, display_url)),
                                     )
-                                    .when_some(summary.zip(status_color), |el, (text, color)| {
+                                    .when_some(summary.zip(status_color), |el, (sum, color)| {
                                         el.child(
                                             div()
                                                 .flex_none()
                                                 .text_size(px(10.0))
                                                 .font_family("JetBrains Mono")
                                                 .text_color(color)
-                                                .child(text),
+                                                .child(text(SUMMARY, sum)),
                                         )
                                     }),
                             )

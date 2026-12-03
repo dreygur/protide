@@ -1,4 +1,5 @@
 use super::*;
+use crate::components::selection::selection_root;
 use gpui::{
     App, Context, IntoElement, MouseButton, ParentElement, Render, Styled, Window, deferred, div,
     prelude::*, px,
@@ -62,12 +63,6 @@ impl Render for MainWindow {
 
         div()
             .size_full()
-            .flex()
-            .flex_col()
-            .bg(theme.colors.bg_primary)
-            .border_1()
-            .border_color(theme.colors.border)
-            .text_color(theme.colors.text_primary)
             .track_focus(&self.focus)
             .key_context("MainWindow")
             .on_action(cx.listener(|this, _: &SendRequest, _, cx| {
@@ -84,6 +79,14 @@ impl Render for MainWindow {
             .on_action(cx.listener(|this, _: &ShowAbout, _, cx| { this.close_all_overlays(); this.show_about = true; cx.notify(); }))
             .on_action(cx.listener(|this, _: &DismissOverlay, _, cx| this.dismiss_overlay(cx)))
             .on_action(|_: &Quit, _, cx: &mut App| { cx.quit(); })
+            .child(selection_root(&self.selection, cx)
+            .size_full()
+            .flex()
+            .flex_col()
+            .bg(theme.colors.bg_primary)
+            .border_1()
+            .border_color(theme.colors.border)
+            .text_color(theme.colors.text_primary)
             .child(self.render_title_bar(cx))
             .child(
                 div()
@@ -306,6 +309,6 @@ impl Render for MainWindow {
                 )
             })
             // Without this layer open_alert_dialog registers a dialog that never draws.
-            .children(gpui_component::Root::render_dialog_layer(window, cx))
+            .children(gpui_component::Root::render_dialog_layer(window, cx)))
     }
 }

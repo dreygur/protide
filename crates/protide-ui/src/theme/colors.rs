@@ -76,8 +76,8 @@ impl Colors {
 
             // Text
             text_primary: rgb(0xe4e4ed).into(),
-            text_secondary: rgb(0x7f7f92).into(),
-            text_muted: rgb(0x3e3e4a).into(),
+            text_secondary: rgb(0x9898a7).into(),
+            text_muted: rgb(0x818195).into(),
 
             // Borders
             border: rgb(0x252529).into(),
@@ -161,42 +161,42 @@ impl Colors {
 
             // Text
             text_primary: rgb(0x1e1e1e).into(),
-            text_secondary: rgb(0x616161).into(),
-            text_muted: rgb(0x9e9e9e).into(),
+            text_secondary: rgb(0x4a4a4a).into(),
+            text_muted: rgb(0x686868).into(),
 
             // Borders
             border: rgb(0xd4d4d4).into(),
-            border_focused: rgb(0x007acc).into(),
+            border_focused: rgb(0x006bb2).into(),
 
             // Accent
-            accent: rgb(0x007acc).into(),
-            accent_hover: rgb(0x0066b8).into(),
+            accent: rgb(0x006bb2).into(),
+            accent_hover: rgb(0x005a96).into(),
 
-            // HTTP Methods: the dark palette's hues, darkened to 4.5:1 on white
-            method_get: rgb(0x188640).into(),
-            method_post: rgb(0x0871f2).into(),
-            method_put: rgb(0x966d03).into(),
-            method_patch: rgb(0xbe5804).into(),
-            method_delete: rgb(0xe90c0c).into(),
+            // HTTP Methods: the dark palette's hues, darkened to 4.5:1 on every light background
+            method_get: rgb(0x157739).into(),
+            method_post: rgb(0x0763d4).into(),
+            method_put: rgb(0x876203).into(),
+            method_patch: rgb(0xa84e04).into(),
+            method_delete: rgb(0xd10b0b).into(),
             method_head: rgb(0x460bf4).into(),
-            method_options: rgb(0x627693).into(),
+            method_options: rgb(0x576982).into(),
 
             // Protocol colors
-            protocol_ws: rgb(0x059669).into(),
+            protocol_ws: rgb(0x047653).into(),
             protocol_grpc: rgb(0x4338ca).into(),
-            protocol_graphql: rgb(0xdb2777).into(),
+            protocol_graphql: rgb(0xc5216a).into(),
 
             // Status codes
-            status_success: rgb(0x2e7d32).into(),
-            status_redirect: rgb(0xef6c00).into(),
+            status_success: rgb(0x2c7730).into(),
+            status_redirect: rgb(0xaa4d00).into(),
             status_client_error: rgb(0xc62828).into(),
             status_server_error: rgb(0xc62828).into(),
 
             // Semantic colors
-            success: rgb(0x2e7d32).into(),
-            warning: rgb(0xef6c00).into(),
+            success: rgb(0x2c7730).into(),
+            warning: rgb(0xaa4d00).into(),
             error: rgb(0xc62828).into(),
-            info: rgb(0x007acc).into(),
+            info: rgb(0x006bb2).into(),
 
             // Interactive states (black overlays for light theme)
             hover_overlay: Hsla {
@@ -219,12 +219,12 @@ impl Colors {
             },
 
             // Focus indicator
-            focus_ring: rgb(0x007acc).into(),
+            focus_ring: rgb(0x006bb2).into(),
             focus_ring_error: rgb(0xc62828).into(),
 
             // Collaboration / sync
-            team_accent: rgb(0x007acc).into(), // blue, matches accent
-            sync_active: rgb(0x008000).into(), // darker green for active
+            team_accent: rgb(0x006bb2).into(), // blue, matches accent
+            sync_active: rgb(0x007800).into(), // darker green for active
 
             // Modal backdrop
             overlay: Hsla {
@@ -234,5 +234,86 @@ impl Colors {
                 a: 0.4,
             },
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// WCAG AA for body text.
+    const MIN_TEXT_CONTRAST: f32 = 4.5;
+
+    fn luminance(color: Hsla) -> f32 {
+        let rgba = gpui::Rgba::from(color);
+        let linear = |c: f32| {
+            if c <= 0.03928 {
+                c / 12.92
+            } else {
+                ((c + 0.055) / 1.055).powf(2.4)
+            }
+        };
+        0.2126 * linear(rgba.r) + 0.7152 * linear(rgba.g) + 0.0722 * linear(rgba.b)
+    }
+
+    fn contrast(a: Hsla, b: Hsla) -> f32 {
+        let (x, y) = (luminance(a), luminance(b));
+        (x.max(y) + 0.05) / (x.min(y) + 0.05)
+    }
+
+    /// Every text colour reaches MIN_TEXT_CONTRAST on every background, and
+    /// primary text stays brighter than secondary, which stays brighter than muted.
+    fn assert_text_reads(c: Colors) {
+        let texts = [
+            ("text_primary", c.text_primary),
+            ("text_secondary", c.text_secondary),
+            ("text_muted", c.text_muted),
+            ("accent", c.accent),
+            ("accent_hover", c.accent_hover),
+            ("method_get", c.method_get),
+            ("method_post", c.method_post),
+            ("method_put", c.method_put),
+            ("method_patch", c.method_patch),
+            ("method_delete", c.method_delete),
+            ("method_head", c.method_head),
+            ("method_options", c.method_options),
+            ("protocol_ws", c.protocol_ws),
+            ("protocol_grpc", c.protocol_grpc),
+            ("protocol_graphql", c.protocol_graphql),
+            ("status_success", c.status_success),
+            ("status_redirect", c.status_redirect),
+            ("status_client_error", c.status_client_error),
+            ("status_server_error", c.status_server_error),
+            ("success", c.success),
+            ("warning", c.warning),
+            ("error", c.error),
+            ("info", c.info),
+            ("team_accent", c.team_accent),
+            ("sync_active", c.sync_active),
+        ];
+        let backgrounds = [c.bg_primary, c.bg_secondary, c.bg_tertiary, c.bg_elevated];
+        for (name, text) in texts {
+            for bg in backgrounds {
+                let ratio = contrast(text, bg);
+                assert!(ratio >= MIN_TEXT_CONTRAST, "{name} is {ratio:.2}:1");
+            }
+        }
+        let bg = c.bg_primary;
+        assert!(contrast(c.text_primary, bg) > contrast(c.text_secondary, bg));
+        assert!(contrast(c.text_secondary, bg) > contrast(c.text_muted, bg));
+    }
+
+    /// REGRESSION: method labels, muted text and warnings fell as low as
+    /// 2.2:1 on the light panels.
+    #[test]
+    fn light_text_reads_on_every_light_background() {
+        assert_text_reads(Colors::light());
+    }
+
+    /// REGRESSION: muted text was 1.6:1 and secondary text 4.4:1 on the
+    /// dark panels.
+    #[test]
+    fn dark_text_reads_on_every_dark_background() {
+        assert_text_reads(Colors::dark());
     }
 }

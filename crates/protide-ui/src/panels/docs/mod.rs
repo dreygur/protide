@@ -1,17 +1,32 @@
+use crate::components::selection::TextSelection;
 use crate::panels::explorer::{CollectionItem, ExplorerPanel};
-use gpui::Entity;
+use gpui::{Context, Entity, ScrollHandle};
 use std::path::PathBuf;
 
 mod detail;
 pub mod render;
+mod select;
 
-#[derive(Default)]
 pub struct DocsPanel {
     pub(super) explorer: Option<Entity<ExplorerPanel>>,
     pub(super) selected_path: Option<PathBuf>,
+    pub(super) list_scroll: ScrollHandle,
+    pub(super) detail_scroll: ScrollHandle,
+    /// Over the endpoint names and the detail's texts
+    pub(super) selection: TextSelection,
 }
 
 impl DocsPanel {
+    pub fn new(cx: &mut Context<Self>) -> Self {
+        Self {
+            explorer: None,
+            selected_path: None,
+            list_scroll: ScrollHandle::new(),
+            detail_scroll: ScrollHandle::new(),
+            selection: TextSelection::new(None, cx),
+        }
+    }
+
     pub fn set_explorer(&mut self, explorer: Entity<ExplorerPanel>) {
         self.explorer = Some(explorer);
     }

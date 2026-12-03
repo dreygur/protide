@@ -1,4 +1,5 @@
-use gpui::Context;
+use crate::components::selection::{Scroller, SelectionHost, TextSelection};
+use gpui::{Context, ScrollHandle};
 use protide_core::collection_runner::{RunConfig, RunProgress};
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -29,18 +30,72 @@ pub struct RunnerPanel {
     pub(super) current: usize,
     pub(super) total: usize,
     pub(super) stop_flag: Arc<AtomicBool>,
+    pub(super) scroll: ScrollHandle,
+    /// Over each row's name and error
+    pub(super) selection: TextSelection,
+}
+
+impl SelectionHost for RunnerPanel {
+    fn text_selection(&self) -> &TextSelection {
+        &self.selection
+    }
+
+    fn text_selection_mut(&mut self) -> &mut TextSelection {
+        &mut self.selection
+    }
+
+    fn scroller(&self, _surface: usize) -> Scroller {
+        Scroller::Div(self.scroll.clone())
+    }
 }
 
 impl RunnerPanel {
     pub fn new(cx: &mut Context<Self>) -> Self {
-        let _ = cx;
         Self {
             rows: Vec::new(),
             running: false,
             current: 0,
             total: 0,
             stop_flag: Arc::new(AtomicBool::new(false)),
+            scroll: ScrollHandle::new(),
+            selection: TextSelection::new(None, cx),
         }
+    }
+
+    /// Show one progress event from the run.
+    fn apply(&mut self, event: RunProgress, cx: &mut Context<Self>) {
+        match event {
+            RunProgress::Queued { names } => {
+                self.total = names.len();
+                self.rows = names
+                    .into_iter()
+                    .map(|name| RunnerRow {
+                        name,
+                        status: RowStatus::Pending,
+                    })
+                    .collect();
+            }
+            RunProgress::Starting { index, total, name } => {
+                self.total = total;
+                self.current = index;
+                if let Some(row) = self.rows.get_mut(index) {
+                    *row = RunnerRow {
+                        name,
+                        status: RowStatus::Running,
+                    };
+                }
+            }
+            RunProgress::Completed { index, result } => {
+                if let Some(row) = self.rows.get_mut(index) {
+                    row.status = match result.result {
+                        Ok(_) => RowStatus::Passed,
+                        Err(e) => RowStatus::Failed(e),
+                    };
+                }
+            }
+            RunProgress::Done => self.running = false,
+        }
+        cx.notify();
     }
 
     pub fn start(
@@ -76,38 +131,7 @@ impl RunnerPanel {
                     break;
                 }
                 let done = matches!(event, RunProgress::Done);
-                panel
-                    .update(cx, |this, cx| match event {
-                        RunProgress::Starting { index, total, name } => {
-                            this.total = total;
-                            this.current = index;
-                            while this.rows.len() <= index {
-                                this.rows.push(RunnerRow {
-                                    name: String::new(),
-                                    status: RowStatus::Pending,
-                                });
-                            }
-                            this.rows[index] = RunnerRow {
-                                name,
-                                status: RowStatus::Running,
-                            };
-                            cx.notify();
-                        }
-                        RunProgress::Completed { index, result } => {
-                            if let Some(row) = this.rows.get_mut(index) {
-                                row.status = match result.result {
-                                    Ok(_) => RowStatus::Passed,
-                                    Err(e) => RowStatus::Failed(e),
-                                };
-                            }
-                            cx.notify();
-                        }
-                        RunProgress::Done => {
-                            this.running = false;
-                            cx.notify();
-                        }
-                    })
-                    .ok();
+                panel.update(cx, |this, cx| this.apply(event, cx)).ok();
                 if done {
                     break;
                 }
@@ -195,6 +219,39 @@ mod tests {
         panel.read_with(cx, |p, _| assert_eq!(p.failed(), 2));
     }
 
+    /// REGRESSION: queued requests had no row until each one started.
+    #[gpui::test]
+    async fn queued_requests_show_as_pending_rows(cx: &mut TestAppContext) {
+        let panel = cx.new(RunnerPanel::new);
+        panel.update(cx, |p, cx| {
+            p.apply(
+                RunProgress::Queued {
+                    names: vec!["a".into(), "b".into()],
+                },
+                cx,
+            );
+            p.apply(
+                RunProgress::Starting {
+                    index: 0,
+                    total: 2,
+                    name: "a".into(),
+                },
+                cx,
+            );
+        });
+        panel.read_with(cx, |p, _| {
+            let statuses: Vec<_> = p
+                .rows
+                .iter()
+                .map(|r| (r.name.as_str(), &r.status))
+                .collect();
+            assert_eq!(
+                statuses,
+                [("a", &RowStatus::Running), ("b", &RowStatus::Pending)]
+            );
+        });
+    }
+
     #[gpui::test]
     async fn stopping_marks_the_run_finished_and_raises_the_stop_flag(cx: &mut TestAppContext) {
         let panel = cx.new(RunnerPanel::new);
@@ -204,6 +261,24 @@ mod tests {
             assert!(!p.running);
             assert!(p.stop_flag.load(Ordering::Relaxed));
         });
+    }
+
+    #[gpui::test]
+    async fn a_failure_message_selects_and_copies(cx: &mut TestAppContext) {
+        crate::test_support::init_theme(cx);
+        cx.update(gpui_component::init);
+        crate::test_support::bind_text_keys(cx);
+        let (panel, cx) = cx.add_window_view(|_, cx| RunnerPanel::new(cx));
+        panel.update(cx, |p, cx| {
+            p.rows = vec![row("a", RowStatus::Failed("expected 200".into()))];
+            cx.notify();
+        });
+        cx.run_until_parked();
+
+        let surface = crate::components::selection::surface_of(render::ERROR, 0);
+        let (keyed, menu) = crate::test_support::copy_selectable(cx, surface);
+        assert_eq!(keyed.as_deref(), Some("expected 200"));
+        assert_eq!(menu.as_deref(), Some("expected 200"));
     }
 
     // NOT COVERED: `start()` spawns an OS thread that sends progress over an

@@ -1,8 +1,10 @@
 use super::super::request_types::{PendingEditor, TrpcProcKind};
 use super::RequestPanel;
+use super::select::PG_LEAF;
 use crate::components::icons::{ICON_CHECK, ICON_EDIT, ICON_SM, icon};
+use crate::components::selection::plain_click;
 use crate::theme;
-use gpui::{Context, IntoElement, ParentElement, Styled, div, prelude::*, px};
+use gpui::{ClickEvent, Context, IntoElement, ParentElement, Styled, div, prelude::*, px};
 use gpui_component::{Sizable, input::Input};
 use protide_core::execution::ws::WebSocketExecutor;
 
@@ -172,7 +174,10 @@ impl<E: WebSocketExecutor> RequestPanel<E> {
                         .border_color(theme.colors.accent)
                 })
                 .when(!is_sel, |el| el.hover(|s| s.bg(theme.colors.hover_overlay)))
-                .on_click(cx.listener(move |this, _, _, cx| {
+                .on_click(cx.listener(move |this, event: &ClickEvent, _, cx| {
+                    if !plain_click(this, event) {
+                        return;
+                    }
                     if let Some(proc) = this.trpc_pg_procedures.get(idx) {
                         this.trpc_pg_selected = Some(idx);
                         this.trpc_procedure = proc.full_procedure();
@@ -208,7 +213,7 @@ impl<E: WebSocketExecutor> RequestPanel<E> {
                         } else {
                             theme.colors.text_secondary
                         })
-                        .child(leaf),
+                        .child(self.text(PG_LEAF, idx, leaf, cx)),
                 )
                 // Edit button
                 .child(

@@ -1,4 +1,6 @@
+use super::json_select::Site;
 use super::*;
+use crate::components::selection::selectable_text;
 
 impl ResponsePanel {
     pub(super) fn render_cookies_tab(
@@ -148,6 +150,9 @@ impl ResponsePanel {
                         let col1 = self.cookie_col1_w;
                         let col3 = self.cookie_col3_w;
                         let col4 = self.cookie_col4_w;
+                        let text = |site: Site, value: String| {
+                            selectable_text(&self.text_selection, site.key(i), value, cx)
+                        };
 
                         div()
                             .w_full()
@@ -167,7 +172,7 @@ impl ResponsePanel {
                                     .font_weight(gpui::FontWeight::MEDIUM)
                                     .text_color(theme.colors.accent)
                                     .overflow_hidden()
-                                    .child(cookie.name),
+                                    .child(text(Site::CookieName, cookie.name)),
                             )
                             .child(div().w(px(4.0)))
                             .child(
@@ -179,7 +184,7 @@ impl ResponsePanel {
                                     .font_family("JetBrains Mono")
                                     .text_color(theme.colors.text_primary)
                                     .overflow_hidden()
-                                    .child(cookie.value),
+                                    .child(text(Site::CookieValue, cookie.value)),
                             )
                             .child(div().w(px(4.0)))
                             .child(
@@ -191,7 +196,10 @@ impl ResponsePanel {
                                     .text_size(px(11.0))
                                     .text_color(theme.colors.text_muted)
                                     .overflow_hidden()
-                                    .child(cookie.path.unwrap_or_else(|| "/".to_string())),
+                                    .child(text(
+                                        Site::CookiePath,
+                                        cookie.path.unwrap_or_else(|| "/".to_string()),
+                                    )),
                             )
                             .child(div().w(px(4.0)))
                             .child(
@@ -206,11 +214,14 @@ impl ResponsePanel {
                                     } else {
                                         theme.colors.status_success
                                     })
-                                    .child(if flags_str.is_empty() {
-                                        "-".to_string()
-                                    } else {
-                                        flags_str
-                                    }),
+                                    .child(text(
+                                        Site::CookieFlags,
+                                        if flags_str.is_empty() {
+                                            "-".to_string()
+                                        } else {
+                                            flags_str
+                                        },
+                                    )),
                             )
                     })),
             )

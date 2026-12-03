@@ -870,11 +870,12 @@ mod url_double_click_tests {
     }
 
     #[gpui::test]
-    async fn websocket_messages_render_and_fold_on_header_click(cx: &mut TestAppContext) {
+    async fn header_text_selects_and_only_the_chevron_folds(cx: &mut TestAppContext) {
         use protide_core::execution::ws::{WsDirection, WsMessage};
 
         init_theme(cx);
         cx.update(gpui_component::init);
+        crate::test_support::bind_text_keys(cx);
         let (panel, cx) = cx.add_window_view(|window, cx| {
             let response_panel = cx.new(|cx| ResponsePanel::new(window, cx));
             TestPanel::new(window, cx, response_panel)
@@ -901,22 +902,91 @@ mod url_double_click_tests {
             "the message list should render with messages in it"
         );
 
-        let header = cx
+        // Past the chevron and the arrow icon, on the lead text "Sent".
+        let head = cx
             .debug_bounds("ws-msg-head-0")
-            .expect("each message should have a header");
-        cx.simulate_click(header.center(), Modifiers::none());
+            .expect("each message has a header");
+        let on_text = gpui::point(head.left() + gpui::px(42.0), head.center().y);
+        for click_count in 1..=2 {
+            cx.simulate_event(gpui::MouseDownEvent {
+                position: on_text,
+                button: gpui::MouseButton::Left,
+                modifiers: Modifiers::none(),
+                click_count,
+                first_mouse: false,
+            });
+            cx.simulate_event(gpui::MouseUpEvent {
+                position: on_text,
+                button: gpui::MouseButton::Left,
+                modifiers: Modifiers::none(),
+                click_count,
+            });
+        }
+        cx.run_until_parked();
+        cx.simulate_keystrokes("secondary-c");
+        let copied = cx.read_from_clipboard().and_then(|item| item.text());
+        assert_eq!(copied.as_deref(), Some("Sent"));
+        panel.read_with(cx, |p, cx| {
+            assert!(
+                p.ws_log.read(cx).folded.is_empty(),
+                "text clicks never fold"
+            );
+        });
+
+        let chevron = cx.debug_bounds("ws-msg-fold-0").expect("the fold chevron");
+        cx.simulate_click(chevron.center(), Modifiers::none());
         cx.run_until_parked();
         panel.read_with(cx, |p, cx| {
             let folded = &p.ws_log.read(cx).folded;
-            assert!(folded.contains(&0), "header click should fold it");
+            assert!(folded.contains(&0), "the chevron folds the card");
             assert!(!folded.contains(&1), "other messages stay open");
         });
-        let header = cx
-            .debug_bounds("ws-msg-head-0")
-            .expect("a folded message keeps its header");
-        cx.simulate_click(header.center(), Modifiers::none());
+        let chevron = cx
+            .debug_bounds("ws-msg-fold-0")
+            .expect("a folded card keeps it");
+        cx.simulate_click(chevron.center(), Modifiers::none());
         cx.run_until_parked();
         panel.read_with(cx, |p, cx| assert!(p.ws_log.read(cx).folded.is_empty()));
+    }
+
+    #[gpui::test]
+    async fn a_procedure_name_selects_and_a_plain_click_opens_it(cx: &mut TestAppContext) {
+        use crate::components::selection::surface_of;
+        use crate::panels::request::select::PG_LEAF;
+        use crate::panels::request_types::{RequestMode, TrpcPlaygroundProc, TrpcProcKind};
+
+        init_theme(cx);
+        cx.update(gpui_component::init);
+        crate::test_support::bind_text_keys(cx);
+        let (panel, cx) = cx.add_window_view(|window, cx| {
+            let response_panel = cx.new(|cx| ResponsePanel::new(window, cx));
+            TestPanel::new(window, cx, response_panel)
+        });
+        panel.update(cx, |p, cx| {
+            p.request_mode = RequestMode::Trpc;
+            p.active_tab = 0;
+            p.trpc_pg_procedures = vec![TrpcPlaygroundProc {
+                kind: TrpcProcKind::Query,
+                name: "user.get".to_string(),
+            }];
+            cx.notify();
+        });
+        cx.run_until_parked();
+
+        let surface = surface_of(PG_LEAF, 0);
+        let (keyed, menu) = crate::test_support::copy_selectable(cx, surface);
+        assert_eq!(
+            (keyed.as_deref(), menu.as_deref()),
+            (Some("get"), Some("get"))
+        );
+        panel.read_with(cx, |p, _| {
+            assert_eq!(p.trpc_pg_selected, None, "a drag selects text, not the row")
+        });
+
+        let leaf = crate::test_support::painted(cx, format!("selectable-{surface}"));
+        cx.simulate_click(leaf.center(), Modifiers::none());
+        cx.run_until_parked();
+        panel.read_with(cx, |p, _| assert_eq!(p.trpc_pg_selected, Some(0)));
     }
 
     fn ws_messages(count: usize) -> Vec<protide_core::execution::ws::WsMessage> {
@@ -986,6 +1056,7 @@ mod url_double_click_tests {
 
         init_theme(cx);
         cx.update(gpui_component::init);
+        crate::test_support::bind_text_keys(cx);
         let (panel, cx) = cx.add_window_view(|window, cx| {
             let response_panel = cx.new(|cx| ResponsePanel::new(window, cx));
             TestPanel::new(window, cx, response_panel)
@@ -1046,6 +1117,80 @@ mod url_double_click_tests {
         cx.run_until_parked();
         let copied = cx.read_from_clipboard().and_then(|item| item.text());
         assert_eq!(copied.as_deref(), Some("ada"));
+    }
+
+    #[gpui::test]
+    async fn a_drag_across_websocket_json_rows_copies_their_text(cx: &mut TestAppContext) {
+        // Rows: { / "id" / "name" / }
+        let (_panel, cx) = ws_panel_with(cx, r#"{"id":1,"name":"ada"}"#);
+        let id = cx.debug_bounds("ws-json-0-2").expect("the id row");
+        let name = cx.debug_bounds("ws-json-0-3").expect("the name row");
+        crate::test_support::drag(
+            cx,
+            gpui::point(id.left() + gpui::px(1.0), id.center().y),
+            gpui::point(name.right() - gpui::px(1.0), name.center().y),
+        );
+        cx.simulate_keystrokes("secondary-c");
+        let copied = cx.read_from_clipboard().and_then(|item| item.text());
+        assert_eq!(copied.as_deref(), Some("\"id\": 1,\n  \"name\": \"ada\""));
+    }
+
+    #[gpui::test]
+    async fn a_plain_websocket_body_and_its_header_select_and_copy(cx: &mut TestAppContext) {
+        let (_panel, cx) = ws_panel_with(cx, "hello `world`\nsecond line");
+        let first = cx.debug_bounds("ws-text-0-0").expect("the first line");
+        let last = cx.debug_bounds("ws-text-0-1").expect("the second line");
+        crate::test_support::drag(
+            cx,
+            gpui::point(first.left() + gpui::px(1.0), first.center().y),
+            gpui::point(last.right() - gpui::px(1.0), last.center().y),
+        );
+        cx.simulate_keystrokes("secondary-c");
+        let copied = cx.read_from_clipboard().and_then(|item| item.text());
+        assert_eq!(copied.as_deref(), Some("hello `world`\nsecond line"));
+
+        let head = cx.debug_bounds("ws-msg-head-0").expect("the header");
+        cx.simulate_event(gpui::MouseDownEvent {
+            position: gpui::point(head.left() + gpui::px(30.0), head.center().y),
+            button: gpui::MouseButton::Left,
+            modifiers: Modifiers::none(),
+            click_count: 3,
+            first_mouse: false,
+        });
+        cx.simulate_mouse_up(head.center(), gpui::MouseButton::Left, Modifiers::none());
+        cx.simulate_keystrokes("secondary-c");
+        let copied = cx.read_from_clipboard().and_then(|item| item.text());
+        assert!(
+            copied
+                .as_deref()
+                .is_some_and(|text| text.starts_with("Received ")),
+            "{copied:?}"
+        );
+        assert!(
+            cx.debug_bounds("ws-text-0-0").is_some(),
+            "selecting the header leaves the card open"
+        );
+    }
+
+    #[gpui::test]
+    async fn a_websocket_selection_survives_a_new_message(cx: &mut TestAppContext) {
+        // Rows: { / "id" / "name" / }
+        let (panel, cx) = ws_panel_with(cx, r#"{"id":1,"name":"ada"}"#);
+        let id = cx.debug_bounds("ws-json-0-2").expect("the id row");
+        let name = cx.debug_bounds("ws-json-0-3").expect("the name row");
+        crate::test_support::drag(
+            cx,
+            gpui::point(id.left() + gpui::px(1.0), id.center().y),
+            gpui::point(name.right() - gpui::px(1.0), name.center().y),
+        );
+        panel.update(cx, |p, cx| {
+            p.ws_log.update(cx, |log, cx| log.push(ws_messages(1), cx));
+            cx.notify();
+        });
+        cx.run_until_parked();
+        cx.simulate_keystrokes("secondary-c");
+        let copied = cx.read_from_clipboard().and_then(|item| item.text());
+        assert_eq!(copied.as_deref(), Some("\"id\": 1,\n  \"name\": \"ada\""));
     }
 
     #[gpui::test]

@@ -1,5 +1,6 @@
 use super::RequestPanel;
 use super::script_trust::ALL_SCRIPTS;
+use super::select::{DATA_RESULT, DATA_ROW, DATA_STATUS};
 use crate::panels::file_dialog::{self, Pick};
 use crate::panels::request_types::DataRunRow;
 use crate::theme;
@@ -132,7 +133,7 @@ impl<E: WebSocketExecutor> RequestPanel<E> {
                                         .child("Result"),
                                 ),
                         )
-                        .children(results.iter().map(|row| {
+                        .children(results.iter().enumerate().map(|(i, row)| {
                             let status_txt = row
                                 .status
                                 .map(|s| s.to_string())
@@ -159,21 +160,21 @@ impl<E: WebSocketExecutor> RequestPanel<E> {
                                         .w(px(40.0))
                                         .text_xs()
                                         .text_color(theme.colors.text_muted)
-                                        .child(format!("{row_num}")),
+                                        .child(self.text(DATA_ROW, i, row_num.to_string(), cx)),
                                 )
                                 .child(
                                     div()
                                         .w(px(60.0))
                                         .text_xs()
                                         .text_color(theme.colors.text_secondary)
-                                        .child(status_txt),
+                                        .child(self.text(DATA_STATUS, i, status_txt, cx)),
                                 )
                                 .child(
                                     div()
                                         .flex_1()
                                         .text_xs()
                                         .text_color(result_color)
-                                        .child(result_txt),
+                                        .child(self.text(DATA_RESULT, i, result_txt, cx)),
                                 )
                         })),
                 )

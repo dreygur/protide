@@ -134,6 +134,9 @@ pub struct ExplorerPanel {
     pub(super) drag_env: Option<(f32, f32)>,
     pub(super) main_window: WeakEntity<MainWindow>,
     pub(super) panel_bounds: gpui::Bounds<Pixels>,
+    pub(super) history_scroll: gpui::ScrollHandle,
+    /// Over each history row's URL and status
+    pub(super) history_selection: crate::components::selection::TextSelection,
     /// Paths written by incoming P2P sync - skip broadcasting back to avoid echo
     pub sync_skip_paths: std::collections::HashSet<PathBuf>,
 }

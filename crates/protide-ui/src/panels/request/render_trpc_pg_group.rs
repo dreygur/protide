@@ -1,15 +1,19 @@
 use super::super::request_types::PendingEditor;
 use super::RequestPanel;
+use super::select::PG_GROUP;
 use crate::components::icons::{ICON_CHECK, ICON_CHEVRON_DOWN, ICON_SM, icon};
+use crate::components::selection::plain_click;
 use crate::theme;
-use gpui::{Context, IntoElement, ParentElement, Styled, div, prelude::*, px};
+use gpui::{ClickEvent, Context, IntoElement, ParentElement, Styled, div, prelude::*, px};
 use gpui_component::{Sizable, input::Input};
 use protide_core::execution::ws::WebSocketExecutor;
 
 impl<E: WebSocketExecutor> RequestPanel<E> {
+    /// The header of group `router`, its text keyed `key`.
     pub(super) fn render_pg_group_header(
         &self,
         router: String,
+        key: usize,
         cx: &mut Context<Self>,
     ) -> gpui::AnyElement {
         let theme = theme::current(cx);
@@ -109,7 +113,10 @@ impl<E: WebSocketExecutor> RequestPanel<E> {
                 .border_color(theme.colors.border)
                 .cursor_pointer()
                 .hover(|s| s.bg(theme.colors.hover_overlay))
-                .on_click(cx.listener(move |this, _, _, cx| {
+                .on_click(cx.listener(move |this, event: &ClickEvent, _, cx| {
+                    if !plain_click(this, event) {
+                        return;
+                    }
                     let d = if router_click == "(root)" {
                         String::new()
                     } else {
@@ -126,7 +133,7 @@ impl<E: WebSocketExecutor> RequestPanel<E> {
                         .font_weight(gpui::FontWeight::SEMIBOLD)
                         .text_color(theme.colors.text_muted)
                         .font_family("JetBrains Mono")
-                        .child(router.clone()),
+                        .child(self.text(PG_GROUP, key, router.clone(), cx)),
                 )
                 .into_any_element()
         }

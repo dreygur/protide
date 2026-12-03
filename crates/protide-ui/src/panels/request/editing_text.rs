@@ -39,6 +39,8 @@ impl<E: WebSocketExecutor> RequestPanel<E> {
             EditTarget::SioLeaveEvent => &self.sio.leave_event,
             EditTarget::SioNamespaceInput => &self.sio.namespace_input,
             EditTarget::SioFilter => &self.sio.filter,
+            EditTarget::GqlOperation => &self.graphql_operation_name,
+            EditTarget::GqlSchemaSearch => &self.graphql_schema_search,
         }
     }
 
@@ -65,6 +67,8 @@ impl<E: WebSocketExecutor> RequestPanel<E> {
             EditTarget::SioLeaveEvent => Some(&mut self.sio.leave_event),
             EditTarget::SioNamespaceInput => Some(&mut self.sio.namespace_input),
             EditTarget::SioFilter => Some(&mut self.sio.filter),
+            EditTarget::GqlOperation => Some(&mut self.graphql_operation_name),
+            EditTarget::GqlSchemaSearch => Some(&mut self.graphql_schema_search),
         }
     }
 

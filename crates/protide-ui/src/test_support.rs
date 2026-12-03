@@ -1,6 +1,8 @@
 //! Test-only helpers shared across `protide-ui` panel tests.
 
-use gpui::TestAppContext;
+use gpui::{
+    Bounds, KeyBinding, Modifiers, MouseButton, Pixels, Point, TestAppContext, VisualTestContext,
+};
 use std::path::{Path, PathBuf};
 
 /// Install the globals every rendered panel reads from.
@@ -13,6 +15,68 @@ pub fn init_theme(cx: &mut TestAppContext) {
         cx.set_global(gpui_component::Theme::default());
         crate::theme::init(cx);
     });
+}
+
+/// Binds copy the way `gpui_component::Root` binds it for the whole window,
+/// and Escape the way the main window does. Tests cannot build a Root: on
+/// macOS it needs a real window.
+pub fn bind_text_keys(cx: &mut TestAppContext) {
+    cx.update(|cx| {
+        cx.bind_keys([
+            KeyBinding::new("secondary-c", gpui_component::input::Copy, None),
+            KeyBinding::new("escape", crate::DismissOverlay, None),
+        ])
+    });
+}
+
+/// Where the element tagged `selector` painted. `debug_bounds` wants a
+/// static name, so a built one is leaked: a few bytes per test.
+pub fn painted(cx: &mut VisualTestContext, selector: String) -> Bounds<Pixels> {
+    let name: &'static str = Box::leak(selector.into_boxed_str());
+    cx.debug_bounds(name)
+        .unwrap_or_else(|| panic!("nothing painted as {name}"))
+}
+
+/// Presses the left button at `from`, drags to `to` and lets go.
+pub fn drag(cx: &mut VisualTestContext, from: Point<Pixels>, to: Point<Pixels>) {
+    cx.simulate_mouse_down(from, MouseButton::Left, Modifiers::none());
+    cx.simulate_mouse_move(to, MouseButton::Left, Modifiers::none());
+    cx.simulate_mouse_up(to, MouseButton::Left, Modifiers::none());
+    cx.run_until_parked();
+}
+
+/// What the clipboard holds, emptied first so a copy that does nothing
+/// reads as `None`.
+fn copied(cx: &mut VisualTestContext, copy: impl FnOnce(&mut VisualTestContext)) -> Option<String> {
+    cx.write_to_clipboard(gpui::ClipboardItem::new_string(String::new()));
+    copy(cx);
+    cx.run_until_parked();
+    cx.read_from_clipboard()
+        .and_then(|item| item.text())
+        .filter(|text| !text.is_empty())
+}
+
+/// Drags across the plain text painted as `surface` and copies it with
+/// Cmd+C, then again from its right click menu, whose first item is Copy.
+/// Says what each copy yielded.
+pub fn copy_selectable(
+    cx: &mut VisualTestContext,
+    surface: usize,
+) -> (Option<String>, Option<String>) {
+    let text = painted(cx, format!("selectable-{surface}"));
+    let y = text.center().y;
+    drag(
+        cx,
+        gpui::point(text.left() + gpui::px(1.0), y),
+        gpui::point(text.right() - gpui::px(1.0), y),
+    );
+    let keyed = copied(cx, |cx| cx.simulate_keystrokes("secondary-c"));
+    let menu = copied(cx, |cx| {
+        cx.simulate_mouse_down(text.center(), MouseButton::Right, Modifiers::none());
+        cx.run_until_parked();
+        cx.simulate_keystrokes("down enter");
+    });
+    (keyed, menu)
 }
 
 /// A uniquely-named scratch directory that deletes itself on drop.

@@ -43,6 +43,7 @@ impl<E: WebSocketExecutor> RequestPanel<E> {
             .flex_1()
             .w_full()
             .overflow_scroll()
+            .track_scroll(&self.texts.pg_procs_scroll)
             .flex()
             .flex_col()
             .children(routers.into_iter().map(|router| {
@@ -55,8 +56,10 @@ impl<E: WebSocketExecutor> RequestPanel<E> {
                     })
                     .collect();
 
-                // Group header — normal or edit mode
-                let group_header = self.render_pg_group_header(router, cx);
+                // Group header — normal or edit mode, keyed by its first
+                // procedure, which no other group holds.
+                let first = procs.first().copied().unwrap_or_default();
+                let group_header = self.render_pg_group_header(router, first, cx);
 
                 div()
                     .flex_none()

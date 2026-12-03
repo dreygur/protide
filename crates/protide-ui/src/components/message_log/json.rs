@@ -3,14 +3,17 @@
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
-use gpui::{AppContext as _, Context, IntoElement, ParentElement, Styled, div, prelude::*, px};
+use gpui::{
+    AppContext as _, Context, IntoElement, MouseButton, ParentElement, Styled, div, prelude::*, px,
+};
 use serde_json::Value;
 
-use super::{LogEntry, MessageLog};
+use super::{LogEntry, MessageLog, Part, surface};
 use crate::components::json_tree::{
     Gutter, JsonRow, JsonRowActions, ROW_FONT, RowLayout, copy_items, flatten_json, nested_paths,
-    render_json_row, row_count, with_copy_menu,
+    render_json_row, row_count, toggle_fold, with_copy_menu,
 };
+use crate::components::selection::{on_press, selected_on};
 
 /// Rows a body lays out before its blocks start folded, and rows per page.
 const ROW_LIMIT: usize = 200;
@@ -37,7 +40,7 @@ pub(crate) type JsonCache = HashMap<usize, Body>;
 pub(crate) struct JsonBody {
     /// The message as received, for the copy menu.
     body: String,
-    value: Value,
+    pub(super) value: Value,
     folded: HashSet<String>,
     pub(crate) rows: Vec<JsonRow>,
     /// Leaf paths whose long string is shown in full.
@@ -94,12 +97,9 @@ impl JsonBody {
     }
 
     /// Pages already opened stay open, so the toggled row never moves out
-    /// of view.
-    fn toggle_fold(&mut self, path: String) {
-        if !self.folded.remove(&path) {
-            self.folded.insert(path);
-        }
-        self.reflatten();
+    /// of view. Says which rows changed, as `toggle_fold` does.
+    fn toggle_fold(&mut self, path: String) -> Option<(usize, usize, usize)> {
+        toggle_fold(&self.value, &mut self.folded, path, &mut self.rows)
     }
 
     fn toggle_expanded(&mut self, path: String) {
@@ -140,6 +140,9 @@ impl<T: LogEntry> MessageLog<T> {
                 // A clear or an eviction drops the slot; the result goes with it.
                 if let Some(slot @ Body::Parsing) = log.json.get_mut(&seq) {
                     *slot = parsed;
+                    // A selection on the text would name lines of the tree.
+                    let body = surface(seq, Part::Body);
+                    log.selection.retain_surfaces(|surface| surface != body);
                     cx.notify();
                 }
             })
@@ -160,6 +163,19 @@ impl<T: LogEntry> MessageLog<T> {
         }
     }
 
+    /// A fold moves the rows below it, so the selection follows them or,
+    /// when its own rows went, goes.
+    fn fold_json(&mut self, seq: usize, path: String, cx: &mut Context<Self>) {
+        let Some(Body::Tree(json)) = self.json.get_mut(&seq) else {
+            return;
+        };
+        if let Some((first, old, new)) = json.toggle_fold(path) {
+            self.selection
+                .lines_replaced(surface(seq, Part::Body), first, old, new);
+        }
+        cx.notify();
+    }
+
     /// Row clicks that fold blocks and expand strings of message `seq` only.
     fn json_actions(seq: usize, cx: &Context<Self>) -> JsonRowActions {
         let fold_weak = cx.weak_entity();
@@ -167,9 +183,7 @@ impl<T: LogEntry> MessageLog<T> {
         JsonRowActions {
             fold: Rc::new(move |path, cx| {
                 fold_weak
-                    .update(cx, |log, cx| {
-                        log.change_json(seq, |json| json.toggle_fold(path), cx)
-                    })
+                    .update(cx, |log, cx| log.fold_json(seq, path, cx))
                     .ok();
             }),
             expand: Rc::new(move |path, cx| {
@@ -213,6 +227,7 @@ impl<T: LogEntry> MessageLog<T> {
     ) -> gpui::AnyElement {
         let actions = Self::json_actions(seq, cx);
         let prefix = self.prefix;
+        let body = surface(seq, Part::Body);
         let shown = json.shown.min(json.rows.len());
         let hidden = json.rows.len() - shown;
         div()
@@ -221,14 +236,19 @@ impl<T: LogEntry> MessageLog<T> {
             .flex_col()
             .font_family("JetBrains Mono")
             .text_size(px(ROW_FONT))
+            .on_mouse_down(MouseButton::Left, on_press(body, cx))
             .children(json.rows[..shown].iter().enumerate().map(|(i, row)| {
+                let paint = self.selection.paint(body, i, colors);
                 let row_div =
-                    render_json_row(i + 1, row, colors, &actions, LAYOUT, &json.expanded, None)
+                    render_json_row(i + 1, row, colors, &actions, LAYOUT, &json.expanded, &paint)
                         .debug_selector(move || format!("{prefix}-json-{seq}-{}", i + 1));
                 let weak = cx.weak_entity();
                 with_copy_menu(row_div, move |cx| {
                     weak.read_with(cx, |log, _| match log.json.get(&seq)? {
-                        Body::Tree(json) => Some(copy_items(json.rows.get(i)?, &json.body)),
+                        Body::Tree(json) => {
+                            let selected = selected_on(log, body);
+                            Some(copy_items(json.rows.get(i)?, &json.body, selected))
+                        }
                         _ => None,
                     })
                     .ok()

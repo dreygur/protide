@@ -81,7 +81,7 @@ impl<E: WebSocketExecutor> RequestPanel<E> {
                                         status_text,
                                         headers,
                                         body,
-                                        time: std::time::Duration::from_secs(1),
+                                        time: streaming.elapsed,
                                         size: body_size,
                                     },
                                     cx,
@@ -141,7 +141,7 @@ impl<E: WebSocketExecutor> RequestPanel<E> {
                 )
                 .await;
                 match result {
-                    Ok(body) => {
+                    Ok((body, elapsed)) => {
                         let body_size = body.len();
                         cx.update(|cx| {
                             response_panel.update(cx, |panel, cx| {
@@ -157,7 +157,7 @@ impl<E: WebSocketExecutor> RequestPanel<E> {
                                             ("grpc-status".to_string(), "0".to_string()),
                                         ],
                                         body,
-                                        time: std::time::Duration::from_secs(1),
+                                        time: elapsed,
                                         size: body_size,
                                     },
                                     cx,
@@ -245,7 +245,7 @@ impl<E: WebSocketExecutor> RequestPanel<E> {
                                         status_text,
                                         headers,
                                         body,
-                                        time: std::time::Duration::from_secs(1),
+                                        time: streaming.elapsed,
                                         size: body_size,
                                     },
                                     cx,

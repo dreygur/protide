@@ -2,32 +2,38 @@
 
 use gpui::{Context, IntoElement, ParentElement, SharedString, Styled, div, prelude::*, px};
 
-use super::super::request_types::{AuthType, RequestMode};
+use super::super::request_types::{AuthType, KeyValuePair, RequestMode};
 use super::RequestPanel;
 use crate::components::tab_item;
 use crate::theme;
 use protide_core::execution::ws::WebSocketExecutor;
 
+fn active_count(pairs: &[KeyValuePair]) -> usize {
+    pairs
+        .iter()
+        .filter(|p| p.enabled && !p.key.is_empty())
+        .count()
+}
+
 impl<E: WebSocketExecutor> RequestPanel<E> {
+    /// The number a tab label carries; 0 shows none.
+    pub(super) fn tab_count(&self, label: &str) -> usize {
+        match label {
+            "Params" => active_count(&self.params),
+            "Headers" => active_count(&self.headers),
+            "Metadata" => active_count(&self.grpc_metadata),
+            "Auth" if self.request_mode == RequestMode::SocketIo => {
+                usize::from(!self.sio.auth.trim().is_empty())
+            }
+            "Auth" => usize::from(self.auth_type != AuthType::None),
+            _ => 0,
+        }
+    }
+
     pub(super) fn render_tabs(&mut self, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = theme::current(cx);
         let tab_labels = self.request_mode.tab_labels();
         let active_tab = self.active_tab;
-        let param_count = self
-            .params
-            .iter()
-            .filter(|p| p.enabled && !p.key.is_empty())
-            .count();
-        let header_count = self
-            .headers
-            .iter()
-            .filter(|h| h.enabled && !h.key.is_empty())
-            .count();
-        let auth_count = if self.request_mode == RequestMode::SocketIo {
-            usize::from(!self.sio.auth.trim().is_empty())
-        } else {
-            usize::from(self.auth_type != AuthType::None)
-        };
 
         div()
             .h(px(40.0))
@@ -39,12 +45,7 @@ impl<E: WebSocketExecutor> RequestPanel<E> {
             .bg(theme.colors.bg_primary)
             .children(tab_labels.iter().enumerate().map(|(i, label)| {
                 let is_active = i == active_tab;
-                let count = match *label {
-                    "Params" => param_count,
-                    "Headers" | "Metadata" => header_count,
-                    "Auth" => auth_count,
-                    _ => 0,
-                };
+                let count = self.tab_count(label);
 
                 tab_item(
                     SharedString::from(format!("req-tab-{}", i)),

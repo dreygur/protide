@@ -28,7 +28,7 @@ impl<E: WebSocketExecutor> RequestPanel<E> {
                     .gap(px(6.0))
                     .items_end()
                     .child(
-                        self.render_sio_field(
+                        self.render_field(
                             "CONNECTED NAMESPACES",
                             EditTarget::SioNamespaceInput,
                             "/another",

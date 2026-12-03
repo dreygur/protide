@@ -1,6 +1,5 @@
 #[cfg(test)]
 mod tests {
-    use crate::components::selectable_text::SelectionRange;
     use crate::panels::response::{ResponseData, ResponsePanel};
     use crate::test_support::init_theme;
     use gpui::TestAppContext;
@@ -250,96 +249,84 @@ mod tests {
         });
     }
 
-    // ── REGRESSION: copy_json_selection must not panic on multi-byte UTF-8 ─────
-    // json_val_char_at_x (json.rs) used to return a char-count-based index but
-    // store it directly into SelectionRange, whose fields are documented (and
-    // used elsewhere, e.g. copy_json_selection / hdr_val_byte_at) as *byte*
-    // offsets. For strings containing multi-byte UTF-8 chars the char-count no
-    // longer matched a byte offset, so slicing `&text[so..eo]` in
-    // copy_json_selection could land mid-character and panic.
-    //
-    // json_val_char_at_x now converts the pixel-derived char index to a real
-    // byte offset via `char_indices().nth(...)` (mirroring hdr_val_byte_at), so
-    // any offset it produces is always a valid char boundary. This test drives
-    // that exact function with a pixel-x chosen to land inside the multi-byte
-    // '日' character, and confirms the resulting byte offset is a valid
-    // boundary that yields the correct substring instead of panicking.
+    // FIXED: the viewer's right click bubbled to the body, so the input's
+    // own menu and the body's Copy Response / Clear menu both opened.
     #[gpui::test]
-    async fn test_copy_json_selection_multibyte_utf8_no_panic(cx: &mut TestAppContext) {
+    async fn a_right_click_on_the_body_viewer_leaves_the_body_menu_shut(cx: &mut TestAppContext) {
         init_theme(cx);
-        let (panel, _cx) = cx.add_window_view(ResponsePanel::new);
+        cx.update(gpui_component::init);
+        let (panel, cx) = cx.add_window_view(ResponsePanel::new);
+        let body = "plain text body".to_string();
+        panel.update(cx, |p, cx| {
+            p.set_response(
+                ResponseData {
+                    status: 200,
+                    status_text: "OK".to_string(),
+                    headers: vec![("content-type".to_string(), "text/plain".to_string())],
+                    size: body.len(),
+                    body,
+                    time: std::time::Duration::ZERO,
+                },
+                cx,
+            )
+        });
+        cx.run_until_parked();
+        let viewer = cx.debug_bounds("read-only-input").expect("the body viewer");
+        let press = gpui::MouseDownEvent {
+            position: viewer.center(),
+            button: gpui::MouseButton::Right,
+            modifiers: gpui::Modifiers::none(),
+            click_count: 1,
+            first_mouse: false,
+        };
+        // A focused input paints through a gpui_component Root, which a test
+        // window cannot hold, so focus goes before the next frame.
+        cx.update(|window, cx| {
+            window.dispatch_event(gpui::PlatformInput::MouseDown(press), cx);
+            window.blur();
+        });
+        cx.run_until_parked();
+        panel.read_with(cx, |p, _| {
+            assert!(p.context_menu_pos.is_none(), "the input's own menu only");
+        });
+    }
+
+    #[gpui::test]
+    async fn a_drag_over_multibyte_text_copies_whole_characters(cx: &mut TestAppContext) {
+        init_theme(cx);
+        let (panel, cx) = cx.add_window_view(ResponsePanel::new);
+        let body = r#"{"日本":"é🎉語"}"#.to_string();
         panel.update(cx, |p, cx| {
             p.set_response(
                 ResponseData {
                     status: 200,
                     status_text: "OK".to_string(),
                     headers: vec![("content-type".to_string(), "application/json".to_string())],
-                    // display text for row 1 becomes: "日本語" (quote + 3x 3-byte chars + quote)
-                    body: r#"{"a":"日本語"}"#.to_string(),
+                    size: body.len(),
+                    body,
                     time: std::time::Duration::ZERO,
-                    size: 20,
                 },
                 cx,
             );
         });
         cx.run_until_parked();
-        // Row 0 = Open "{", Row 1 = Leaf "a": "日本語", Row 2 = Close "}"
-
-        // Ask json_val_char_at_x for the byte offset at a pixel-x deep enough
-        // to be "2 characters in" (quote=char0, 日=char1, so char_idx=2 would
-        // land right after '日', mid-string if it were naively treated as a
-        // byte offset -- '日' is 3 bytes, so byte offset 2 is invalid).
-        let end_offset = panel.update(cx, |p, _cx| {
-            use crate::panels::response::{CHEVRON_W, GUTTER_W, INDENT_W, JSON_CHAR_W};
-            let bounds = p.json_tree_bounds.unwrap_or_default();
-            let row = &p.json_rows[1];
-            let key_chars = 1 + 4; // "a":
-            let val_x = f32::from(bounds.origin.x)
-                + GUTTER_W
-                + (row.depth as f32) * INDENT_W
-                + CHEVRON_W
-                + (key_chars as f32) * JSON_CHAR_W;
-            // 2.5 chars in: guarantees we've crossed past the '日' character
-            // (whose char boundary starts at char_idx 1), landing on char_idx 2.
-            let ex = gpui::px(val_x + 2.5 * JSON_CHAR_W);
-            p.json_val_char_at_x(ex, 1)
-        });
-
-        // The returned offset must be a genuine byte offset: 0 (quote) + 1 (quote
-        // byte) + 3 (bytes of '日') = 4, landing exactly on the boundary after '日'.
-        let display = panel.read_with(cx, |p, _cx| p.json_row_display_text(1).to_string());
-        assert!(
-            display.is_char_boundary(end_offset),
-            "json_val_char_at_x returned byte offset {} which is not a char boundary in {:?}",
-            end_offset,
-            display
+        // Rows: { / "日本": "é🎉語" / }
+        let row = cx.debug_bounds("json-row-2").expect("the leaf row");
+        crate::test_support::drag(
+            cx,
+            gpui::point(row.left() + gpui::px(1.0), row.center().y),
+            gpui::point(row.right() - gpui::px(1.0), row.center().y),
         );
-        assert_eq!(
-            end_offset, 4,
-            "expected byte offset just past the quote + '日' (1 + 3 bytes)"
-        );
-
-        panel.update(cx, |p, _cx| {
-            p.json_sel = Some(SelectionRange::new(1, 0, 1, end_offset));
-        });
-        // Must not panic, and must produce the correctly-sliced substring on the clipboard.
-        panel.update(cx, |p, cx| p.copy_json_selection(cx));
-        panel.read_with(cx, |_p, cx| {
-            let clip = cx.read_from_clipboard().and_then(|c| c.text());
-            assert_eq!(
-                clip.as_deref(),
-                Some("\"日"),
-                "expected the selection to cover the opening quote + '日'"
-            );
-        });
+        let clip = cx.read_from_clipboard().and_then(|c| c.text());
+        assert_eq!(clip.as_deref(), Some("\"日本\": \"é🎉語\""));
     }
 }
 
 #[cfg(test)]
 mod header_selection_tests {
-    use crate::panels::response::{HdrSel, ResponseData, ResponsePanel};
-    use crate::test_support::init_theme;
-    use gpui::TestAppContext;
+    use crate::panels::response::{ResponseData, ResponsePanel};
+    use crate::test_support::{bind_text_keys, drag, init_theme, painted};
+    use gpui::{Entity, Modifiers, MouseButton, TestAppContext, VisualTestContext, px};
 
     fn response(headers: Vec<(&str, &str)>) -> ResponseData {
         ResponseData {
@@ -355,112 +342,141 @@ mod header_selection_tests {
         }
     }
 
-    /// Pixel-x that lands `chars` characters into the header value column.
-    fn value_x(panel_col1_w: f32, chars: f32) -> gpui::Pixels {
-        use crate::panels::response::{HDR_CHAR_W, HDR_PADDING, HDR_SPACER_W};
-        gpui::px(panel_col1_w + HDR_SPACER_W + HDR_PADDING + chars * HDR_CHAR_W)
-    }
-
-    // FIXED: `set_response` reset `json_sel` but left `hdr_sel` alone, so a
-    // header selection captured against one response survived into the next.
-    // Its byte offsets then indexed a *different* string: at best the wrong span
-    // was highlighted and copied, at worst `selectable_text_element` sliced
-    // mid-character and panicked the window.
-    #[gpui::test]
-    async fn a_new_response_clears_the_previous_header_selection(cx: &mut TestAppContext) {
+    /// A panel on the Headers tab of a response carrying `headers`.
+    fn headers_panel<'a>(
+        cx: &'a mut TestAppContext,
+        headers: Vec<(&str, &str)>,
+    ) -> (Entity<ResponsePanel>, &'a mut VisualTestContext) {
         init_theme(cx);
-        let (panel, _cx) = cx.add_window_view(ResponsePanel::new);
+        bind_text_keys(cx);
+        let (panel, cx) = cx.add_window_view(ResponsePanel::new);
         panel.update(cx, |p, cx| {
-            p.set_response(response(vec![("x-note", "日本語です")]), cx);
-            p.hdr_sel = Some(HdrSel {
-                row: 0,
-                range: (0, 6),
-                selecting: false,
-            });
+            p.set_response(response(headers), cx);
+            p.set_tab(1, cx);
         });
         cx.run_until_parked();
+        (panel, cx)
+    }
+
+    /// Drags across the whole value cell of shown header `row`.
+    fn drag_value(cx: &mut VisualTestContext, row: usize) {
+        let value = painted(cx, format!("hdr-value-{row}"));
+        drag(
+            cx,
+            gpui::point(value.left() + px(1.0), value.top() + px(1.0)),
+            gpui::point(value.right() - px(1.0), value.bottom() - px(1.0)),
+        );
+    }
+
+    fn clipboard(cx: &mut VisualTestContext) -> Option<String> {
+        cx.read_from_clipboard().and_then(|item| item.text())
+    }
+
+    // FIXED: the table hides set-cookie, but hit testing and copy indexed
+    // every header, so the row above the drag was copied.
+    #[gpui::test]
+    async fn a_drag_copies_the_header_shown_not_a_hidden_one(cx: &mut TestAppContext) {
+        let (_panel, cx) = headers_panel(cx, vec![("set-cookie", "a=1"), ("x-one", "alpha")]);
+        drag_value(cx, 0);
+        assert_eq!(clipboard(cx).as_deref(), Some("alpha"));
+    }
+
+    // FIXED: rows were hit tested at a fixed height, so every row under a
+    // wrapped value was missed.
+    #[gpui::test]
+    async fn a_drag_below_a_wrapped_value_copies_its_own_row(cx: &mut TestAppContext) {
+        let long = "w".repeat(2000);
+        let (_panel, cx) = headers_panel(cx, vec![("x-long", &long), ("x-two", "beta")]);
+        drag_value(cx, 1);
+        assert_eq!(clipboard(cx).as_deref(), Some("beta"));
+    }
+
+    #[gpui::test]
+    async fn rows_copy_as_name_value_lines_by_key_and_by_menu(cx: &mut TestAppContext) {
+        let (panel, cx) = headers_panel(cx, vec![("a", "1"), ("b", "2")]);
+        let first = painted(cx, "hdr-row-0".to_string());
+        let last = painted(cx, "hdr-value-1".to_string());
+        drag(
+            cx,
+            gpui::point(first.left() + px(1.0), first.center().y),
+            gpui::point(last.right() - px(1.0), last.center().y),
+        );
+        cx.write_to_clipboard(gpui::ClipboardItem::new_string(String::new()));
+        cx.simulate_keystrokes("secondary-c");
+        assert_eq!(clipboard(cx).as_deref(), Some("a: 1\nb: 2"));
+
+        cx.simulate_mouse_down(first.center(), MouseButton::Right, Modifiers::none());
+        cx.run_until_parked();
+        panel.read_with(cx, |p, _| {
+            let menu = p.json_context_menu.as_ref().expect("the copy menu");
+            let copy = ("Copy".to_string(), "a: 1\nb: 2".to_string());
+            assert_eq!(menu.items, [copy]);
+            assert!(p.context_menu_pos.is_none(), "the body menu stays shut");
+        });
+    }
+
+    #[gpui::test]
+    async fn a_request_error_selects_and_copies(cx: &mut TestAppContext) {
+        let (panel, cx) = headers_panel(cx, vec![]);
         panel.update(cx, |p, cx| {
-            p.set_response(response(vec![("x-note", "abcdeé")]), cx)
+            p.set_error("connection refused".to_string(), cx)
         });
         cx.run_until_parked();
+        let surface = crate::panels::response::json_select::Site::Error.key(0);
+        let text = painted(cx, format!("selectable-{surface}"));
+        drag(
+            cx,
+            gpui::point(text.left() + px(1.0), text.center().y),
+            gpui::point(text.right() - px(1.0), text.center().y),
+        );
+        cx.simulate_keystrokes("secondary-c");
+        assert_eq!(clipboard(cx).as_deref(), Some("connection refused"));
+
+        cx.simulate_mouse_down(text.center(), MouseButton::Right, Modifiers::none());
+        cx.run_until_parked();
         panel.read_with(cx, |p, _| {
-            assert!(
-                p.hdr_sel.is_none(),
-                "a header selection must not outlive the response it was made in"
-            );
+            let menu = p.json_context_menu.as_ref().expect("the copy menu");
+            let copy = ("Copy".to_string(), "connection refused".to_string());
+            assert_eq!(menu.items, [copy]);
         });
     }
 
+    // FIXED: a header selection outlived its tab, so Cmd+C on the Body tab
+    // copied text the user could not see.
     #[gpui::test]
-    async fn header_offsets_land_on_char_boundaries_of_multibyte_values(cx: &mut TestAppContext) {
-        init_theme(cx);
-        let (panel, _cx) = cx.add_window_view(ResponsePanel::new);
-        // 3-byte CJK, a combining mark and a 4-byte emoji in one value.
-        let value = "日本語 e\u{0301}🎉 tail";
+    async fn a_selection_on_a_hidden_tab_neither_copies_nor_stays(cx: &mut TestAppContext) {
+        let (panel, cx) = headers_panel(cx, vec![("x-one", "alpha")]);
         panel.update(cx, |p, cx| {
-            p.set_response(response(vec![("x-note", value)]), cx)
+            let mut json = response(vec![("x-one", "alpha")]);
+            json.body = r#"{"a":1}"#.to_string();
+            p.set_response(json, cx);
         });
         cx.run_until_parked();
-        panel.read_with(cx, |p, _| {
-            let col1 = p.resp_header_col1_w;
-            for tenths in 0..200 {
-                let byte = p.hdr_val_byte_at(value_x(col1, tenths as f32 * 0.5), 0);
-                assert!(
-                    value.is_char_boundary(byte),
-                    "byte {byte} is not a char boundary in {value:?}"
-                );
-                let _ = &value[..byte]; // must not panic
-            }
-        });
-    }
+        drag_value(cx, 0);
+        panel.update(cx, |p, cx| p.set_tab(0, cx));
+        cx.run_until_parked();
 
-    #[gpui::test]
-    async fn a_click_left_of_the_value_column_selects_the_first_character(cx: &mut TestAppContext) {
-        init_theme(cx);
-        let (panel, _cx) = cx.add_window_view(ResponsePanel::new);
-        panel.update(cx, |p, cx| {
-            p.set_response(response(vec![("x", "日本語")]), cx)
-        });
+        cx.write_to_clipboard(gpui::ClipboardItem::new_string(String::new()));
+        cx.simulate_keystrokes("secondary-c");
+        assert_eq!(clipboard(cx).unwrap_or_default(), "");
+        let row = painted(cx, "json-row-1".to_string());
+        cx.simulate_mouse_down(row.center(), MouseButton::Right, Modifiers::none());
         cx.run_until_parked();
         panel.read_with(cx, |p, _| {
-            // Negative offsets are clamped, not wrapped into a huge usize.
-            assert_eq!(p.hdr_val_byte_at(gpui::px(-9999.0), 0), 0);
-            assert_eq!(p.hdr_val_byte_at(gpui::px(0.0), 0), 0);
-        });
-    }
-
-    #[gpui::test]
-    async fn a_click_past_the_end_of_a_value_selects_up_to_its_end(cx: &mut TestAppContext) {
-        init_theme(cx);
-        let (panel, _cx) = cx.add_window_view(ResponsePanel::new);
-        let value = "日本語";
-        panel.update(cx, |p, cx| p.set_response(response(vec![("x", value)]), cx));
-        cx.run_until_parked();
-        panel.read_with(cx, |p, _| {
-            let col1 = p.resp_header_col1_w;
-            assert_eq!(p.hdr_val_byte_at(value_x(col1, 500.0), 0), value.len());
-        });
-    }
-
-    #[gpui::test]
-    async fn an_offset_for_a_row_that_no_longer_exists_is_zero(cx: &mut TestAppContext) {
-        init_theme(cx);
-        let (panel, _cx) = cx.add_window_view(ResponsePanel::new);
-        panel.update(cx, |p, cx| p.set_response(response(vec![]), cx));
-        cx.run_until_parked();
-        panel.read_with(cx, |p, _| {
-            assert_eq!(p.hdr_val_byte_at(gpui::px(9999.0), 7), 0);
+            assert_eq!(crate::components::selection::selection_text(p), None);
+            let menu = p.json_context_menu.as_ref().expect("the row menu");
+            assert!(menu.items.iter().all(|(label, _)| label != "Copy"));
         });
     }
 }
 
 #[cfg(test)]
 mod json_selection_tests {
-    use crate::panels::response::{
-        CHEVRON_W, GUTTER_W, INDENT_W, JSON_CHAR_W, ResponseData, ResponsePanel, SelectionRange,
-    };
-    use crate::test_support::init_theme;
-    use gpui::TestAppContext;
+    use gpui::{Entity, Modifiers, MouseButton, TestAppContext, VisualTestContext, px};
+
+    use crate::components::selection::selection_text;
+    use crate::panels::response::{ResponseData, ResponsePanel};
+    use crate::test_support::{bind_text_keys, drag, init_theme, painted};
 
     fn json_response(body: &str) -> ResponseData {
         ResponseData {
@@ -473,140 +489,118 @@ mod json_selection_tests {
         }
     }
 
-    /// Pixel-x `chars` characters into row `row`'s value column, given the key's
-    /// rendered width in *characters* (`"key": ` is `key_chars + 4`).
-    fn value_x(panel: &ResponsePanel, row: usize, key_chars: usize, chars: f32) -> gpui::Pixels {
-        let bounds = panel.json_tree_bounds.unwrap_or_default();
-        let depth = panel.json_rows[row].depth as f32;
-        gpui::px(
-            f32::from(bounds.origin.x)
-                + GUTTER_W
-                + depth * INDENT_W
-                + CHEVRON_W
-                + ((key_chars + 4) as f32) * JSON_CHAR_W
-                + chars * JSON_CHAR_W,
-        )
+    fn panel_with<'a>(
+        cx: &'a mut TestAppContext,
+        body: &str,
+    ) -> (Entity<ResponsePanel>, &'a mut VisualTestContext) {
+        init_theme(cx);
+        bind_text_keys(cx);
+        let (panel, cx) = cx.add_window_view(ResponsePanel::new);
+        panel.update(cx, |p, cx| p.set_response(json_response(body), cx));
+        cx.run_until_parked();
+        (panel, cx)
     }
 
-    // FIXED: `json_val_char_at_x` measured the key column as `k.len() + 4` -
-    // `len()` is *bytes*, but the figure is multiplied by JSON_CHAR_W, a
-    // per-*character* width. A key with any non-ASCII character (a CJK field
-    // name, an emoji) therefore over-measured its own column, so every click on
-    // that row's value resolved several characters too far left - selecting and
-    // copying the wrong span. Same byte-vs-char confusion as the earlier
-    // json_val_char_at_x regression, one line up.
+    /// Drags from the start of row `from` to the end of row `to`, counted
+    /// from 1 as the gutter shows them.
+    fn drag_rows(cx: &mut VisualTestContext, from: usize, to: usize) {
+        let first = painted(cx, format!("json-row-{from}"));
+        let last = painted(cx, format!("json-row-{to}"));
+        drag(
+            cx,
+            gpui::point(first.left() + px(1.0), first.center().y),
+            gpui::point(last.right() - px(1.0), last.center().y),
+        );
+    }
+
+    fn clipboard(cx: &mut VisualTestContext) -> Option<String> {
+        cx.read_from_clipboard().and_then(|item| item.text())
+    }
+
+    fn selected(panel: &Entity<ResponsePanel>, cx: &mut VisualTestContext) -> Option<String> {
+        panel.read_with(cx, |p, _| selection_text(p))
+    }
+
     #[gpui::test]
-    async fn clicks_resolve_correctly_on_rows_with_a_multibyte_key(cx: &mut TestAppContext) {
-        init_theme(cx);
-        let (panel, _cx) = cx.add_window_view(ResponsePanel::new);
-        panel.update(cx, |p, cx| {
-            p.set_response(json_response(r#"{"日本語":"abcdefgh"}"#), cx)
-        });
+    async fn a_wrap_mode_drag_copies_source_json_on_release_and_on_cmd_c(cx: &mut TestAppContext) {
+        // Rows: { / "id": 1 / "name": "ada" / }
+        let (_panel, cx) = panel_with(cx, r#"{"id":1,"name":"ada"}"#);
+        let want = "\"id\": 1,\n  \"name\": \"ada\"";
+        drag_rows(cx, 2, 3);
+        assert_eq!(clipboard(cx).as_deref(), Some(want));
+
+        cx.write_to_clipboard(gpui::ClipboardItem::new_string(String::new()));
+        cx.simulate_keystrokes("secondary-c");
+        assert_eq!(clipboard(cx).as_deref(), Some(want));
+    }
+
+    #[gpui::test]
+    async fn a_perf_mode_drag_selects_and_copies(cx: &mut TestAppContext) {
+        let body = serde_json::to_string(&(0..2100).collect::<Vec<u32>>()).expect("JSON");
+        // Rows: [ / 0 / 1 / ... past the wrap mode limit
+        let (_panel, cx) = panel_with(cx, &body);
+        drag_rows(cx, 2, 3);
+        assert_eq!(clipboard(cx).as_deref(), Some("0,\n  1"));
+    }
+
+    #[gpui::test]
+    async fn the_row_menu_offers_copy_of_the_selection(cx: &mut TestAppContext) {
+        let (panel, cx) = panel_with(cx, r#"{"id":1,"name":"ada"}"#);
+        drag_rows(cx, 2, 3);
+        let row = cx.debug_bounds("json-row-2").expect("the id row");
+        cx.simulate_mouse_down(row.center(), MouseButton::Right, Modifiers::none());
         cx.run_until_parked();
         panel.read_with(cx, |p, _| {
-            // Row 1 is the leaf; its display text is the quoted value.
-            assert_eq!(p.json_row_display_text(1), "\"abcdefgh\"");
-            // "日本語" renders as 3 characters, so the key column is 3 + 4 wide.
-            for (chars_in, want) in [(0.5, 0), (1.5, 1), (2.5, 2), (5.5, 5)] {
-                assert_eq!(
-                    p.json_val_char_at_x(value_x(p, 1, 3, chars_in), 1),
-                    want,
-                    "click {chars_in} chars into the value of a CJK-keyed row"
-                );
-            }
+            let menu = p.json_context_menu.as_ref().expect("the row menu");
+            let copy = (
+                "Copy".to_string(),
+                "\"id\": 1,\n  \"name\": \"ada\"".to_string(),
+            );
+            assert_eq!(menu.items.first(), Some(&copy));
+            assert!(menu.items.iter().any(|(label, _)| label == "Copy Value"));
         });
     }
 
     #[gpui::test]
-    async fn an_ascii_key_still_resolves_the_same_way(cx: &mut TestAppContext) {
-        init_theme(cx);
-        let (panel, _cx) = cx.add_window_view(ResponsePanel::new);
-        panel.update(cx, |p, cx| {
-            p.set_response(json_response(r#"{"abc":"abcdefgh"}"#), cx)
-        });
+    async fn a_fold_above_the_selection_keeps_it_on_its_rows(cx: &mut TestAppContext) {
+        // Rows: { / "a": { / "b": 1 / } / "c": 2 / "d": 3 / }
+        let (panel, cx) = panel_with(cx, r#"{"a":{"b":1},"c":2,"d":3}"#);
+        drag_rows(cx, 5, 6);
+        panel.update(cx, |p, cx| p.toggle_json_collapse("/a".to_string(), cx));
         cx.run_until_parked();
-        panel.read_with(cx, |p, _| {
-            for (chars_in, want) in [(0.5, 0), (2.5, 2), (5.5, 5)] {
-                assert_eq!(p.json_val_char_at_x(value_x(p, 1, 3, chars_in), 1), want);
-            }
-        });
-    }
-
-    #[gpui::test]
-    async fn json_offsets_are_always_char_boundaries(cx: &mut TestAppContext) {
-        init_theme(cx);
-        let (panel, _cx) = cx.add_window_view(ResponsePanel::new);
-        panel.update(cx, |p, cx| {
-            p.set_response(json_response(r#"{"k🎉":"日本 é 🎉 tail"}"#), cx)
-        });
-        cx.run_until_parked();
-        panel.read_with(cx, |p, _| {
-            let text = p.json_row_display_text(1).to_string();
-            for tenths in 0..300 {
-                let byte = p.json_val_char_at_x(value_x(p, 1, 2, tenths as f32 * 0.5), 1);
-                assert!(
-                    text.is_char_boundary(byte),
-                    "byte {byte} is not a char boundary in {text:?}"
-                );
-            }
-        });
-    }
-
-    #[gpui::test]
-    async fn a_click_on_a_row_that_does_not_exist_yields_zero(cx: &mut TestAppContext) {
-        init_theme(cx);
-        let (panel, _cx) = cx.add_window_view(ResponsePanel::new);
-        panel.update(cx, |p, cx| p.set_response(json_response("{}"), cx));
-        cx.run_until_parked();
-        panel.read_with(cx, |p, _| {
-            assert_eq!(p.json_val_char_at_x(gpui::px(9999.0), 999), 0);
-            assert_eq!(p.json_row_display_text(999), "");
-        });
-    }
-
-    #[gpui::test]
-    async fn copying_any_selection_of_a_multibyte_tree_never_panics(cx: &mut TestAppContext) {
-        init_theme(cx);
-        let (panel, _cx) = cx.add_window_view(ResponsePanel::new);
-        panel.update(cx, |p, cx| {
-            p.set_response(
-                json_response(r#"{"a":"日本語","b":{"c":"é🎉"},"d":[1,"ü"]}"#),
-                cx,
-            )
-        });
-        cx.run_until_parked();
-        let rows = panel.read_with(cx, |p, _| p.json_rows.len());
-        assert!(rows > 4, "expected a multi-row tree, got {rows}");
-        // Every row pair, with offsets deliberately overshooting each row's length.
-        for sr in 0..rows + 1 {
-            for er in 0..rows + 1 {
-                for (so, eo) in [(0, 1), (1, 2), (2, 4), (3, 99), (99, 0), (0, usize::MAX)] {
-                    panel.update(cx, |p, cx| {
-                        p.json_sel = Some(SelectionRange::new(sr, so, er, eo));
-                        p.copy_json_selection(cx);
-                    });
-                }
-            }
-        }
+        assert_eq!(
+            selected(&panel, cx).as_deref(),
+            Some("\"c\": 2,\n  \"d\": 3")
+        );
     }
 
     #[gpui::test]
     async fn a_new_response_clears_the_previous_json_selection(cx: &mut TestAppContext) {
-        init_theme(cx);
-        let (panel, _cx) = cx.add_window_view(ResponsePanel::new);
-        panel.update(cx, |p, cx| {
-            p.set_response(json_response(r#"{"a":"日本語"}"#), cx);
-            p.json_sel = Some(SelectionRange::new(1, 0, 1, 6));
-            p.json_selecting = true;
-        });
-        cx.run_until_parked();
+        let (panel, cx) = panel_with(cx, r#"{"a":"b"}"#);
+        drag_rows(cx, 2, 2);
+        assert!(selected(&panel, cx).is_some());
         panel.update(cx, |p, cx| {
             p.set_response(json_response(r#"{"a":"abcdeé"}"#), cx)
         });
         cx.run_until_parked();
-        panel.read_with(cx, |p, _| {
-            assert!(p.json_sel.is_none());
-            assert!(!p.json_selecting);
+        assert_eq!(selected(&panel, cx), None);
+    }
+
+    #[gpui::test]
+    async fn escape_clears_a_read_only_viewer_selection(cx: &mut TestAppContext) {
+        let (panel, cx) = panel_with(cx, "plain body");
+        let viewer = panel.read_with(cx, |p, _| p.body_viewer.clone());
+        // A focused input paints through a gpui_component Root, which a
+        // test window cannot hold, so focus ends before the next frame.
+        cx.update(|window, cx| {
+            viewer.update(cx, |state, cx| {
+                state.focus(window, cx);
+                state.set_selected_range(0..5, cx);
+            });
+            window.dispatch_action(Box::new(gpui_component::input::Escape), cx);
+            window.blur();
         });
+        cx.run_until_parked();
+        viewer.read_with(cx, |state, _| assert!(state.selected_range().is_empty()));
     }
 }

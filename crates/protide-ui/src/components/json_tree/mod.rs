@@ -14,14 +14,20 @@ pub(crate) const GUTTER_FONT: f32 = 11.0;
 pub(crate) const COLLAPSE_CHARS: usize = 300;
 
 mod copy_menu;
+mod lines;
 mod model;
 mod row;
 mod row_content;
+mod select;
+mod source;
 
 pub(crate) use copy_menu::{copy_items, with_copy_menu};
+#[cfg(test)]
+pub(crate) use lines::row_line_text;
 pub use model::{JsonRow, PrimVal, RowKind, flatten_json};
-pub(crate) use model::{nested_paths, row_count};
+pub(crate) use model::{nested_paths, row_count, toggle_fold};
 pub(crate) use row::render_json_row;
+pub(crate) use select::JsonLines;
 
 type PathAction = Rc<dyn Fn(String, &mut App)>;
 

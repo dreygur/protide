@@ -1,8 +1,10 @@
 use super::DocsPanel;
+use super::select::LIST_NAME;
 use crate::components::icons::{ICON_CHEVRON_RIGHT, ICON_FILE, ICON_FOLDER, ICON_SM, icon};
+use crate::components::selection::{plain_click, selectable, selection_root, surface_of};
 use crate::theme;
 use gpui::{
-    Context, FontWeight, IntoElement, MouseButton, ParentElement, Render, Styled, Window, div,
+    ClickEvent, Context, FontWeight, IntoElement, ParentElement, Render, Styled, Window, div,
     prelude::*, px,
 };
 use std::path::PathBuf;
@@ -40,18 +42,20 @@ impl DocsPanel {
                     .when(!is_selected, |el| {
                         el.hover(|s| s.bg(theme.colors.bg_tertiary))
                     })
-                    .on_mouse_down(
-                        MouseButton::Left,
-                        cx.listener(move |this, _, _, cx| {
-                            this.selected_path = Some(path.clone());
-                            if let Some(exp) = &this.explorer {
-                                exp.update(cx, |panel, cx| {
-                                    panel.open_request(path_for_try.clone(), None, cx);
-                                });
-                            }
-                            cx.notify();
-                        }),
-                    )
+                    // On the click, not the press, so a drag over the name
+                    // selects it instead of opening the endpoint.
+                    .on_click(cx.listener(move |this, event: &ClickEvent, _, cx| {
+                        if !plain_click(this, event) {
+                            return;
+                        }
+                        this.selected_path = Some(path.clone());
+                        if let Some(exp) = &this.explorer {
+                            exp.update(cx, |panel, cx| {
+                                panel.open_request(path_for_try.clone(), None, cx);
+                            });
+                        }
+                        cx.notify();
+                    }))
             })
             .when(is_folder, |el| {
                 el.child(icon(ICON_CHEVRON_RIGHT, ICON_SM, theme.colors.text_muted))
@@ -103,7 +107,12 @@ impl DocsPanel {
                     } else {
                         FontWeight::NORMAL
                     })
-                    .child(name),
+                    .child(selectable(
+                        &self.selection,
+                        surface_of(LIST_NAME, idx),
+                        name,
+                        cx,
+                    )),
             )
     }
 }
@@ -142,7 +151,7 @@ impl Render for DocsPanel {
                     ),
             )
             .child(
-                div()
+                selection_root(&self.selection, cx)
                     .flex_1()
                     .w_full()
                     .flex()
@@ -155,6 +164,7 @@ impl Render for DocsPanel {
                             .border_r_1()
                             .border_color(theme.colors.border)
                             .overflow_scroll()
+                            .track_scroll(&self.list_scroll)
                             .child(div().w_full().flex().flex_col().pt(px(4.0)).children(
                                 flat_items.iter().enumerate().map(|(idx, (item, depth))| {
                                     self.render_list_row(item, *depth, idx, &selected, cx)
@@ -167,6 +177,7 @@ impl Render for DocsPanel {
                             .flex_1()
                             .h_full()
                             .overflow_scroll()
+                            .track_scroll(&self.detail_scroll)
                             .child(
                                 div()
                                     .w_full()
@@ -186,5 +197,61 @@ impl Render for DocsPanel {
                             ),
                     ),
             )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use gpui::{AppContext as _, Modifiers, TestAppContext, WeakEntity, px};
+
+    use super::super::DocsPanel;
+    use super::super::select::LIST_NAME;
+    use crate::components::selection::{selection_text, surface_of};
+    use crate::panels::explorer::{CollectionItem, ExplorerPanel};
+    use crate::test_support::{TempDir, drag, init_theme, painted};
+
+    #[gpui::test]
+    async fn a_drag_over_a_name_selects_and_a_plain_click_opens_it(cx: &mut TestAppContext) {
+        init_theme(cx);
+        let tmp = TempDir::new("docs-row");
+        let path = tmp.write("users.http", "GET https://x.test/users\n");
+        let item = CollectionItem {
+            name: "users.http".to_string(),
+            path: path.clone(),
+            is_folder: false,
+            children: Vec::new(),
+            method: Some("GET".to_string()),
+            expanded: false,
+            request_index: None,
+        };
+        let (docs, cx) = cx.add_window_view(|_, cx| {
+            let explorer = cx.new(|cx| {
+                let mut explorer = ExplorerPanel::new(cx, WeakEntity::new_invalid());
+                explorer.collection_items = vec![item];
+                explorer
+            });
+            let mut docs = DocsPanel::new(cx);
+            docs.set_explorer(explorer);
+            docs
+        });
+        cx.run_until_parked();
+
+        let name = painted(cx, format!("selectable-{}", surface_of(LIST_NAME, 0)));
+        let y = name.center().y;
+        drag(
+            cx,
+            gpui::point(name.left() + px(1.0), y),
+            gpui::point(name.right() - px(1.0), y),
+        );
+        docs.read_with(cx, |docs, _| {
+            assert_eq!(selection_text(docs).as_deref(), Some("users"));
+            assert_eq!(docs.selected_path, None, "a drag selects, not opens");
+        });
+
+        cx.simulate_click(name.center(), Modifiers::none());
+        cx.run_until_parked();
+        docs.read_with(cx, |docs, _| {
+            assert_eq!(docs.selected_path.as_ref(), Some(&path));
+        });
     }
 }

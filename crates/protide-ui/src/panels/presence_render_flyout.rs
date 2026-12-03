@@ -1,4 +1,4 @@
-use gpui::{ClipboardItem, MouseButton, ParentElement, SharedString, Styled, div, prelude::*, px};
+use gpui::{ClipboardItem, MouseButton, ParentElement, Styled, div, prelude::*, px};
 
 use crate::components::icons::{ICON_COPY, ICON_NETWORK, ICON_SM, icon};
 use crate::theme;
@@ -9,11 +9,14 @@ impl PresenceManager {
     /// Render the pairing flyout panel.
     /// `join_section` is the interactive "Join Peer" block built by the caller
     /// (needs MainWindow context for button handlers and TextInput entity), and
-    /// so is `toggle`, the on/off switch for collaboration.
+    /// so are `toggle`, the on/off switch for collaboration, `code_text`,
+    /// the selectable pairing code, and `folder`, the sync folder section.
     pub fn render_pairing_flyout(
         &self,
         theme: &theme::Theme,
+        code_text: gpui::AnyElement,
         join_section: gpui::AnyElement,
+        folder: gpui::AnyElement,
         toggle: gpui::AnyElement,
     ) -> gpui::AnyElement {
         let code = self.pairing_code.clone();
@@ -113,11 +116,8 @@ impl PresenceManager {
                                         } else {
                                             theme.colors.text_muted
                                         })
-                                        .child(if has_code {
-                                            code.clone()
-                                        } else {
-                                            SharedString::from("------")
-                                        }),
+                                        .when(has_code, |el| el.child(code_text))
+                                        .when(!has_code, |el| el.child("------")),
                                 ),
                         )
                         // Copy code button - hover/cursor/click only when a code exists
@@ -182,6 +182,8 @@ impl PresenceManager {
                         )
                         .child(join_section),
                 )
+                .child(div().h(px(1.0)).w_full().bg(theme.colors.team_accent.opacity(0.2)))
+                .child(folder)
             })
             // ── Peers Found Nearby (mDNS) - shown when peers visible ──────────
             .when(!nearby.is_empty(), |el| {

@@ -41,8 +41,11 @@ active: white @ 5.5% opacity  (dark)  /  black @ 8%  (light)
 | Token | Dark | Light | Use |
 |---|---|---|---|
 | `text_primary` | `#e4e4ed` | `#1e1e1e` | Body text, labels |
-| `text_secondary` | `#7f7f92` | `#616161` | Captions, subtitles, table headers |
-| `text_muted` | `#3e3e4a` | `#9e9e9e` | Placeholder, disabled, dividers |
+| `text_secondary` | `#9898a7` | `#4a4a4a` | Captions, subtitles, table headers |
+| `text_muted` | `#818195` | `#686868` | Placeholder, disabled, dividers |
+
+Every text colour reaches 4.5:1 (WCAG AA) on every background of its theme, pinned by
+the contrast tests in `theme/colors.rs`.
 
 ### Borders
 
@@ -55,8 +58,8 @@ active: white @ 5.5% opacity  (dark)  /  black @ 8%  (light)
 
 | Token | Dark | Light |
 |---|---|---|
-| `accent` | `#4ade80` (green) | `#007acc` (blue) |
-| `accent_hover` | `#6ee7a0` | `#0066b8` |
+| `accent` | `#4ade80` (green) | `#006bb2` (blue) |
+| `accent_hover` | `#6ee7a0` | `#005a96` |
 
 Accent tints (use these for backgrounds, not the raw accent):
 

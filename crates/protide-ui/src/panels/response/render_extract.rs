@@ -1,5 +1,7 @@
+use super::json_select::Site;
 use super::*;
-use crate::components::code_input;
+use crate::components::read_only_input;
+use crate::components::selection::selectable_text;
 
 impl ResponsePanel {
     pub(super) fn render_extract_tab(
@@ -206,12 +208,11 @@ impl ResponsePanel {
                                 )
                                 // Value display with syntax highlighting
                                 .child(
-                                    div().id("extract-value").flex_1().overflow_hidden().child(
-                                        code_input(&self.extraction_editor)
-                                            .disabled(true)
-                                            .appearance(false)
-                                            .h_full(),
-                                    ),
+                                    div()
+                                        .id("extract-value")
+                                        .flex_1()
+                                        .overflow_hidden()
+                                        .child(read_only_input(&self.extraction_editor)),
                                 )
                                 .into_any_element()
                         }
@@ -250,7 +251,12 @@ impl ResponsePanel {
                                         div()
                                             .text_size(px(12.0))
                                             .text_color(theme.colors.text_muted)
-                                            .child(error.clone()),
+                                            .child(selectable_text(
+                                                &self.text_selection,
+                                                Site::ExtractError.key(0),
+                                                error.clone(),
+                                                cx,
+                                            )),
                                     ),
                                 )
                                 .into_any_element()

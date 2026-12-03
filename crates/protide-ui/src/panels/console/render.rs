@@ -1,31 +1,29 @@
 use super::context_menu::render_context_menu;
 use super::rows;
+use super::select::CONSOLE_SURFACE;
 use super::*;
 
-use gpui::{
-    ClipboardItem, FontWeight, KeyDownEvent, MouseButton, Render, SharedString, Window, div,
-    prelude::*, px,
-};
+use gpui::{FontWeight, MouseButton, Render, SharedString, Window, div, list, prelude::*, px};
+
+use crate::components::selection::{on_press, selection_root};
+
+impl ConsolePanel {
+    /// List row `ix`: entry `ix`, or nothing when the filters hide it.
+    fn render_row(&mut self, ix: usize, cx: &mut gpui::Context<Self>) -> gpui::AnyElement {
+        let Some(entry) = self.entries.get(ix).filter(|entry| self.shows(entry)) else {
+            return div().into_any_element();
+        };
+        let theme = crate::theme::current(cx);
+        let paint = self.selection.paint(CONSOLE_SURFACE, ix, &theme.colors);
+        rows::render_entry_row(ix, entry, &theme, &paint, cx).into_any_element()
+    }
+}
 
 impl Render for ConsolePanel {
     fn render(&mut self, _window: &mut Window, cx: &mut gpui::Context<Self>) -> impl IntoElement {
         let theme = crate::theme::current(cx);
         let entry_count = self.entries.len();
-        let entries: Vec<ConsoleEntry> = self.entries.iter().cloned().collect();
-        let context_menu = self.context_menu;
-        let url_sel = self.url_sel_entry;
-        let show_team = self.show_team;
-        let show_system = self.show_system;
-
-        // for-loop (not .map closure) so cx reborrow ends each iteration — no capture conflict.
-        let mut entry_rows = Vec::new();
-        for (i, e) in entries.iter().enumerate() {
-            if (show_team || e.source != ConsoleEntrySource::Team)
-                && (show_system || e.source != ConsoleEntrySource::System)
-            {
-                entry_rows.push(rows::render_entry_row(i, e, &theme, url_sel, cx));
-            }
-        }
+        let context_menu = self.context_menu.clone();
 
         div()
             .id("console-panel")
@@ -37,36 +35,31 @@ impl Render for ConsolePanel {
             .border_t_1()
             .border_color(theme.colors.border)
             .track_focus(&self.focus)
-            .on_key_down(cx.listener(|this, event: &KeyDownEvent, _, cx| {
-                if event.keystroke.modifiers.secondary() && event.keystroke.key.as_str() == "c" {
-                    if let Some(idx) = this.url_sel_entry
-                        && let Some(entry) = this.entries.get(idx)
-                    {
-                        cx.write_to_clipboard(ClipboardItem::new_string(entry.url.clone()));
-                    }
-                    cx.stop_propagation();
-                }
-            }))
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(|this, _, _, cx| {
-                    let changed = this.url_sel_entry.is_some() || this.context_menu.is_some();
-                    this.url_sel_entry = None;
-                    this.context_menu = None;
-                    if changed {
+                    if this.context_menu.take().is_some() {
                         cx.notify();
                     }
                 }),
             )
             .child(render_header(self, entry_count, &theme, cx))
             .child(
-                div()
+                selection_root(&self.selection, cx)
                     .id("console-entries")
                     .w_full()
                     .flex_1()
-                    .overflow_scroll()
-                    .track_scroll(&self.scroll)
-                    .when(entries.is_empty(), |el| {
+                    .on_mouse_down(MouseButton::Left, on_press(CONSOLE_SURFACE, cx))
+                    .when(entry_count > 0, |el| {
+                        el.child(
+                            list(
+                                self.list.clone(),
+                                cx.processor(|this, ix, _, cx| this.render_row(ix, cx)),
+                            )
+                            .size_full(),
+                        )
+                    })
+                    .when(entry_count == 0, |el| {
                         el.child(
                             div()
                                 .w_full()
@@ -81,12 +74,17 @@ impl Render for ConsolePanel {
                                         .child("No requests yet."),
                                 ),
                         )
-                    })
-                    .children(entry_rows),
+                    }),
             )
-            .when_some(context_menu, |el, (idx, pos)| {
+            .when_some(context_menu, |el, (idx, pos, selected)| {
                 if let Some(entry) = self.entries.get(idx) {
-                    el.child(render_context_menu(entry.clone(), pos, &theme, cx))
+                    el.child(render_context_menu(
+                        entry.clone(),
+                        pos,
+                        selected,
+                        &theme,
+                        cx,
+                    ))
                 } else {
                     el
                 }

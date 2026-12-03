@@ -15,7 +15,7 @@ impl<E: WebSocketExecutor> RequestPanel<E> {
             .flex()
             .flex_col()
             .gap(px(8.0))
-            .child(self.render_sio_field(
+            .child(self.render_field(
                 "AUTH (JSON OBJECT)",
                 EditTarget::SioAuth,
                 r#"{"token": "{{token}}"}"#,

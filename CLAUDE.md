@@ -97,6 +97,7 @@ protide/
 │   │       │   ├── icons.rs
 │   │       │   ├── json_tree/          # JSON rows, folds, copy menu (response + message log)
 │   │       │   ├── message_log/        # WS + Socket.IO log: virtual list, batching, JSON cache
+│   │       │   ├── selection/          # The one text selection engine every read only surface uses
 │   │       │   ├── selectable_text.rs
 │   │       │   ├── text_view.rs
 │   │       │   ├── ui_helpers.rs
@@ -187,7 +188,7 @@ make verify     # fmt-check -> clippy (-D warnings) -> test -> audit
 make hooks      # one-time: enable .githooks (pre-commit fmt+clippy, pre-push verify)
 ```
 
-- **945 tests** (110 http-parser + 408 protide-core + 325 protide-ui + 100 lsp + 2 mcp),
+- **979 tests** (110 http-parser + 410 protide-core + 357 protide-ui + 100 lsp + 2 mcp),
   none `#[ignore]`d — the five recorded defects are fixed, see **Fixed Defects** below.
   `protide-core` drops tests without `--features full-sync`; the PAKE tests are
   `#![cfg(feature = "pake-auth")]`.
@@ -228,6 +229,25 @@ already over the 333-line budget).
 - **Reuse first**: Before writing anything new, look for an existing function, constant, or component that already does it.
 - **No dead code**: Remove unused functions, fields, imports, and variables.
 - **File size**: Max 333 lines per file (tests excluded). Split before exceeding.
+- **Keep what exists**: A change never drops a behaviour the app already has. List what the old
+  code could do before replacing it; the new code keeps all of it or the change stops for a decision.
+- **WS and Socket.IO move together**: every message log feature is built once in shared code
+  (`components/message_log/`) so both panels get it.
+
+## Text Surface Baseline
+
+Every read only text a user can see (message logs, JSON trees, response viewer, headers, console,
+docs) behaves like text in any desktop app. A change touching one is not done until all of this
+holds there, with a test per item:
+
+- Mouse: click places/clears, drag selects, shift+click extends, double click selects a word
+  (`components/word_select.rs`), triple click selects the line, dragging past the edge scrolls,
+  I-beam cursor, visible highlight.
+- Keyboard: Cmd+A selects all in the focused surface, Cmd+C copies, Escape clears.
+- Copy: yields source text (valid JSON with commas, not only what is drawn); the right click menu
+  offers Copy for the selection.
+- Stability: a selection survives new content arriving and list scrolling; fold or page changes
+  clear it only when the selected rows go away.
 
 ## Remaining / Future Work
 

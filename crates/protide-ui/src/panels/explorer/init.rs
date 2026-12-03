@@ -64,6 +64,8 @@ impl ExplorerPanel {
             drag_env: None,
             main_window,
             panel_bounds: gpui::Bounds::default(),
+            history_scroll: gpui::ScrollHandle::new(),
+            history_selection: crate::components::selection::TextSelection::new(None, cx),
             sync_skip_paths: std::collections::HashSet::new(),
         }
     }

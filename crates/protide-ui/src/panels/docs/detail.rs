@@ -1,4 +1,6 @@
 use super::DocsPanel;
+use super::select::{BODY, DESCRIPTION, HEADER_KEY, HEADER_VALUE, NAME, URL};
+use crate::components::selection::{selectable, surface_of};
 use crate::theme;
 use gpui::{Context, FontWeight, ParentElement, Styled, div, prelude::*, px};
 use std::{fs, path::PathBuf};
@@ -42,6 +44,9 @@ impl DocsPanel {
         let method = req.method.as_str().to_string();
         let method_color = theme.method_color(&method);
         let headers: Vec<_> = req.headers.iter().filter(|h| h.enabled).collect();
+        let text = |site: u8, row: usize, value: String| {
+            selectable(&self.selection, surface_of(site, row), value, cx)
+        };
 
         div()
             .w_full()
@@ -54,14 +59,14 @@ impl DocsPanel {
                     .text_size(px(15.0))
                     .font_weight(FontWeight::BOLD)
                     .text_color(theme.colors.text_primary)
-                    .child(name),
+                    .child(text(NAME, 0, name)),
             )
             .when_some(req.meta.description.clone(), |el, desc| {
                 el.child(
                     div()
                         .text_size(px(12.0))
                         .text_color(theme.colors.text_secondary)
-                        .child(desc),
+                        .child(text(DESCRIPTION, 0, desc)),
                 )
             })
             .child(
@@ -94,7 +99,7 @@ impl DocsPanel {
                             .text_size(px(11.0))
                             .font_family("JetBrains Mono")
                             .text_color(theme.colors.text_primary)
-                            .child(req.url.clone()),
+                            .child(text(URL, 0, req.url.clone())),
                     ),
             )
             .when(!headers.is_empty(), |el| {
@@ -110,7 +115,7 @@ impl DocsPanel {
                                 .text_color(theme.colors.text_secondary)
                                 .child("Headers"),
                         )
-                        .children(headers.iter().map(|h| {
+                        .children(headers.iter().enumerate().map(|(i, h)| {
                             div()
                                 .flex()
                                 .items_center()
@@ -125,7 +130,7 @@ impl DocsPanel {
                                         .text_size(px(11.0))
                                         .font_family("JetBrains Mono")
                                         .text_color(theme.colors.text_secondary)
-                                        .child(h.key.clone()),
+                                        .child(text(HEADER_KEY, i, h.key.clone())),
                                 )
                                 .child(
                                     div()
@@ -134,7 +139,7 @@ impl DocsPanel {
                                         .overflow_hidden()
                                         .text_size(px(11.0))
                                         .text_color(theme.colors.text_primary)
-                                        .child(h.value.clone()),
+                                        .child(text(HEADER_VALUE, i, h.value.clone())),
                                 )
                         })),
                 )
@@ -163,7 +168,7 @@ impl DocsPanel {
                                     .text_size(px(11.0))
                                     .font_family("JetBrains Mono")
                                     .text_color(theme.colors.text_primary)
-                                    .child(body),
+                                    .child(text(BODY, 0, body)),
                             ),
                     )
                 },

@@ -11,6 +11,7 @@ mod render_body_form_type_btn;
 mod render_data;
 mod render_dropdowns;
 mod render_dropdowns_grpc;
+mod render_field;
 mod render_graphql_query;
 mod render_graphql_schema;
 mod render_grpc;
@@ -64,6 +65,7 @@ mod import;
 mod init;
 mod save;
 mod script_trust;
+mod select;
 mod send;
 mod sio_options;
 mod sio_persist;
@@ -75,6 +77,8 @@ mod url_sync;
 mod tests;
 #[cfg(test)]
 mod tests_gpui;
+#[cfg(test)]
+mod tests_protocols;
 #[cfg(test)]
 mod tests_save;
 #[cfg(test)]
@@ -324,5 +328,6 @@ pub struct RequestPanel<E: WebSocketExecutor = TungsteniteExecutor> {
     /// Each entry is (target editor, new content); applied and cleared on next render.
     pub(super) editor_pending: Vec<(PendingEditor, String)>,
     pub(super) pending_trust: Option<script_trust::PendingTrust<E>>,
+    texts: select::TextSurfaces,
     _executor: PhantomData<E>,
 }

@@ -90,6 +90,45 @@ pub(crate) fn nested_paths(value: &Value, path: &str, out: &mut HashSet<String>)
     }
 }
 
+/// The row of the block at `path`, open or folded.
+fn block_start(rows: &[JsonRow], path: &str) -> Option<usize> {
+    rows.iter().position(|row| {
+        matches!(&row.kind, RowKind::Open { path: p, .. } | RowKind::Folded { path: p, .. } if p == path)
+    })
+}
+
+/// Rows the block at row `start` spans: through its closing row when open,
+/// itself alone when folded.
+fn block_len(rows: &[JsonRow], start: usize) -> usize {
+    let RowKind::Open { .. } = rows[start].kind else {
+        return 1;
+    };
+    let depth = rows[start].depth;
+    rows[start + 1..]
+        .iter()
+        .position(|row| row.depth == depth && matches!(row.kind, RowKind::Close { .. }))
+        .map_or(1, |close| close + 2)
+}
+
+/// Folds or unfolds the block at `path` and flattens `value` into `rows`
+/// again. Says which rows changed: (first, count before, count after).
+pub(crate) fn toggle_fold(
+    value: &Value,
+    collapsed: &mut HashSet<String>,
+    path: String,
+    rows: &mut Vec<JsonRow>,
+) -> Option<(usize, usize, usize)> {
+    let start = block_start(rows, &path);
+    let old = start.map(|start| block_len(rows, start));
+    if !collapsed.remove(&path) {
+        collapsed.insert(path);
+    }
+    rows.clear();
+    flatten_json(value, 0, None, "", collapsed, rows);
+    let start = start?;
+    Some((start, old?, block_len(rows, start)))
+}
+
 pub fn flatten_json(
     value: &Value,
     depth: usize,

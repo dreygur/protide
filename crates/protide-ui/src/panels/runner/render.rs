@@ -1,8 +1,13 @@
 use super::{RowStatus, RunnerPanel};
+use crate::components::selection::{selectable, selection_root, surface_of};
 use crate::theme;
 use gpui::{
     Context, IntoElement, MouseButton, ParentElement, Render, Styled, Window, div, prelude::*, px,
 };
+
+/// Text sites of a row, each keyed by row through `surface_of`.
+const NAME: u8 = 0;
+pub(super) const ERROR: u8 = 1;
 
 impl Render for RunnerPanel {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
@@ -84,15 +89,16 @@ impl Render for RunnerPanel {
             })
             // Rows
             .child(
-                div()
+                selection_root(&self.selection, cx)
                     .id("runner-rows")
                     .flex_1()
                     .overflow_scroll()
+                    .track_scroll(&self.scroll)
                     .flex()
                     .flex_col()
                     .p_2()
                     .gap_px()
-                    .children(rows.iter().map(|row| {
+                    .children(rows.iter().enumerate().map(|(i, row)| {
                         let (icon, color) = match &row.status {
                             RowStatus::Pending => ("·", theme.colors.text_muted),
                             RowStatus::Running => ("▶", theme.colors.accent),
@@ -105,6 +111,9 @@ impl Render for RunnerPanel {
                             None
                         };
                         let name = row.name.clone();
+                        let text = |site: u8, value: String| {
+                            selectable(&self.selection, surface_of(site, i), value, cx)
+                        };
 
                         div()
                             .flex()
@@ -125,7 +134,7 @@ impl Render for RunnerPanel {
                                             .flex_1()
                                             .text_xs()
                                             .text_color(theme.colors.text_primary)
-                                            .child(name),
+                                            .child(text(NAME, name)),
                                     ),
                             )
                             .when_some(error, |el, err| {
@@ -134,7 +143,7 @@ impl Render for RunnerPanel {
                                         .ml(px(18.0))
                                         .text_xs()
                                         .text_color(theme.colors.status_client_error)
-                                        .child(err),
+                                        .child(text(ERROR, err)),
                                 )
                             })
                     }))

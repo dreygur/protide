@@ -122,7 +122,7 @@ impl Theme {
             "DELETE" => self.colors.method_delete,
             "HEAD" => self.colors.method_head,
             "OPTIONS" => self.colors.method_options,
-            "WS" | "WEBSOCKET" | "SIO" => self.colors.protocol_ws,
+            "WS" | "WEBSOCKET" | "SIO" | "SOCKET.IO" => self.colors.protocol_ws,
             "GRPC" | "TRPC" => self.colors.protocol_grpc,
             "GQL" | "GRAPHQL" => self.colors.protocol_graphql,
             _ => self.colors.text_secondary,
@@ -237,6 +237,22 @@ mod tests {
     use gpui::WindowAppearance;
 
     const ALL_MODES: [ThemeMode; 3] = [ThemeMode::System, ThemeMode::Light, ThemeMode::Dark];
+
+    /// REGRESSION: the status bar's "Socket.IO" label fell through to grey.
+    #[test]
+    fn every_mode_label_has_its_protocol_colour() {
+        let theme = Theme::dark();
+        let c = &theme.colors;
+        for (label, colour) in [
+            ("WebSocket", c.protocol_ws),
+            ("Socket.IO", c.protocol_ws),
+            ("gRPC", c.protocol_grpc),
+            ("tRPC", c.protocol_grpc),
+            ("GraphQL", c.protocol_graphql),
+        ] {
+            assert_eq!(theme.method_color(label), colour, "{label}");
+        }
+    }
 
     #[test]
     fn mode_survives_a_persistence_round_trip() {

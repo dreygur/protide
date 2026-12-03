@@ -2,13 +2,53 @@ use super::*;
 
 use gpui::{ClipboardItem, FontWeight, MouseButton, div, prelude::*, px};
 
-pub(super) fn render_context_menu(
-    entry: ConsoleEntry,
-    pos: gpui::Point<gpui::Pixels>,
+use crate::components::icons::{ICON_COPY, ICON_ELLIPSIS, ICON_SM, icon};
+
+/// A menu row that copies `text` and closes the menu.
+fn menu_item(
+    id: &'static str,
+    icon_name: &'static str,
+    label: &'static str,
+    text: String,
     theme: &crate::theme::Theme,
     cx: &mut gpui::Context<ConsolePanel>,
 ) -> impl IntoElement {
-    use crate::components::icons::{ICON_COPY, ICON_ELLIPSIS, ICON_SM, icon};
+    let bg = theme.colors.bg_tertiary;
+    div()
+        .id(id)
+        .debug_selector(move || id.to_string())
+        .w_full()
+        .h(px(28.0))
+        .flex()
+        .items_center()
+        .px(px(12.0))
+        .gap(px(8.0))
+        .cursor_pointer()
+        .hover(move |s| s.bg(bg))
+        .on_click(cx.listener(move |this, _, _, cx| {
+            cx.write_to_clipboard(ClipboardItem::new_string(text.clone()));
+            this.context_menu = None;
+            cx.notify();
+        }))
+        .child(icon(icon_name, ICON_SM, theme.colors.text_muted))
+        .child(
+            div()
+                .text_size(px(12.0))
+                .text_color(theme.colors.text_primary)
+                .child(label),
+        )
+}
+
+/// The row menu for `entry`, led by Copy when `selected` holds the
+/// selection it opened over. Copy URL keeps what a double click on the URL
+/// once did, now that a double click selects a word.
+pub(super) fn render_context_menu(
+    entry: ConsoleEntry,
+    pos: gpui::Point<gpui::Pixels>,
+    selected: Option<String>,
+    theme: &crate::theme::Theme,
+    cx: &mut gpui::Context<ConsolePanel>,
+) -> impl IntoElement {
     let x = f32::from(pos.x);
     let y = f32::from(pos.y);
     let has_hint = entry.troubleshoot_hint.is_some();
@@ -35,93 +75,49 @@ pub(super) fn render_context_menu(
                 div()
                     .flex()
                     .flex_col()
-                    .child({
-                        let curl = entry.as_curl();
-                        let bg = theme.colors.bg_tertiary;
-                        let tm = theme.colors.text_muted;
-                        let tp = theme.colors.text_primary;
-                        div()
-                            .id("console-ctx-curl")
-                            .w_full()
-                            .h(px(28.0))
-                            .flex()
-                            .items_center()
-                            .px(px(12.0))
-                            .gap(px(8.0))
-                            .cursor_pointer()
-                            .hover(move |s| s.bg(bg))
-                            .on_click(cx.listener(move |this, _, _, cx| {
-                                cx.write_to_clipboard(ClipboardItem::new_string(curl.clone()));
-                                this.context_menu = None;
-                                cx.notify();
-                            }))
-                            .child(icon(ICON_COPY, ICON_SM, tm))
-                            .child(
-                                div()
-                                    .text_size(px(12.0))
-                                    .text_color(tp)
-                                    .child("Copy as cURL"),
-                            )
+                    .when_some(selected, |el, text| {
+                        el.child(menu_item(
+                            "console-ctx-copy",
+                            ICON_COPY,
+                            "Copy",
+                            text,
+                            theme,
+                            cx,
+                        ))
                     })
-                    .child({
-                        let body = entry.response_body.clone();
-                        let bg = theme.colors.bg_tertiary;
-                        let tm = theme.colors.text_muted;
-                        let tp = theme.colors.text_primary;
-                        div()
-                            .id("console-ctx-body")
-                            .w_full()
-                            .h(px(28.0))
-                            .flex()
-                            .items_center()
-                            .px(px(12.0))
-                            .gap(px(8.0))
-                            .cursor_pointer()
-                            .hover(move |s| s.bg(bg))
-                            .on_click(cx.listener(move |this, _, _, cx| {
-                                cx.write_to_clipboard(ClipboardItem::new_string(body.clone()));
-                                this.context_menu = None;
-                                cx.notify();
-                            }))
-                            .child(icon(ICON_ELLIPSIS, ICON_SM, tm))
-                            .child(
-                                div()
-                                    .text_size(px(12.0))
-                                    .text_color(tp)
-                                    .child("Copy Response"),
-                            )
-                    })
+                    .child(menu_item(
+                        "console-ctx-url",
+                        ICON_COPY,
+                        "Copy URL",
+                        entry.url.clone(),
+                        theme,
+                        cx,
+                    ))
+                    .child(menu_item(
+                        "console-ctx-curl",
+                        ICON_COPY,
+                        "Copy as cURL",
+                        entry.as_curl(),
+                        theme,
+                        cx,
+                    ))
+                    .child(menu_item(
+                        "console-ctx-body",
+                        ICON_ELLIPSIS,
+                        "Copy Response",
+                        entry.response_body.clone(),
+                        theme,
+                        cx,
+                    ))
                     .when(has_error, |el| {
-                        let detail = error_detail.clone();
-                        let bg = theme.colors.bg_tertiary;
-                        let tm = theme.colors.text_muted;
-                        let tp = theme.colors.text_primary;
-                        el.child(
-                            div()
-                                .id("console-ctx-err-detail")
-                                .w_full()
-                                .h(px(28.0))
-                                .flex()
-                                .items_center()
-                                .px(px(12.0))
-                                .gap(px(8.0))
-                                .cursor_pointer()
-                                .hover(move |s| s.bg(bg))
-                                .on_click(cx.listener(move |this, _, _, cx| {
-                                    cx.write_to_clipboard(ClipboardItem::new_string(
-                                        detail.clone(),
-                                    ));
-                                    this.context_menu = None;
-                                    cx.notify();
-                                }))
-                                .child(icon(ICON_COPY, ICON_SM, tm))
-                                .child(
-                                    div()
-                                        .text_size(px(12.0))
-                                        .text_color(tp)
-                                        .child("Copy Error Details"),
-                                ),
-                        )
+                        el.child(menu_item(
+                            "console-ctx-err-detail",
+                            ICON_COPY,
+                            "Copy Error Details",
+                            error_detail,
+                            theme,
+                            cx,
+                        ))
                     })
                     .when(has_hint, |el| {
                         el.child(

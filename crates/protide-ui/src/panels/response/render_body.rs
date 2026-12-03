@@ -1,5 +1,7 @@
+use super::json_select::Site;
 use super::*;
-use crate::components::code_input;
+use crate::components::read_only_input;
+use crate::components::selection::selectable_text;
 use crate::main_window::shortcuts::shortcut_label;
 
 impl ResponsePanel {
@@ -214,7 +216,12 @@ impl ResponsePanel {
                                 div()
                                     .text_size(px(10.0))
                                     .text_color(theme.colors.status_client_error)
-                                    .child("Invalid JSON, showing raw text"),
+                                    .child(selectable_text(
+                                        &self.text_selection,
+                                        Site::InvalidJson.key(0),
+                                        "Invalid JSON, showing raw text",
+                                        cx,
+                                    )),
                             )
                         },
                     ),
@@ -229,12 +236,7 @@ impl ResponsePanel {
                             .flex_1()
                             .w_full()
                             .overflow_hidden()
-                            .child(
-                                code_input(&self.body_viewer)
-                                    .disabled(true)
-                                    .appearance(false)
-                                    .h_full(),
-                            )
+                            .child(read_only_input(&self.body_viewer))
                             .into_any_element()
                     }
                 }
@@ -242,12 +244,7 @@ impl ResponsePanel {
                     .flex_1()
                     .w_full()
                     .overflow_hidden()
-                    .child(
-                        code_input(&self.body_viewer)
-                            .disabled(true)
-                            .appearance(false)
-                            .h_full(),
-                    )
+                    .child(read_only_input(&self.body_viewer))
                     .into_any_element(),
                 BodyViewMode::Preview => self.render_html_preview(&response.body, cx),
             })

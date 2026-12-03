@@ -8,10 +8,10 @@ use super::{
     RowLayout,
 };
 use crate::components::icons::{ICON_CHEVRON_DOWN, ICON_CHEVRON_RIGHT, ICON_SM, icon};
-use crate::components::selectable_text::SelectionRange;
+use crate::components::selection::LinePaint;
 
-/// Row `line_num`, counted from 1. `expanded` holds the leaf paths whose long
-/// string is shown in full.
+/// Row `line_num`, counted from 1, selectable through `paint`. `expanded`
+/// holds the leaf paths whose long string is shown in full.
 pub(crate) fn render_json_row(
     line_num: usize,
     row: &JsonRow,
@@ -19,7 +19,7 @@ pub(crate) fn render_json_row(
     actions: &JsonRowActions,
     layout: RowLayout,
     expanded: &HashSet<String>,
-    sel_range: Option<&SelectionRange>,
+    paint: &LinePaint,
 ) -> Stateful<gpui::Div> {
     let guide_color = colors.border;
     let hover_bg = colors.hover_overlay;
@@ -96,9 +96,8 @@ pub(crate) fn render_json_row(
         })
     };
 
-    let content = render_json_row_content(
-        line_num, row, colors, actions, wrap_mode, expanded, sel_range,
-    );
+    let content =
+        render_json_row_content(line_num, row, colors, actions, wrap_mode, expanded, paint);
 
     // Click path for collapsible rows
     let click_path: Option<String> = match &row.kind {
@@ -111,25 +110,32 @@ pub(crate) fn render_json_row(
     // Outer row: variable height in wrap mode, fixed in perf mode.
     // items_start keeps gutter/chevron top-aligned; guide pillars override via self_stretch().
     let row_div = if wrap_mode {
-        div()
+        paint
+            .track(div())
             .id(line_num)
             .w_full()
             .min_h(px(ROW_H))
             .flex()
             .items_start()
-            .when(can_click, |el| el.cursor_pointer())
-            .hover(|s| s.bg(hover_bg))
     } else {
-        div()
+        paint
+            .track(div())
             .id(line_num)
             .w_full()
             .h(px(ROW_H))
             .flex()
             .items_center()
             .overflow_hidden()
-            .when(can_click, |el| el.cursor_pointer())
-            .hover(|s| s.bg(hover_bg))
     };
+    let row_div = row_div
+        .map(|el| {
+            if can_click {
+                el.cursor_pointer()
+            } else {
+                el.cursor_text()
+            }
+        })
+        .hover(|s| s.bg(hover_bg));
 
     let row_div = row_div
         .when(layout.gutter == Gutter::LineNumbers, |el| el.child(gutter))

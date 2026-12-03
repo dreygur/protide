@@ -7,9 +7,11 @@ mod overlays;
 mod render;
 mod render_response_strip;
 mod render_sidebar;
+mod select;
 pub(crate) mod shortcuts;
 mod statusbar;
 mod sync;
+mod sync_folder;
 mod sync_group;
 mod titlebar;
 mod trust_dialog;
@@ -50,9 +52,10 @@ use crate::theme;
 use gpui_component::input::{Input, InputState};
 use protide_core::sync::{SyncEngine, SyncEvent};
 
-/// Builds a started sync engine. Called only once the user has opted in to
-/// collaboration, because starting it listens on the network.
-pub type StartSync = Rc<dyn Fn() -> SyncEngine>;
+/// Builds a started sync engine, syncing through the folder given if any.
+/// Called only once the user has opted in to collaboration, because starting
+/// it listens on the network.
+pub type StartSync = Rc<dyn Fn(Option<std::path::PathBuf>) -> SyncEngine>;
 
 /// Main window containing the application layout
 pub struct MainWindow {
@@ -88,6 +91,7 @@ pub struct MainWindow {
     pub(super) show_help: bool,
     pub(super) show_about: bool,
     pub(super) focus: FocusHandle,
+    selection: crate::components::selection::TextSelection,
     /// Which title-bar menu is open (0=Protide, 1=Request, 2=View, 3=Help)
     pub(super) open_menu: Option<u8>,
     /// Keeps the on_app_quit subscription alive for the lifetime of the window.
@@ -101,6 +105,8 @@ pub struct MainWindow {
     /// collaboration is on
     pub(super) sync_engine: Option<SyncEngine>,
     pub(super) start_sync: StartSync,
+    /// Shared folder the engine also syncs through (Dropbox, Drive, git).
+    pub(super) sync_folder: Option<std::path::PathBuf>,
     /// Text input for the "Join Peer" pairing code field
     pub(super) join_input: Entity<InputState>,
     /// When the current PAKE handshake was initiated (for 10-second timeout)
@@ -119,7 +125,7 @@ impl MainWindow {
         let request_panel = cx.new(|cx| RequestPanel::new(window, cx, response_panel_clone));
         let mock_server_panel = cx.new(|cx| MockServerPanel::new(window, cx, main_window_weak));
         let console_panel = cx.new(ConsolePanel::new);
-        let docs_panel = cx.new(|_| DocsPanel::default());
+        let docs_panel = cx.new(DocsPanel::new);
 
         let request_panel_clone = request_panel.clone();
         explorer.update(cx, |explorer, cx| {
@@ -170,7 +176,9 @@ impl MainWindow {
         let join_input =
             cx.new(|cx| InputState::new(window, cx).placeholder("amber otter river tiger 482"));
 
-        let sync_engine = crate::prefs::collaboration_enabled().then(|| start_sync());
+        let sync_folder = crate::prefs::sync_folder();
+        let sync_engine =
+            crate::prefs::collaboration_enabled().then(|| start_sync(sync_folder.clone()));
         let presence = PresenceManager::for_engine(sync_engine.as_ref());
 
         let poll_weak = cx.entity().downgrade();
@@ -221,12 +229,14 @@ impl MainWindow {
             show_help: false,
             show_about: false,
             focus: cx.focus_handle(),
+            selection: crate::components::selection::TextSelection::new(None, cx),
             open_menu: None,
             _quit_sub: quit_sub,
             _appearance_sub: appearance_sub,
             presence,
             sync_engine,
             start_sync,
+            sync_folder,
             join_input,
             handshake_started: None,
             last_p2p_notify: std::time::Instant::now(),
@@ -329,7 +339,7 @@ mod tests {
             MainWindow::build(
                 window,
                 cx,
-                std::rc::Rc::new(|| SyncEngine::new(Default::default())),
+                std::rc::Rc::new(|_| SyncEngine::new(Default::default())),
             )
         });
 
@@ -358,6 +368,37 @@ mod tests {
         });
     }
 
+    #[gpui::test]
+    fn the_response_strip_error_selects_without_folding(cx: &mut TestAppContext) {
+        crate::test_support::init_theme(cx);
+        cx.update(|cx| {
+            gpui_component::init(cx);
+            cx.set_global(crate::panels::RequestHistory::new());
+        });
+        crate::test_support::bind_text_keys(cx);
+        let (window, cx) = cx.add_window_view(|window, cx| {
+            MainWindow::build(
+                window,
+                cx,
+                std::rc::Rc::new(|_| SyncEngine::new(Default::default())),
+            )
+        });
+        // Folded, so the response panel's own copy of the error stays away.
+        window.update(cx, |mw, cx| {
+            mw.response_collapsed = true;
+            let error = "connection refused".to_string();
+            mw.response_panel.update(cx, |p, cx| p.set_error(error, cx));
+        });
+        cx.run_until_parked();
+
+        let (keyed, menu) = crate::test_support::copy_selectable(cx, super::select::RESPONSE_ERROR);
+        assert_eq!(keyed.as_deref(), Some("connection refused"));
+        assert_eq!(menu, keyed);
+        window.read_with(cx, |mw, _| {
+            assert!(mw.response_collapsed, "the strip stays folded")
+        });
+    }
+
     /// REGRESSION: global shortcuts were bound to ctrl on every platform, so
     /// cmd shortcuts did nothing on macOS. They must follow the platform
     /// modifier: cmd on macOS, ctrl elsewhere.
@@ -373,7 +414,7 @@ mod tests {
             MainWindow::build(
                 window,
                 cx,
-                std::rc::Rc::new(|| SyncEngine::new(Default::default())),
+                std::rc::Rc::new(|_| SyncEngine::new(Default::default())),
             )
         });
         let focus_handle = window.read_with(cx, |mw, _| mw.focus.clone());

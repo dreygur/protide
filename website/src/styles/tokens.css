@@ -13,33 +13,33 @@
 
   /* ── Text ── */
   --color-text-primary:   light-dark(#1e1e1e, #e4e4ed);
-  --color-text-secondary: light-dark(#616161, #7f7f92);
-  --color-text-muted:     light-dark(#9e9e9e, #3e3e4a);
+  --color-text-secondary: light-dark(#4a4a4a, #9898a7);
+  --color-text-muted:     light-dark(#686868, #818195);
 
   /* ── Borders & accent ── */
   --color-border:       light-dark(#d4d4d4, #252529);
-  --color-accent:       light-dark(#007acc, #4ade80);
-  --color-accent-hover: light-dark(#0066b8, #6ee7a0);
+  --color-accent:       light-dark(#006bb2, #4ade80);
+  --color-accent-hover: light-dark(#005a96, #6ee7a0);
 
   /* ── HTTP method colors ── */
-  --color-method-get:     light-dark(#0066cc, #4ade80);
-  --color-method-post:    light-dark(#2e7d32, #60a5fa);
-  --color-method-put:     light-dark(#ef6c00, #fbbf24);
-  --color-method-patch:   light-dark(#00897b, #fb923c);
-  --color-method-delete:  light-dark(#c62828, #f87171);
-  --color-method-head:    light-dark(#7c3aed, #a78bfa);
-  --color-method-options: light-dark(#475569, #94a3b8);
+  --color-method-get:     light-dark(#157739, #4ade80);
+  --color-method-post:    light-dark(#0763d4, #60a5fa);
+  --color-method-put:     light-dark(#876203, #fbbf24);
+  --color-method-patch:   light-dark(#a84e04, #fb923c);
+  --color-method-delete:  light-dark(#d10b0b, #f87171);
+  --color-method-head:    light-dark(#460bf4, #a78bfa);
+  --color-method-options: light-dark(#576982, #94a3b8);
 
   /* ── Protocol colors ── */
-  --color-proto-ws:      light-dark(#059669, #34d399);
+  --color-proto-ws:      light-dark(#047653, #34d399);
   --color-proto-grpc:    light-dark(#4338ca, #818cf8);
-  --color-proto-graphql: light-dark(#db2777, #f472b6);
+  --color-proto-graphql: light-dark(#c5216a, #f472b6);
   --color-proto-trpc:    light-dark(#4338ca, #818cf8);
-  --color-proto-sio:     light-dark(#059669, #34d399);
+  --color-proto-sio:     light-dark(#047653, #34d399);
 
   /* ── Status codes ── */
-  --color-status-2xx: light-dark(#2e7d32, #4ade80);
-  --color-status-3xx: light-dark(#ef6c00, #fbbf24);
+  --color-status-2xx: light-dark(#2c7730, #4ade80);
+  --color-status-3xx: light-dark(#aa4d00, #fbbf24);
   --color-status-4xx: light-dark(#c62828, #fb923c);
 
   /* ── Typography (JetBrains Mono, as in the app; loaded via next/font) ── */

@@ -3,22 +3,27 @@
 //! supplies only what its entries look like, through `LogEntry`.
 
 mod card;
+mod header;
 mod intake;
 mod json;
+mod select;
 
 use std::collections::{HashSet, VecDeque};
 
 use gpui::{
     Context, FollowMode, Hsla, IntoElement, ListAlignment, ListState, Render, Styled, Window, list,
-    px,
+    prelude::*, px,
 };
 use protide_core::execution::ring_buffer::RingBuffer;
 
-pub(crate) use card::{direction_label, meta_label};
+use crate::components::selection::{TextSelection, selection_root};
+
+pub(crate) use header::{HeaderItem, Tint, direction_label, meta_label};
 pub(crate) use intake::{cut_at_close, spawn_batches, yield_now};
 #[cfg(test)]
 pub(crate) use json::Body;
 use json::JsonCache;
+use select::{Part, seq_of, surface};
 
 /// Pixels of rows laid out beyond the viewport, so scrolling does not pop
 /// rows in.
@@ -29,7 +34,7 @@ pub(crate) trait LogEntry: 'static {
     /// The text a card shows, previews when folded, and parses as JSON.
     fn body(&self) -> &str;
     /// Header items between the fold chevron and the folded preview.
-    fn header(&self, theme: &crate::theme::Theme) -> Vec<gpui::AnyElement>;
+    fn header(&self) -> Vec<HeaderItem>;
     fn card_bg(&self, theme: &crate::theme::Theme) -> Hsla;
     /// Whether the log filter `filter` shows this entry.
     fn matches(&self, _filter: &str) -> bool {
@@ -49,10 +54,12 @@ pub(crate) struct MessageLog<T> {
     /// Seqs of folded cards.
     pub(crate) folded: HashSet<usize>,
     pub(crate) json: JsonCache,
+    /// Over every message's header and body, each a surface (see `select`).
+    selection: TextSelection,
 }
 
 impl<T: LogEntry> MessageLog<T> {
-    pub(crate) fn new(prefix: &'static str) -> Self {
+    pub(crate) fn new(prefix: &'static str, cx: &mut Context<Self>) -> Self {
         let list = ListState::new(0, ListAlignment::Bottom, px(LIST_OVERDRAW));
         list.set_follow_mode(FollowMode::Tail);
         Self {
@@ -63,6 +70,7 @@ impl<T: LogEntry> MessageLog<T> {
             list,
             folded: HashSet::new(),
             json: JsonCache::new(),
+            selection: TextSelection::new(None, cx),
         }
     }
 
@@ -92,6 +100,8 @@ impl<T: LogEntry> MessageLog<T> {
         if first > old_first {
             self.folded.retain(|seq| *seq >= first);
             self.json.retain(|seq, _| *seq >= first);
+            self.selection
+                .retain_surfaces(|surface| seq_of(surface) >= first);
         }
         let kept = self.shown.len();
         let filter = &self.filter;
@@ -112,6 +122,7 @@ impl<T: LogEntry> MessageLog<T> {
         self.shown.clear();
         self.folded.clear();
         self.json.clear();
+        self.selection.retain_surfaces(|_| false);
         self.list.reset(0);
         cx.notify();
     }
@@ -133,9 +144,12 @@ impl<T: LogEntry> MessageLog<T> {
         cx.notify();
     }
 
+    /// A fold takes the body's lines away, and the selection on them.
     fn toggle_card(&mut self, seq: usize, cx: &mut Context<Self>) {
         if !self.folded.remove(&seq) {
             self.folded.insert(seq);
+            let body = surface(seq, Part::Body);
+            self.selection.retain_surfaces(|surface| surface != body);
         }
         cx.notify();
     }
@@ -143,11 +157,13 @@ impl<T: LogEntry> MessageLog<T> {
 
 impl<T: LogEntry> Render for MessageLog<T> {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        list(
-            self.list.clone(),
-            cx.processor(|log, ix, _, cx| log.render_row(ix, cx)),
+        selection_root(&self.selection, cx).size_full().child(
+            list(
+                self.list.clone(),
+                cx.processor(|log, ix, _, cx| log.render_row(ix, cx)),
+            )
+            .size_full()
+            .p(px(8.0)),
         )
-        .size_full()
-        .p(px(8.0))
     }
 }

@@ -3,7 +3,7 @@
 use gpui::Hsla;
 
 use crate::components::icons::{ICON_ARROW_LEFT, ICON_ARROW_RIGHT};
-use crate::components::message_log::{LogEntry, direction_label, meta_label};
+use crate::components::message_log::{HeaderItem, LogEntry, Tint, direction_label, meta_label};
 use crate::theme::Theme;
 use protide_core::execution::ws::{WsDirection, WsMessage};
 
@@ -12,14 +12,14 @@ impl LogEntry for WsMessage {
         &self.content
     }
 
-    fn header(&self, theme: &Theme) -> Vec<gpui::AnyElement> {
-        let (arrow, label, color) = match self.direction {
-            WsDirection::Sent => (ICON_ARROW_RIGHT, "Sent", theme.colors.accent),
-            WsDirection::Received => (ICON_ARROW_LEFT, "Received", theme.colors.method_get),
+    fn header(&self) -> Vec<HeaderItem> {
+        let (arrow, label, tint): (_, _, Tint) = match self.direction {
+            WsDirection::Sent => (ICON_ARROW_RIGHT, "Sent", |c| c.accent),
+            WsDirection::Received => (ICON_ARROW_LEFT, "Received", |c| c.method_get),
         };
         vec![
-            direction_label(arrow, color, label.to_string(), color),
-            meta_label(self.timestamp.format("%H:%M:%S").to_string(), theme),
+            direction_label(arrow, tint, label.to_string(), tint),
+            meta_label(self.timestamp.format("%H:%M:%S").to_string()),
         ]
     }
 

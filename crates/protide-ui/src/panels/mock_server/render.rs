@@ -1,8 +1,14 @@
 use super::*;
+use crate::components::selection::{selectable, selection_root, surface_of};
 use gpui::{Context, IntoElement, ParentElement, Render, Styled, Window, div, prelude::*, px};
 use gpui_component::input::Input;
 use gpui_component::{Sizable, Size};
 use protide_core::mock_server::HttpMethod;
+
+/// Text sites, each keyed by row through `surface_of`.
+pub(super) const STATUS: u8 = 0;
+const METHOD: u8 = 1;
+const PATH: u8 = 2;
 
 pub(super) fn status_color(status: u16, colors: &crate::theme::Colors) -> gpui::Hsla {
     match status {
@@ -25,7 +31,7 @@ impl Render for MockServerPanel {
             (None, None) => ("Not running".to_string(), theme.colors.text_secondary),
         };
 
-        div()
+        selection_root(&self.selection, cx)
             .id("mock-server-panel")
             .size_full()
             .flex()
@@ -91,12 +97,9 @@ impl Render for MockServerPanel {
                             } else {
                                 theme.colors.text_muted
                             }))
-                            .child(
-                                div()
-                                    .text_xs()
-                                    .text_color(status_text_color)
-                                    .child(status_text),
-                            ),
+                            .child(div().text_xs().text_color(status_text_color).child(
+                                selectable(&self.selection, surface_of(STATUS, 0), status_text, cx),
+                            )),
                     )
                     .when(!is_running, |el| {
                         el.child(
@@ -125,6 +128,7 @@ impl Render for MockServerPanel {
                     .flex_1()
                     .w_full()
                     .overflow_scroll()
+                    .track_scroll(&self.routes_scroll)
                     .child(
                         div()
                             .p_3()
@@ -141,6 +145,10 @@ impl Render for MockServerPanel {
                             })
                             .children((0..routes.len()).map(|i| {
                                 let route = &routes[i];
+                                let text = |site: u8, value: &str| {
+                                    let surface = surface_of(site, i);
+                                    selectable(&self.selection, surface, value.to_string(), cx)
+                                };
                                 let method_color = match route.method {
                                     HttpMethod::Get => theme.colors.method_get,
                                     HttpMethod::Post => theme.colors.method_post,
@@ -169,13 +177,13 @@ impl Render for MockServerPanel {
                                                     .text_xs()
                                                     .font_weight(gpui::FontWeight::BOLD)
                                                     .text_color(method_color)
-                                                    .child(route.method.as_str()),
+                                                    .child(text(METHOD, route.method.as_str())),
                                             )
                                             .child(
                                                 div()
                                                     .text_sm()
                                                     .text_color(theme.colors.text_primary)
-                                                    .child(route.path.clone()),
+                                                    .child(text(PATH, &route.path)),
                                             ),
                                     )
                                     .child(

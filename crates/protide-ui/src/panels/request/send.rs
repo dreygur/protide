@@ -28,7 +28,7 @@ impl<E: WebSocketExecutor> RequestPanel<E> {
                 _ => self.connect_socketio(cx),
             },
             RequestMode::Grpc => self.send_grpc_request(cx),
-            RequestMode::Trpc => self.send_trpc_request(cx),
+            RequestMode::Trpc => self.send_trpc(cx),
         }
     }
 }

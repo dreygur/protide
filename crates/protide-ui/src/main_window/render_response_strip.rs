@@ -1,4 +1,5 @@
 use super::MainWindow;
+use super::select::RESPONSE_ERROR;
 use crate::components::icons::{ICON_CHEVRON_DOWN, ICON_CHEVRON_RIGHT, ICON_SM, icon};
 use crate::panels::{format_size, truncate_error};
 use crate::theme;
@@ -42,7 +43,9 @@ impl MainWindow {
                     .bg(tc.colors.status_client_error.opacity(0.10))
                     .text_size(px(10.0))
                     .text_color(tc.colors.status_client_error)
-                    .child(err)
+                    // A press here selects the error rather than folding the strip.
+                    .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                    .child(self.text(RESPONSE_ERROR, err, cx))
                     .into_any_element()
             } else if let Some((status, st, ms, sz)) = resp_summary {
                 let sc = tc.status_color(status);

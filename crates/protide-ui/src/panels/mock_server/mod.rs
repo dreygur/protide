@@ -3,9 +3,10 @@
 mod render;
 mod render_form;
 
+use crate::components::selection::{Scroller, SelectionHost, TextSelection, site_of};
 use crate::main_window::MainWindow;
 use crate::theme;
-use gpui::{Context, Entity, WeakEntity, Window, prelude::*};
+use gpui::{Context, Entity, ScrollHandle, WeakEntity, Window, prelude::*};
 use gpui_component::input::InputState;
 use protide_core::mock_server::{HttpMethod, MockResponse, MockRoute, MockServer};
 
@@ -24,6 +25,26 @@ pub struct MockServerPanel {
     pub(super) proxy_target_input: Entity<InputState>,
     pub(super) record_target_input: Entity<InputState>,
     pub(super) main_window: WeakEntity<MainWindow>,
+    pub(super) routes_scroll: ScrollHandle,
+    /// Over the status line and each route's method and path
+    pub(super) selection: TextSelection,
+}
+
+impl SelectionHost for MockServerPanel {
+    fn text_selection(&self) -> &TextSelection {
+        &self.selection
+    }
+
+    fn text_selection_mut(&mut self) -> &mut TextSelection {
+        &mut self.selection
+    }
+
+    fn scroller(&self, surface: usize) -> Scroller {
+        if site_of(surface) == render::STATUS {
+            return Scroller::None;
+        }
+        Scroller::Div(self.routes_scroll.clone())
+    }
 }
 
 impl MockServerPanel {
@@ -65,6 +86,8 @@ impl MockServerPanel {
             proxy_target_input,
             record_target_input,
             main_window,
+            routes_scroll: ScrollHandle::new(),
+            selection: TextSelection::new(None, cx),
         }
     }
 

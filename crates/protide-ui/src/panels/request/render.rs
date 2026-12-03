@@ -1,7 +1,8 @@
 //! Render trait implementation for RequestPanel
 
-use super::super::request_types::{KvList, RequestMode};
+use super::super::request_types::KvList;
 use super::RequestPanel;
+use crate::components::selection::selection_root;
 use gpui::{
     Context, IntoElement, KeyDownEvent, MouseButton, MouseMoveEvent, ParentElement, Render, Styled,
     Window, deferred, div, prelude::*, px,
@@ -75,12 +76,16 @@ impl<E: WebSocketExecutor> Render for RequestPanel<E> {
             .child(self.render_url_bar(window, cx))
             .child(self.render_tabs(cx))
             .child({
-                let is_pg = self.request_mode == RequestMode::Trpc && self.active_tab == 0;
-                let base = div().id("tab-content").flex_1().w_full();
-                if is_pg {
+                let base = selection_root(&self.texts.selection, cx)
+                    .id("tab-content")
+                    .flex_1()
+                    .w_full();
+                if self.shows_playground() {
                     base.overflow_hidden()
                 } else {
-                    base.p(px(12.0)).overflow_scroll()
+                    base.p(px(12.0))
+                        .overflow_scroll()
+                        .track_scroll(&self.texts.tab_scroll)
                 }
                 .child(self.render_tab_content(cx))
             })

@@ -1,4 +1,6 @@
+use super::json_select::Site;
 use super::*;
+use crate::components::selection::selectable_text;
 
 impl ResponsePanel {
     pub(super) fn render_tests_tab(&self, cx: &Context<Self>) -> gpui::AnyElement {
@@ -109,6 +111,9 @@ impl ResponsePanel {
                     .bg(theme.colors.bg_tertiary)
                     .children(self.test_results.iter().enumerate().map(|(i, result)| {
                         let is_last = i == test_count - 1;
+                        let text = |site: Site, value: String| {
+                            selectable_text(&self.text_selection, site.key(i), value, cx)
+                        };
                         div()
                             .w_full()
                             .px(px(12.0))
@@ -153,7 +158,7 @@ impl ResponsePanel {
                                         div()
                                             .text_size(px(12.0))
                                             .text_color(theme.colors.text_primary)
-                                            .child(result.name.clone()),
+                                            .child(text(Site::TestName, result.name.clone())),
                                     )
                                     .when(!result.passed && !result.expected.is_empty(), |el| {
                                         el.child(
@@ -165,18 +170,21 @@ impl ResponsePanel {
                                                     div()
                                                         .text_size(px(10.0))
                                                         .text_color(theme.colors.text_muted)
-                                                        .child(format!(
-                                                            "Expected: {}",
-                                                            result.expected
+                                                        .child(text(
+                                                            Site::TestExpected,
+                                                            format!(
+                                                                "Expected: {}",
+                                                                result.expected
+                                                            ),
                                                         )),
                                                 )
                                                 .child(
                                                     div()
                                                         .text_size(px(10.0))
                                                         .text_color(theme.colors.text_muted)
-                                                        .child(format!(
-                                                            "Actual: {}",
-                                                            result.actual
+                                                        .child(text(
+                                                            Site::TestActual,
+                                                            format!("Actual: {}", result.actual),
                                                         )),
                                                 ),
                                         )

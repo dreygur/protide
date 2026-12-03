@@ -451,3 +451,43 @@ async fn opening_another_request_never_drops_unsaved_edits(cx: &mut TestAppConte
         assert_eq!(p.loaded_location(), Some((a.clone(), 0)));
     });
 }
+
+#[gpui::test]
+async fn a_history_url_selects_and_a_plain_click_loads_it(cx: &mut TestAppContext) {
+    use crate::components::selection::surface_of;
+    use crate::panels::history::RequestHistory;
+    use crate::panels::request::RequestPanel;
+    use crate::panels::response::ResponsePanel;
+
+    crate::test_support::init_theme(cx);
+    cx.update(gpui_component::init);
+    crate::test_support::bind_text_keys(cx);
+    let mut history = RequestHistory::new();
+    let id = history.add("GET".into(), "https://h.test/users".into(), vec![], None);
+    cx.set_global(history);
+    let (ex, cx) = cx.add_window_view(|window, cx| {
+        let response = cx.new(|cx| ResponsePanel::new(window, cx));
+        let request = cx.new(|cx| RequestPanel::new(window, cx, response));
+        let mut ex = ExplorerPanel::new(cx, WeakEntity::new_invalid());
+        ex.set_request_panel(request, cx);
+        ex.history_expanded = true;
+        ex
+    });
+    cx.run_until_parked();
+    let url = |ex: &Entity<ExplorerPanel>, cx: &mut gpui::VisualTestContext| {
+        let request = ex.read_with(cx, |e, _| e.request_panel.clone().unwrap());
+        request.read_with(cx, |p, _| p.url.clone())
+    };
+
+    let surface = surface_of(super::render_history::URL, id as usize);
+    let (keyed, menu) = crate::test_support::copy_selectable(cx, surface);
+    let shown = keyed.clone().expect("the URL copies");
+    assert_eq!(menu, keyed);
+    assert!("https://h.test/users".ends_with(&shown), "{shown}");
+    assert_eq!(url(&ex, cx), "", "a drag selects text, not the entry");
+
+    let text = crate::test_support::painted(cx, format!("selectable-{surface}"));
+    cx.simulate_click(text.center(), gpui::Modifiers::none());
+    cx.run_until_parked();
+    assert_eq!(url(&ex, cx), "https://h.test/users");
+}

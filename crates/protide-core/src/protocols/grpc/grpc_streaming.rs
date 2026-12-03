@@ -18,6 +18,8 @@ use std::time::Duration;
 pub struct StreamingResult {
     pub chunks: Vec<String>,
     pub dropped_frames: usize,
+    /// From sending the request to the last frame.
+    pub elapsed: Duration,
 }
 
 /// Execute server streaming gRPC using async HTTP/2.
@@ -55,6 +57,7 @@ pub async fn execute_server_streaming(
         req_builder = req_builder.header(key.as_str(), value.as_str());
     }
 
+    let started = std::time::Instant::now();
     let response = req_builder
         .body(grpc_body)
         .send()
@@ -77,18 +80,19 @@ pub async fn execute_server_streaming(
     Ok(StreamingResult {
         chunks,
         dropped_frames,
+        elapsed: started.elapsed(),
     })
 }
 
 /// Execute client streaming gRPC.
-/// Sends multiple messages and returns a single response.
+/// Sends multiple messages and returns a single response and how long it took.
 pub async fn execute_client_streaming(
     url: &str,
     method_full_name: &str,
     messages: Vec<String>,
     metadata: Vec<(String, String)>,
     proto_path: &Path,
-) -> Result<String, String> {
+) -> Result<(String, Duration), String> {
     if messages.is_empty() {
         return Err("No messages to send".to_string());
     }
@@ -121,6 +125,7 @@ pub async fn execute_client_streaming(
         body.extend_from_slice(&grpc_encode_message(&request_msg.encode_to_vec()));
     }
 
+    let started = std::time::Instant::now();
     let response = req_builder
         .body(body)
         .send()
@@ -133,11 +138,14 @@ pub async fn execute_client_streaming(
         .bytes()
         .await
         .map_err(|e| format!("Failed to read response body: {}", e))?;
+    let elapsed = started.elapsed();
 
     let msg_bytes = grpc_decode_message(&body_bytes)?;
     let response_msg = DynamicMessage::decode(method_desc.output(), msg_bytes.as_ref())
         .map_err(|e| format!("Protobuf decode error: {}", e))?;
-    serde_json::to_string_pretty(&response_msg).map_err(|e| format!("JSON serialize error: {}", e))
+    let json = serde_json::to_string_pretty(&response_msg)
+        .map_err(|e| format!("JSON serialize error: {}", e))?;
+    Ok((json, elapsed))
 }
 
 /// Execute bidirectional streaming gRPC.
@@ -181,6 +189,7 @@ pub async fn execute_bidi_streaming(
         body.extend_from_slice(&grpc_encode_message(&request_msg.encode_to_vec()));
     }
 
+    let started = std::time::Instant::now();
     let response = req_builder
         .body(body)
         .send()
@@ -203,6 +212,7 @@ pub async fn execute_bidi_streaming(
     Ok(StreamingResult {
         chunks,
         dropped_frames,
+        elapsed: started.elapsed(),
     })
 }
 
@@ -382,5 +392,49 @@ mod tests {
         assert_eq!(dropped_frames, 0);
         assert_eq!(chunks.len(), 1);
         assert!(chunks[0].contains("compressed-hello"));
+    }
+
+    /// REGRESSION: every stream reported a hard coded 1000 ms.
+    #[tokio::test]
+    async fn a_stream_reports_how_long_it_took() {
+        const DELAY: Duration = Duration::from_millis(150);
+        let (dir, method_desc) = test_method_desc();
+        let frame = grpc_encode_message(&encode_reply(&method_desc, "late"));
+
+        let app = axum::Router::new().route(
+            "/test.TestService/Stream",
+            axum::routing::post(move || {
+                let frame = frame.clone();
+                async move {
+                    tokio::time::sleep(DELAY).await;
+                    ([("content-type", "application/grpc")], frame)
+                }
+            }),
+        );
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}", listener.local_addr().unwrap());
+        tokio::spawn(async move { axum::serve(listener, app).await });
+
+        let result = tokio::time::timeout(
+            Duration::from_secs(5),
+            execute_server_streaming(
+                &url,
+                "test.TestService/Stream",
+                "{}",
+                vec![],
+                &dir.path().join("test.proto"),
+            ),
+        )
+        .await
+        .unwrap()
+        .unwrap();
+
+        assert_eq!(result.chunks.len(), 1);
+        assert!(result.elapsed >= DELAY, "{:?}", result.elapsed);
+        assert!(
+            result.elapsed < Duration::from_secs(1),
+            "{:?}",
+            result.elapsed
+        );
     }
 }

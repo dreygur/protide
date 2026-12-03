@@ -1,3 +1,4 @@
+use super::select::{PAIRING_CODE, SYNC_ERROR};
 use super::shortcuts::*;
 use super::*;
 use gpui::{
@@ -132,7 +133,7 @@ impl MainWindow {
                                 .flex_1()
                                 .text_size(px(10.0))
                                 .text_color(error_color)
-                                .child(msg),
+                                .child(self.text(SYNC_ERROR, msg, cx)),
                         )
                         .child(
                             div()
@@ -174,8 +175,11 @@ impl MainWindow {
             .child(if enabled { "Turn off" } else { "Turn on" })
             .into_any_element();
 
+        let folder = self.render_sync_folder(cx);
+        let code = self.presence.pairing_code.clone();
+        let code = self.text(PAIRING_CODE, code, cx).into_any_element();
         self.presence
-            .render_pairing_flyout(&theme, join_section, toggle)
+            .render_pairing_flyout(&theme, code, join_section, folder, toggle)
     }
 
     pub(super) fn render_menu_dropdown(&self, cx: &Context<Self>) -> impl IntoElement {

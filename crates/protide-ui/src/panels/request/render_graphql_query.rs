@@ -3,6 +3,7 @@
 use crate::components::code_editor;
 use gpui::{Context, IntoElement, ParentElement, Styled, div, prelude::*, px};
 
+use super::super::request_types::EditTarget;
 use super::RequestPanel;
 use crate::components::icons::{ICON_PLAY, ICON_SM, icon};
 use crate::theme;
@@ -19,6 +20,7 @@ impl<E: WebSocketExecutor> RequestPanel<E> {
             .flex()
             .flex_col()
             .gap(px(8.0))
+            .track_focus(&self.edit_focus)
             .child(
                 div()
                     .flex()
@@ -47,6 +49,15 @@ impl<E: WebSocketExecutor> RequestPanel<E> {
                             .text_color(theme.colors.text_muted)
                             .child("Write your query, mutation, or subscription"),
                     ),
+            )
+            .child(
+                self.render_field(
+                    "OPERATION NAME",
+                    EditTarget::GqlOperation,
+                    "optional, picks one operation from the query",
+                    cx,
+                )
+                .px(px(4.0)),
             )
             .child(
                 div()

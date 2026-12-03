@@ -10,7 +10,7 @@ use protide_core::execution::ws::TungsteniteExecutor;
 use crate::panels::request::RequestPanel;
 use crate::panels::request_types::{EditTarget, RequestMode, SioConnectionState};
 use crate::panels::response::ResponsePanel;
-use crate::test_support::init_theme;
+use crate::test_support::{bind_text_keys, drag, init_theme};
 
 type TestPanel = RequestPanel<TungsteniteExecutor>;
 
@@ -211,6 +211,7 @@ fn push_events(p: &Entity<TestPanel>, cx: &mut VisualTestContext, events: Vec<Si
 fn events_panel(cx: &mut TestAppContext) -> (Entity<TestPanel>, &mut VisualTestContext) {
     init_theme(cx);
     cx.update(gpui_component::init);
+    bind_text_keys(cx);
     let (panel, cx) = cx.add_window_view(|window, cx| {
         let response_panel = cx.new(|cx| ResponsePanel::new(window, cx));
         TestPanel::new(window, cx, response_panel)
@@ -274,6 +275,39 @@ async fn a_json_payload_renders_a_tree_that_folds(cx: &mut TestAppContext) {
         cx.debug_bounds("sio-json-0-5").is_none(),
         "the user block's rows fold away"
     );
+}
+
+#[gpui::test]
+async fn a_drag_across_json_payload_rows_copies_their_text(cx: &mut TestAppContext) {
+    let (p, cx) = events_panel(cx);
+    push_events(&p, cx, vec![event("user", r#"{"id":1,"name":"ada"}"#)]);
+    // Rows: { / "id" / "name" / }
+    let id = cx.debug_bounds("sio-json-0-2").expect("the id row");
+    let name = cx.debug_bounds("sio-json-0-3").expect("the name row");
+    drag(
+        cx,
+        gpui::point(id.left() + gpui::px(1.0), id.center().y),
+        gpui::point(name.right() - gpui::px(1.0), name.center().y),
+    );
+    cx.simulate_keystrokes("secondary-c");
+    let copied = cx.read_from_clipboard().and_then(|item| item.text());
+    assert_eq!(copied.as_deref(), Some("\"id\": 1,\n  \"name\": \"ada\""));
+}
+
+#[gpui::test]
+async fn a_plain_payload_selects_and_copies_as_received(cx: &mut TestAppContext) {
+    let (p, cx) = events_panel(cx);
+    push_events(&p, cx, vec![event("chat", "hi there\n  indented")]);
+    let first = cx.debug_bounds("sio-text-0-0").expect("the first line");
+    let last = cx.debug_bounds("sio-text-0-1").expect("the second line");
+    drag(
+        cx,
+        gpui::point(first.left() + gpui::px(1.0), first.center().y),
+        gpui::point(last.right() - gpui::px(1.0), last.center().y),
+    );
+    cx.simulate_keystrokes("secondary-c");
+    let copied = cx.read_from_clipboard().and_then(|item| item.text());
+    assert_eq!(copied.as_deref(), Some("hi there\n  indented"));
 }
 
 #[gpui::test]

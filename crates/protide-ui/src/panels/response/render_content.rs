@@ -1,6 +1,10 @@
+use super::json_select::Site;
 use super::*;
 use crate::components::icons::spinner;
+use crate::components::selection::selectable_text;
 use crate::main_window::shortcuts::{SEND_KEYS, shortcut_label};
+
+const ERROR: usize = Site::Error.key(0);
 
 impl ResponsePanel {
     pub(super) fn render_content(&self, cx: &Context<Self>) -> impl IntoElement {
@@ -58,7 +62,12 @@ impl ResponsePanel {
                         .max_w(px(400.0))
                         .text_size(px(12.0))
                         .text_color(theme.colors.text_muted)
-                        .child(error.clone()),
+                        .child(selectable_text(
+                            &self.text_selection,
+                            ERROR,
+                            error.clone(),
+                            cx,
+                        )),
                 )
                 .into_any_element();
         }

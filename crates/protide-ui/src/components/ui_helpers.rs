@@ -1,8 +1,10 @@
 use crate::components::icons::{ICON_MD, ICON_SM, icon};
 use crate::theme;
 use gpui::prelude::*;
-use gpui::{App, AppContext, Div, ElementId, Entity, SharedString, Stateful, Window, div, px};
-use gpui_component::input::{Input, InputState};
+use gpui::{
+    App, AppContext, Div, ElementId, Entity, MouseButton, SharedString, Stateful, Window, div, px,
+};
+use gpui_component::input::{Escape, Input, InputState};
 
 /// 22px icon-only button. Icon is dim text colour normally, full on hover.
 /// Caller adds .on_click() and optionally .tooltip().
@@ -128,6 +130,29 @@ pub fn code_input(state: &Entity<InputState>) -> Input {
     Input::new(state)
         .font_family(theme::MONO_FONT)
         .text_size(px(theme::CODE_FONT_SIZE))
+}
+
+/// A read only viewer of `state`. A disabled input drops the I-beam and
+/// lets Escape pass its selection by, so both come back here. Its right
+/// click opens the input's own menu, which offers Copy, and goes no
+/// further so no menu around it opens too.
+pub fn read_only_input(state: &Entity<InputState>) -> Div {
+    let escaped = state.clone();
+    div()
+        .debug_selector(|| "read-only-input".to_string())
+        .size_full()
+        .cursor_text()
+        .on_mouse_down(MouseButton::Right, |_, _, cx| cx.stop_propagation())
+        .on_action(move |_: &Escape, window, cx| {
+            escaped.update(cx, |state, cx| {
+                if state.selected_range().is_empty() {
+                    cx.propagate();
+                } else {
+                    state.unselect(window, cx);
+                }
+            });
+        })
+        .child(code_input(state).disabled(true).appearance(false).h_full())
 }
 
 /// Simple text tooltip view. The text is read on every render, so a tooltip

@@ -1,5 +1,5 @@
 use super::*;
-use crate::components::json_tree::{JsonRowActions, flatten_json};
+use crate::components::json_tree::{JsonRowActions, flatten_json, toggle_fold};
 
 /// Items shown in the JSON right-click context menu
 #[derive(Clone, Debug)]
@@ -10,14 +10,22 @@ pub struct JsonCtxMenu {
 }
 
 impl ResponsePanel {
+    /// A fold moves the rows below it, so the selection follows them or,
+    /// when its own rows went, goes.
     pub(super) fn toggle_json_collapse(&mut self, path: String, cx: &mut Context<Self>) {
-        if self.json_tree_collapsed.contains(&path) {
-            self.json_tree_collapsed.remove(&path);
-        } else {
-            self.json_tree_collapsed.insert(path);
+        let Some(value) = &self.json_value else {
+            return;
+        };
+        let changed = toggle_fold(
+            value,
+            &mut self.json_tree_collapsed,
+            path,
+            &mut self.json_rows,
+        );
+        if let Some((first, old, new)) = changed {
+            self.text_selection
+                .lines_replaced(json_select::JSON_SURFACE, first, old, new);
         }
-        self.json_sel = None;
-        self.rebuild_json_rows();
         cx.notify();
     }
 

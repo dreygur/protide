@@ -1,5 +1,7 @@
+use super::json_select::Site;
 use super::*;
 use crate::components::clip::clip_body;
+use crate::components::selection::selectable_text;
 
 #[derive(Debug, Clone, PartialEq)]
 pub(super) enum HtmlStyle {
@@ -241,75 +243,61 @@ impl ResponsePanel {
 
         let rendered: Vec<gpui::AnyElement> = blocks
             .into_iter()
-            .map(|line| match line.style {
-                HtmlStyle::Title => div()
-                    .w_full()
-                    .pb(px(8.0))
-                    .mb(px(4.0))
-                    .border_b_1()
-                    .border_color(theme.colors.border)
-                    .text_size(px(15.0))
-                    .font_weight(gpui::FontWeight::BOLD)
-                    .text_color(theme.colors.text_primary)
-                    .child(line.text)
-                    .into_any_element(),
-
-                HtmlStyle::H1 => div()
-                    .w_full()
-                    .pt(px(12.0))
-                    .pb(px(4.0))
-                    .text_size(px(17.0))
-                    .font_weight(gpui::FontWeight::BOLD)
-                    .text_color(theme.colors.text_primary)
-                    .child(line.text)
-                    .into_any_element(),
-
-                HtmlStyle::H2 => div()
-                    .w_full()
-                    .pt(px(10.0))
-                    .pb(px(2.0))
-                    .text_size(px(14.0))
-                    .font_weight(gpui::FontWeight::SEMIBOLD)
-                    .text_color(theme.colors.text_primary)
-                    .child(line.text)
-                    .into_any_element(),
-
-                HtmlStyle::H3 => div()
-                    .w_full()
-                    .pt(px(8.0))
-                    .text_size(px(13.0))
-                    .font_weight(gpui::FontWeight::MEDIUM)
-                    .text_color(theme.colors.text_secondary)
-                    .child(line.text)
-                    .into_any_element(),
-
-                HtmlStyle::Code => div()
-                    .w_full()
-                    .my(px(4.0))
-                    .p(px(6.0))
-                    .bg(theme.colors.bg_tertiary)
-                    .border_l_4()
-                    .border_color(theme.colors.accent.opacity(0.4))
-                    .text_size(px(11.5))
-                    .text_color(theme.colors.text_secondary)
-                    .child(line.text)
-                    .into_any_element(),
-
-                HtmlStyle::Dim => div()
-                    .w_full()
-                    .py(px(4.0))
-                    .text_size(px(11.0))
-                    .text_color(theme.colors.text_muted.opacity(0.5))
-                    .child(line.text)
-                    .into_any_element(),
-
-                HtmlStyle::Body => div()
-                    .w_full()
-                    .py(px(2.0))
-                    .text_size(px(12.5))
-                    .text_color(theme.colors.text_secondary)
-                    .child(line.text)
-                    .into_any_element(),
+            .enumerate()
+            .map(|(i, line)| {
+                let text =
+                    selectable_text(&self.text_selection, Site::Preview.key(i), line.text, cx);
+                let block = match line.style {
+                    HtmlStyle::Title => div()
+                        .w_full()
+                        .pb(px(8.0))
+                        .mb(px(4.0))
+                        .border_b_1()
+                        .border_color(theme.colors.border)
+                        .text_size(px(15.0))
+                        .font_weight(gpui::FontWeight::BOLD)
+                        .text_color(theme.colors.text_primary),
+                    HtmlStyle::H1 => div()
+                        .w_full()
+                        .pt(px(12.0))
+                        .pb(px(4.0))
+                        .text_size(px(17.0))
+                        .font_weight(gpui::FontWeight::BOLD)
+                        .text_color(theme.colors.text_primary),
+                    HtmlStyle::H2 => div()
+                        .w_full()
+                        .pt(px(10.0))
+                        .pb(px(2.0))
+                        .text_size(px(14.0))
+                        .font_weight(gpui::FontWeight::SEMIBOLD)
+                        .text_color(theme.colors.text_primary),
+                    HtmlStyle::H3 => div()
+                        .w_full()
+                        .pt(px(8.0))
+                        .text_size(px(13.0))
+                        .font_weight(gpui::FontWeight::MEDIUM)
+                        .text_color(theme.colors.text_secondary),
+                    HtmlStyle::Code => div()
+                        .w_full()
+                        .my(px(4.0))
+                        .p(px(6.0))
+                        .bg(theme.colors.bg_tertiary)
+                        .border_l_4()
+                        .border_color(theme.colors.accent.opacity(0.4))
+                        .text_size(px(11.5))
+                        .text_color(theme.colors.text_secondary),
+                    HtmlStyle::Dim => div()
+                        .w_full()
+                        .py(px(4.0))
+                        .text_size(px(11.0))
+                        .text_color(theme.colors.text_muted.opacity(0.5)),
+                    HtmlStyle::Body => div()
+                        .w_full()
+                        .py(px(2.0))
+                        .text_size(px(12.5))
+                        .text_color(theme.colors.text_secondary),
+                };
+                block.child(text).into_any_element()
             })
             .collect();
 

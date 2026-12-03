@@ -45,22 +45,17 @@ impl<E: WebSocketExecutor> RequestPanel<E> {
                     .flex()
                     .gap(px(8.0))
                     .child(
-                        self.render_sio_field("NAMESPACE", EditTarget::SioNamespace, "/", cx)
+                        self.render_field("NAMESPACE", EditTarget::SioNamespace, "/", cx)
                             .w(px(140.0)),
                     )
                     .child(
-                        self.render_sio_field(
-                            "EVENT NAME",
-                            EditTarget::SioEventName,
-                            "message",
-                            cx,
-                        )
-                        .flex_1(),
+                        self.render_field("EVENT NAME", EditTarget::SioEventName, "message", cx)
+                            .flex_1(),
                     ),
             )
             .child(self.render_socketio_namespaces(is_connected, cx))
             .child(self.render_socketio_rooms(is_connected, cx))
-            .child(self.render_sio_field(
+            .child(self.render_field(
                 "FILTER EVENTS",
                 EditTarget::SioFilter,
                 "event name or namespace",

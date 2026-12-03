@@ -159,7 +159,7 @@ impl<E: WebSocketExecutor> RequestPanel<E> {
             graphql_variables_editor,
             graphql_operation_name: String::new(),
             ws_state: WsConnectionState::Disconnected,
-            ws_log: cx.new(|_| MessageLog::new("ws")),
+            ws_log: cx.new(|cx| MessageLog::new("ws", cx)),
             ws_message_editor,
             ws_send_tx: None,
             ws_compose_h: 120.0,
@@ -200,7 +200,7 @@ impl<E: WebSocketExecutor> RequestPanel<E> {
             trpc_pg_editing_group: None,
             trpc_pg_group_edit_input,
             sio_state: SioConnectionState::Disconnected,
-            sio_log: cx.new(|_| MessageLog::new("sio")),
+            sio_log: cx.new(|cx| MessageLog::new("sio", cx)),
             sio_namespace: super::sio_options::DEFAULT_NAMESPACE.to_string(),
             sio_event_name: super::sio_options::DEFAULT_EVENT.to_string(),
             sio_want_ack: false,
@@ -249,6 +249,7 @@ impl<E: WebSocketExecutor> RequestPanel<E> {
             form_row_drag_over: None,
             editor_pending: Vec::new(),
             pending_trust: None,
+            texts: super::select::TextSurfaces::new(cx),
             _executor: PhantomData,
         }
     }

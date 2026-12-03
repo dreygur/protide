@@ -9,13 +9,6 @@ use gpui::{
 };
 use gpui_component::scroll::ScrollableElement;
 
-// Header table layout constants (response headers tab)
-pub(super) const HDR_LABEL_ROW_H: f32 = 22.0; // NAME/VALUE column header: py(6)*2 + font 10px
-pub(super) const HDR_ROW_H: f32 = 28.0; // data row: py(8)*2 + font 12px
-pub(super) const HDR_SPACER_W: f32 = 4.0; // div().w(px(4.0)) spacer between columns
-pub(super) const HDR_PADDING: f32 = 12.0; // px(12.0) left padding in value column
-pub(super) const HDR_CHAR_W: f32 = 7.2; // JetBrains Mono 12px ≈ font_size × 0.6
-pub(super) const JSON_CHAR_W: f32 = 7.5; // JetBrains Mono 12.5px ≈ font_size × 0.6
 // Responses with more rows than this fall back to uniform_list (no wrapping).
 pub(super) const WRAP_MODE_MAX_ROWS: usize = 2000;
 
@@ -23,12 +16,8 @@ use crate::components::icons::{
     ICON_ARROW_DOWN, ICON_CHECK, ICON_CIRCLE_CHECK, ICON_CLOSE, ICON_COPY, ICON_GLOBE, ICON_MD,
     ICON_SM, icon,
 };
-use crate::components::json_tree::{
-    CHEVRON_W, COLLAPSE_CHARS, GUTTER_W, INDENT_W, ROW_FONT, ROW_H,
-};
-use crate::components::selectable_text::{
-    SelectionRange, floor_char_boundary, selectable_text_element, selection_changed,
-};
+use crate::components::json_tree::ROW_FONT;
+use crate::components::selection::TextSelection;
 use crate::theme;
 use gpui_component::input::{Input, InputState};
 use log::{debug, warn};
@@ -52,7 +41,7 @@ pub mod render_tests;
 pub mod render_util;
 pub mod types;
 
-pub use crate::components::json_tree::{JsonRow, PrimVal, RowKind};
+pub use crate::components::json_tree::JsonRow;
 pub use json::JsonCtxMenu;
 pub use types::format_size;
 pub use types::*;
@@ -119,16 +108,8 @@ pub struct ResponsePanel {
     pub(super) bounds_origin: Point<Pixels>,
     /// Active JSON tree right-click context menu
     pub(super) json_context_menu: Option<JsonCtxMenu>,
-    /// Layout bounds of the response headers table, captured each frame for hit-testing
-    pub(super) hdr_table_bounds: Option<Bounds<Pixels>>,
-    /// Active text selection within the header value column
-    pub(super) hdr_sel: Option<HdrSel>,
-    /// Bounds of the JSON tree container, captured each frame for mouse hit-testing
-    pub(super) json_tree_bounds: Option<Bounds<Pixels>>,
-    /// Active drag-select across JSON tree value cells
-    pub(super) json_sel: Option<SelectionRange>,
-    /// Whether a JSON tree selection drag is in progress
-    pub(super) json_selecting: bool,
+    /// Over the JSON tree and the headers table
+    pub(super) text_selection: TextSelection,
 }
 
 impl ResponsePanel {
@@ -168,11 +149,7 @@ impl ResponsePanel {
             context_menu_pos: None,
             bounds_origin: Point::default(),
             json_context_menu: None,
-            hdr_table_bounds: None,
-            hdr_sel: None,
-            json_tree_bounds: None,
-            json_sel: None,
-            json_selecting: false,
+            text_selection: TextSelection::new(Some(json_select::JSON_SURFACE), cx),
         }
     }
 
@@ -180,35 +157,6 @@ impl ResponsePanel {
     pub fn set_test_results(&mut self, results: Vec<TestResult>, cx: &mut Context<Self>) {
         self.test_results = results;
         cx.notify();
-    }
-
-    pub(super) fn hdr_row_at(&self, ey: Pixels) -> Option<usize> {
-        let bounds = self.hdr_table_bounds?;
-        let rel_y = f32::from(ey) - f32::from(bounds.origin.y) - HDR_LABEL_ROW_H;
-        if rel_y < 0.0 {
-            return None;
-        }
-        let row = (rel_y / HDR_ROW_H) as usize;
-        let n = self.response.as_ref()?.headers.len();
-        (row < n).then_some(row)
-    }
-
-    pub(super) fn hdr_val_byte_at(&self, ex: Pixels, row: usize) -> usize {
-        let bounds = self.hdr_table_bounds.unwrap_or_default();
-        let val_col_x =
-            f32::from(bounds.origin.x) + self.resp_header_col1_w + HDR_SPACER_W + HDR_PADDING;
-        let char_x = (f32::from(ex) - val_col_x).max(0.0);
-        let char_idx = (char_x / HDR_CHAR_W) as usize;
-        let val = self
-            .response
-            .as_ref()
-            .and_then(|r| r.headers.get(row))
-            .map(|(_, v)| v.as_str())
-            .unwrap_or("");
-        val.char_indices()
-            .nth(char_idx)
-            .map(|(byte_pos, _)| byte_pos)
-            .unwrap_or(val.len())
     }
 
     pub(super) fn show_copy_feedback(&mut self, feedback: CopyFeedback, cx: &mut Context<Self>) {
@@ -261,173 +209,10 @@ impl ResponsePanel {
         self.error = Some(error);
         cx.notify();
     }
-
-    pub(super) fn set_tab(&mut self, index: usize, cx: &mut Context<Self>) {
-        self.active_tab = index;
-        cx.notify();
-    }
 }
 
 #[cfg(test)]
 mod tests_gpui;
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    // ResponseData tests
-    #[test]
-    fn test_response_data_default() {
-        let data = ResponseData::default();
-        assert_eq!(data.status, 0);
-        assert!(data.status_text.is_empty());
-        assert!(data.headers.is_empty());
-        assert!(data.body.is_empty());
-        assert_eq!(data.size, 0);
-    }
-
-    #[test]
-    fn test_response_is_success_200() {
-        let data = ResponseData {
-            status: 200,
-            ..Default::default()
-        };
-        assert!(data.is_success());
-        assert!(!data.is_error());
-    }
-
-    #[test]
-    fn test_response_is_success_201() {
-        let data = ResponseData {
-            status: 201,
-            ..Default::default()
-        };
-        assert!(data.is_success());
-        assert!(!data.is_error());
-    }
-
-    #[test]
-    fn test_response_is_success_299() {
-        let data = ResponseData {
-            status: 299,
-            ..Default::default()
-        };
-        assert!(data.is_success());
-        assert!(!data.is_error());
-    }
-
-    #[test]
-    fn test_response_redirect_not_success() {
-        let data = ResponseData {
-            status: 301,
-            ..Default::default()
-        };
-        assert!(!data.is_success());
-        assert!(!data.is_error());
-    }
-
-    #[test]
-    fn test_response_is_error_400() {
-        let data = ResponseData {
-            status: 400,
-            ..Default::default()
-        };
-        assert!(!data.is_success());
-        assert!(data.is_error());
-    }
-
-    #[test]
-    fn test_response_is_error_404() {
-        let data = ResponseData {
-            status: 404,
-            ..Default::default()
-        };
-        assert!(!data.is_success());
-        assert!(data.is_error());
-    }
-
-    #[test]
-    fn test_response_is_error_500() {
-        let data = ResponseData {
-            status: 500,
-            ..Default::default()
-        };
-        assert!(!data.is_success());
-        assert!(data.is_error());
-    }
-
-    #[test]
-    fn test_response_is_error_503() {
-        let data = ResponseData {
-            status: 503,
-            ..Default::default()
-        };
-        assert!(!data.is_success());
-        assert!(data.is_error());
-    }
-
-    // truncate_error tests
-    #[test]
-    fn test_truncate_error_multibyte() {
-        // 41 kanji × 3 bytes each = 123 bytes, 41 chars — exceeds 40-char threshold
-        // Old byte-slicing at index 37 would land mid-character and panic
-        let kanji = "日".repeat(41);
-        let result = types::truncate_error(&kanji); // must not panic
-        assert!(result.ends_with("..."));
-        // Verify result is valid UTF-8 (no split multi-byte sequences)
-        assert!(std::str::from_utf8(result.as_bytes()).is_ok());
-    }
-
-    #[test]
-    fn test_truncate_error_short_stays_intact() {
-        let short = "connection refused";
-        assert_eq!(types::truncate_error(short), "connection refused");
-    }
-
-    #[test]
-    fn test_truncate_error_exactly_40_chars() {
-        let s = "a".repeat(40);
-        assert_eq!(types::truncate_error(&s), s); // not truncated
-    }
-
-    #[test]
-    fn test_truncate_error_41_chars() {
-        let s = "a".repeat(41);
-        let result = types::truncate_error(&s);
-        assert!(result.ends_with("..."));
-        assert!(result.len() < 41 + 3); // shorter than original
-    }
-
-    // format_size tests
-    #[test]
-    fn test_format_size_bytes() {
-        assert_eq!(format_size(0), "0 B");
-        assert_eq!(format_size(1), "1 B");
-        assert_eq!(format_size(512), "512 B");
-        assert_eq!(format_size(1023), "1023 B");
-    }
-
-    #[test]
-    fn test_format_size_kilobytes() {
-        assert_eq!(format_size(1024), "1.0 KB");
-        assert_eq!(format_size(1536), "1.5 KB");
-        assert_eq!(format_size(10240), "10.0 KB");
-        assert_eq!(format_size(1024 * 1024 - 1), "1024.0 KB");
-    }
-
-    #[test]
-    fn test_format_size_megabytes() {
-        assert_eq!(format_size(1024 * 1024), "1.0 MB");
-        assert_eq!(format_size(1024 * 1024 * 2), "2.0 MB");
-        assert_eq!(format_size(1024 * 1024 + 512 * 1024), "1.5 MB");
-    }
-
-    #[test]
-    fn a_huge_html_paragraph_is_clipped_in_the_preview() {
-        let html = format!("<p>{}</p><p>end</p>", "A".repeat(3_000_000));
-        let blocks = render_html_preview::extract_blocks(&html);
-        assert!(blocks[0].text.len() < 20_000);
-        assert!(blocks[0].text.ends_with("bytes hidden)"));
-        assert_eq!(blocks[1].text, "end");
-    }
-}
+mod tests;

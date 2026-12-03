@@ -7,6 +7,7 @@ use std::path::{Path, PathBuf};
 type Prefs = HashMap<String, serde_json::Value>;
 
 const COLLABORATION_KEY: &str = "collab.enabled";
+const SYNC_FOLDER_KEY: &str = "collab.sync_folder";
 
 fn config_path() -> Option<PathBuf> {
     dirs::config_dir().map(|d| d.join("protide").join("prefs.json"))
@@ -88,6 +89,18 @@ pub fn set_collaboration_enabled(on: bool) {
     let mut map = load();
     map.insert(COLLABORATION_KEY.to_string(), serde_json::Value::from(on));
     save(&map);
+}
+
+/// The shared folder collaboration also syncs through, if one was chosen.
+pub fn sync_folder() -> Option<PathBuf> {
+    get_string(SYNC_FOLDER_KEY).map(PathBuf::from)
+}
+
+pub fn set_sync_folder(folder: Option<&Path>) {
+    match folder {
+        Some(folder) => set_string(SYNC_FOLDER_KEY, &folder.to_string_lossy()),
+        None => remove(SYNC_FOLDER_KEY),
+    }
 }
 
 pub fn remove(key: &str) {

@@ -74,6 +74,8 @@ pub enum EditTarget {
     SioLeaveEvent,
     SioNamespaceInput,
     SioFilter,
+    GqlOperation,
+    GqlSchemaSearch,
 }
 
 /// Authentication type

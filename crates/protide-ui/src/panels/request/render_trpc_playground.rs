@@ -1,6 +1,7 @@
 //! tRPC Playground — top-level layout and sidebar header rendering
 
 use super::RequestPanel;
+use super::select::PG_SCHEMA_ERROR;
 use crate::components::icons::{ICON_FILE, ICON_GLOBE, ICON_REFRESH, ICON_SEARCH, ICON_SM, icon};
 use crate::theme;
 use gpui::{
@@ -321,7 +322,7 @@ impl<E: WebSocketExecutor> RequestPanel<E> {
                         .bg(gpui::rgba(0xf8717114))
                         .border_b_1()
                         .border_color(gpui::rgba(0xf8717140))
-                        .child(err),
+                        .child(self.text(PG_SCHEMA_ERROR, 0, err, cx)),
                 )
             })
             .into_any_element()

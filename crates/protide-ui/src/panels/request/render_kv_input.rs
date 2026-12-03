@@ -130,7 +130,8 @@ impl<E: WebSocketExecutor> RequestPanel<E> {
         let text = text.to_string();
 
         div()
-            .id(SharedString::from(id))
+            .id(SharedString::from(id.clone()))
+            .debug_selector(move || id)
             .flex_1()
             .min_w(px(0.0))
             .when(!is_editing, |el| el.h(px(28.0)).overflow_hidden())

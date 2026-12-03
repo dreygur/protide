@@ -4,7 +4,7 @@ use gpui::{Hsla, ParentElement, SharedString, Styled, div, prelude::*, px};
 
 use super::super::request_types::SioConnectionState;
 use crate::components::icons::{ICON_ARROW_LEFT, ICON_ARROW_RIGHT, ICON_MD, ICON_PLAY, icon};
-use crate::components::message_log::{LogEntry, direction_label, meta_label};
+use crate::components::message_log::{HeaderItem, LogEntry, Tint, direction_label, meta_label};
 use crate::theme::Theme;
 use protide_core::execution::sio::{SioDirection, SioEvent};
 
@@ -156,14 +156,14 @@ impl LogEntry for SioEvent {
         &self.payload
     }
 
-    fn header(&self, theme: &Theme) -> Vec<gpui::AnyElement> {
-        let (arrow, arrow_color) = match self.direction {
-            SioDirection::Sent => (ICON_ARROW_RIGHT, theme.colors.accent),
-            SioDirection::Received => (ICON_ARROW_LEFT, theme.colors.method_get),
+    fn header(&self) -> Vec<HeaderItem> {
+        let (arrow, arrow_tint): (_, Tint) = match self.direction {
+            SioDirection::Sent => (ICON_ARROW_RIGHT, |c| c.accent),
+            SioDirection::Received => (ICON_ARROW_LEFT, |c| c.method_get),
         };
-        let text_color = match (self.direction, self.is_ack) {
-            (SioDirection::Received, true) => theme.colors.method_post,
-            _ => arrow_color,
+        let text_tint: Tint = match (self.direction, self.is_ack) {
+            (SioDirection::Received, true) => |c| c.method_post,
+            _ => arrow_tint,
         };
         let ack_label = self
             .ack_id
@@ -172,12 +172,12 @@ impl LogEntry for SioEvent {
         vec![
             direction_label(
                 arrow,
-                arrow_color,
+                arrow_tint,
                 format!("{}{}", self.event_name, ack_label),
-                text_color,
+                text_tint,
             ),
-            meta_label(self.timestamp.format("%H:%M:%S").to_string(), theme),
-            meta_label(format!("ns:{}", self.namespace), theme),
+            meta_label(self.timestamp.format("%H:%M:%S").to_string()),
+            meta_label(format!("ns:{}", self.namespace)),
         ]
     }
 

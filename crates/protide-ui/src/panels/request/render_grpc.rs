@@ -8,11 +8,20 @@ use super::RequestPanel;
 use crate::theme;
 use protide_core::execution::ws::WebSocketExecutor;
 
+/// The splitter in `execution_grpc_stream.rs` cuts on this line.
+const STREAM_HINT: &str = "Separate messages with a line holding only ---";
+
 impl<E: WebSocketExecutor> RequestPanel<E> {
     pub(super) fn render_grpc_message_tab(&mut self, cx: &mut Context<Self>) -> gpui::AnyElement {
         let theme = theme::current(cx);
         let has_service = self.grpc_service.is_some();
         let has_method = self.grpc_method.is_some();
+        let sends_many = self.grpc_method.as_ref().is_some_and(|m| {
+            matches!(
+                m.streaming_type,
+                GrpcStreamingType::ClientStreaming | GrpcStreamingType::BidiStreaming
+            )
+        });
 
         div()
             .id("grpc-message-tab")
@@ -160,9 +169,19 @@ impl<E: WebSocketExecutor> RequestPanel<E> {
                     .gap(px(4.0))
                     .child(
                         div()
+                            .flex()
+                            .items_baseline()
+                            .gap(px(8.0))
                             .text_size(px(11.0))
                             .text_color(theme.colors.text_muted)
-                            .child("Request Message (JSON)"),
+                            .child("Request Message (JSON)")
+                            .when(sends_many, |el| {
+                                el.child(
+                                    div()
+                                        .debug_selector(|| "grpc-stream-hint".to_string())
+                                        .child(STREAM_HINT),
+                                )
+                            }),
                     )
                     .child(
                         div()

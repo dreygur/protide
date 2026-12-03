@@ -2,8 +2,9 @@
 
 use super::super::request_types::TrpcProcKind;
 use super::RequestPanel;
+use super::select::{PG_ELAPSED, PG_KIND, PG_NAME, PG_STATUS};
 use crate::components::icons::{ICON_COPY, ICON_LOADER, ICON_MD, ICON_PLAY, ICON_SM, icon};
-use crate::components::{code_editor, code_input};
+use crate::components::{code_editor, read_only_input};
 use crate::theme;
 use gpui::{Context, IntoElement, ParentElement, Styled, div, prelude::*, px};
 use protide_core::execution::ws::WebSocketExecutor;
@@ -63,14 +64,14 @@ impl<E: WebSocketExecutor> RequestPanel<E> {
                                         .text_size(px(10.0))
                                         .font_weight(gpui::FontWeight::EXTRA_BOLD)
                                         .text_color(col)
-                                        .child(lbl),
+                                        .child(self.text(PG_KIND, 0, lbl, cx)),
                                 )
                                 .child(
                                     div()
                                         .text_size(px(11.0))
                                         .font_family("JetBrains Mono")
                                         .text_color(theme.colors.text_secondary)
-                                        .child(name),
+                                        .child(self.text(PG_NAME, 0, name, cx)),
                                 ),
                         )
                     })
@@ -126,7 +127,7 @@ impl<E: WebSocketExecutor> RequestPanel<E> {
                     })
                     .on_click(cx.listener(|this, _, _, cx| {
                         if this.trpc_pg_selected.is_some() && !this.trpc_pg_loading {
-                            this.run_trpc_playground(cx);
+                            this.send_trpc(cx);
                         }
                     }))
                     .child(if loading {
@@ -216,7 +217,7 @@ impl<E: WebSocketExecutor> RequestPanel<E> {
                                 .text_size(px(10.0))
                                 .font_weight(gpui::FontWeight::BOLD)
                                 .text_color(resp_color)
-                                .child(s.to_string()),
+                                .child(self.text(PG_STATUS, 0, s.to_string(), cx)),
                         )
                     })
                     .when_some(elapsed.filter(|_| has_result), |el, d| {
@@ -224,7 +225,12 @@ impl<E: WebSocketExecutor> RequestPanel<E> {
                             div()
                                 .text_size(px(10.0))
                                 .text_color(theme.colors.text_muted)
-                                .child(format!("{}ms", d.as_millis())),
+                                .child(self.text(
+                                    PG_ELAPSED,
+                                    0,
+                                    format!("{}ms", d.as_millis()),
+                                    cx,
+                                )),
                         )
                     })
                     .when(has_result, |el| {
@@ -255,12 +261,11 @@ impl<E: WebSocketExecutor> RequestPanel<E> {
             )
             // Result viewer (read-only syntax-highlighted)
             .child(
-                div().flex_1().w_full().overflow_hidden().child(
-                    code_input(&self.trpc_pg_result_viewer)
-                        .disabled(true)
-                        .appearance(false)
-                        .h_full(),
-                ),
+                div()
+                    .flex_1()
+                    .w_full()
+                    .overflow_hidden()
+                    .child(read_only_input(&self.trpc_pg_result_viewer)),
             )
             .into_any_element()
     }

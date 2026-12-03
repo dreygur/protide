@@ -87,6 +87,7 @@ impl Render for ExplorerPanel {
                         .flex_1()
                         .w_full()
                         .overflow_scroll()
+                        .track_scroll(&self.history_scroll)
                         .bg(theme.colors.bg_secondary)
                         .child(self.render_history_section(cx)),
                 )

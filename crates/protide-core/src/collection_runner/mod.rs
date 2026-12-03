@@ -15,6 +15,8 @@ use crate::scripting::trust::TrustStore;
 /// Progress event sent through the channel during a run.
 #[derive(Debug, Clone)]
 pub enum RunProgress {
+    /// Every request the run will make, in order, before the first starts.
+    Queued { names: Vec<String> },
     /// A request is about to start.
     Starting {
         index: usize,
@@ -70,6 +72,8 @@ pub fn run_collection(config: RunConfig, tx: Sender<RunProgress>) {
     let requests = collect_requests(&config.collection_path);
     let total = requests.len();
     let mut env = config.env_vars.clone();
+    let names = requests.iter().map(|(name, ..)| name.clone()).collect();
+    let _ = tx.send_blocking(RunProgress::Queued { names });
 
     for (index, (name, path, req)) in requests.into_iter().enumerate() {
         let _ = tx.send_blocking(RunProgress::Starting {
@@ -321,6 +325,29 @@ mod tests {
                 _ => None,
             })
             .collect()
+    }
+
+    /// REGRESSION: the runner only learned of a request when it started,
+    /// so queued requests never showed.
+    #[test]
+    fn a_run_names_every_request_before_the_first_starts() {
+        let tmp = TempDir::new("protide_runner_queued");
+        tmp.write("a.http", b"# @name first\nGET http://127.0.0.1:1/\n");
+        tmp.write("b.http", b"# @name second\nGET http://127.0.0.1:1/\n");
+        let (tx, rx) = async_channel::unbounded();
+        let config = RunConfig {
+            collection_path: tmp.path().to_path_buf(),
+            env_vars: HashMap::new(),
+            stop_on_failure: false,
+            trust: TrustStore::default(),
+        };
+
+        run_collection(config, tx);
+
+        match rx.try_recv() {
+            Ok(RunProgress::Queued { names }) => assert_eq!(names, ["first", "second"]),
+            other => panic!("expected Queued first, got {other:?}"),
+        }
     }
 
     const SCRIPTED: &str = "GET http://127.0.0.1:1/\n\n# @pre-script\nenv.set('ran', 'yes');\n";
