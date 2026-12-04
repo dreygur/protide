@@ -167,13 +167,18 @@ jobs:
           files: dist/protide-*
           generate_release_notes: true
 
-  # The cask needs the published .dmg's checksum, so it can only follow the
-  # release. Pushes made with GITHUB_TOKEN start no other workflow, and the
-  # GitLab mirror picks the commit up with the next local push.
-  cask:
-    name: Point the cask at the release
+  # The cask needs the published .dmg's checksum, and the install docs must
+  # not link a release before it exists, so both follow the release. A push
+  # made with GITHUB_TOKEN starts no other workflow, so the website deploy
+  # is dispatched by hand. The GitLab mirror picks the commit up with the
+  # next local push.
+  point:
+    name: Point the cask and docs at the release
     needs: publish
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      actions: write
     steps:
       - uses: actions/checkout@v7
         with:
@@ -184,7 +189,7 @@ jobs:
           name: macos
           path: dist
 
-      - name: Commit the new version and checksum
+      - name: Commit the new version, checksum and docs
         run: |
           VERSION="${GITHUB_REF_NAME#v}"
           [[ "$VERSION" =~ ^[0-9A-Za-z.-]+$ ]] || { echo "odd tag: $VERSION"; exit 1; }
@@ -193,9 +198,19 @@ jobs:
             -e "s/^  version \".*\"/  version \"${VERSION}\"/" \
             -e "s/^  sha256 \".*\"/  sha256 \"${SHA}\"/" \
             Casks/protide.rb
+
+          # The docs name the release the site's APP_VERSION last pointed at.
+          OLD=$(sed -nE 's/.*APP_VERSION = "([^"]+)".*/\1/p' website/src/lib/site.ts)
+          sed -i "s/${OLD//./\\.}/${VERSION}/g" \
+            website/src/lib/site.ts \
+            website/src/content/getting-started/installation.mdx
+
           git diff --quiet && exit 0
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git commit -am "Point the cask at ${VERSION}"
+          git commit -am "Point the cask and docs at ${VERSION}"
           git pull --rebase
           git push
+          gh workflow run deploy-website.yml --ref main
+        env:
+          GH_TOKEN: ${{ github.token }}
