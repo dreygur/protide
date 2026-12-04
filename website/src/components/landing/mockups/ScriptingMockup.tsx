@@ -81,7 +81,7 @@ export default function ScriptingMockup() {
       <SectionRow
         icon={<ChevronRight size={9} style={{ color: post }} />}
         iconColor={post}
-        title="Pre-request Script"
+        title="Pre Script"
         hint="Runs before sending the request"
         open={false}
       />
@@ -89,7 +89,7 @@ export default function ScriptingMockup() {
       <SectionRow
         icon={<ChevronLeft size={9} style={{ color: ok }} />}
         iconColor={ok}
-        title="Post-response Script"
+        title="Post Script"
         hint="Runs after receiving response"
         open
       />

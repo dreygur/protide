@@ -311,11 +311,11 @@ Environment (auto / env_h when editor open)
 ### Request Scripts Tab
 
 ```
-Pre-request header (36px, collapsible)
-  Pre-request editor (script_pre_h, default 160px, resizable)
+Pre Script header (36px, collapsible)
+  Pre Script editor (script_pre_h, default 160px, resizable)
   drag handle (4px)
-Post-response header (36px, collapsible)
-  Post-response editor (script_post_h, default 160px, resizable)
+Post Script header (36px, collapsible)
+  Post Script editor (script_post_h, default 160px, resizable)
   drag handle (4px)
 Tests header (36px, collapsible)
   Tests editor (flex_1)
@@ -331,8 +331,8 @@ Tests header (36px, collapsible)
 | `main.codegen_panel_width` | 400 | Code generation panel width |
 | `explorer.collections_h` | 220 | Collections section height |
 | `explorer.env_h` | 200 | Env editor height |
-| `request.script_pre_h` | 160 | Pre-request editor height |
-| `request.script_post_h` | 160 | Post-response editor height |
+| `request.script_pre_h` | 160 | Pre Script editor height |
+| `request.script_post_h` | 160 | Post Script editor height |
 
 ---
 

@@ -145,7 +145,7 @@ impl RequestPanel {
                     "script-pre-header",
                     self.script_pre_open,
                     (ICON_CHEVRON_RIGHT, c.info),
-                    "Pre-request Script",
+                    "Pre Script",
                     "Runs before sending the request",
                     cx,
                 )
@@ -168,7 +168,7 @@ impl RequestPanel {
                     "script-post-header",
                     self.script_post_open,
                     (ICON_CHEVRON_LEFT, c.success),
-                    "Post-response Script",
+                    "Post Script",
                     "Runs after receiving response",
                     cx,
                 )
