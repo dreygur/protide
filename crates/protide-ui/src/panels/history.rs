@@ -153,10 +153,7 @@ impl RequestHistory {
         let entry = HistoryEntry::new(id, method, url, redact(headers), body);
         self.entries.insert(0, entry);
 
-        // Trim to max size
-        if self.entries.len() > MAX_HISTORY_ENTRIES {
-            self.entries.truncate(MAX_HISTORY_ENTRIES);
-        }
+        self.entries.truncate(MAX_HISTORY_ENTRIES);
         self.persist();
 
         id
@@ -189,135 +186,23 @@ mod tests {
     use super::*;
     use crate::test_support::TempDir;
 
-    // HistoryEntry tests
     #[test]
-    fn test_history_entry_new() {
-        let entry = HistoryEntry::new(
-            1,
-            "GET".to_string(),
-            "https://api.example.com".to_string(),
-            vec![],
-            None,
-        );
-        assert_eq!(entry.id, 1);
-        assert_eq!(entry.method, "GET");
-        assert_eq!(entry.url, "https://api.example.com");
-        assert!(entry.headers.is_empty());
-        assert!(entry.body.is_none());
-        assert!(entry.status.is_none());
-        assert!(entry.response_time.is_none());
-    }
-
-    // RequestHistory tests
-    #[test]
-    fn test_request_history_new() {
-        let history = RequestHistory::new();
-        assert!(history.entries().is_empty());
-    }
-
-    #[test]
-    fn test_request_history_add() {
+    fn entries_are_newest_first_and_found_by_id() {
         let mut history = RequestHistory::new();
-        let id = history.add(
-            "GET".to_string(),
-            "https://api.example.com".to_string(),
-            vec![],
-            None,
-        );
-        assert_eq!(id, 0);
-        assert_eq!(history.entries().len(), 1);
-        assert_eq!(history.entries()[0].method, "GET");
-    }
+        let ids: Vec<u64> = ["GET", "POST", "PUT"]
+            .iter()
+            .map(|m| history.add(m.to_string(), format!("https://a.test/{m}"), vec![], None))
+            .collect();
 
-    #[test]
-    fn test_request_history_add_multiple() {
-        let mut history = RequestHistory::new();
-        let id1 = history.add(
-            "GET".to_string(),
-            "https://example.com/1".to_string(),
-            vec![],
-            None,
-        );
-        let id2 = history.add(
-            "POST".to_string(),
-            "https://example.com/2".to_string(),
-            vec![],
-            None,
-        );
-        let id3 = history.add(
-            "PUT".to_string(),
-            "https://example.com/3".to_string(),
-            vec![],
-            None,
-        );
-
-        assert_eq!(id1, 0);
-        assert_eq!(id2, 1);
-        assert_eq!(id3, 2);
-        assert_eq!(history.entries().len(), 3);
-        // Most recent first
-        assert_eq!(history.entries()[0].method, "PUT");
-        assert_eq!(history.entries()[1].method, "POST");
-        assert_eq!(history.entries()[2].method, "GET");
-    }
-
-    #[test]
-    fn test_request_history_get() {
-        let mut history = RequestHistory::new();
-        let id = history.add(
-            "GET".to_string(),
-            "https://example.com".to_string(),
-            vec![],
-            None,
-        );
-
-        let entry = history.get(id);
-        assert!(entry.is_some());
-        assert_eq!(entry.unwrap().url, "https://example.com");
-
-        let not_found = history.get(999);
-        assert!(not_found.is_none());
-    }
-
-    #[test]
-    fn test_request_history_update_response() {
-        let mut history = RequestHistory::new();
-        let id = history.add(
-            "GET".to_string(),
-            "https://example.com".to_string(),
-            vec![],
-            None,
-        );
-
-        history.update_response(id, 200, Duration::from_millis(150));
-
-        let entry = history.get(id).unwrap();
-        assert_eq!(entry.status, Some(200));
-        assert_eq!(entry.response_time, Some(Duration::from_millis(150)));
-    }
-
-    #[test]
-    fn test_request_history_max_entries() {
-        let mut history = RequestHistory::new();
-
-        // Add more than MAX_HISTORY_ENTRIES
-        for i in 0..(MAX_HISTORY_ENTRIES + 10) {
-            history.add(
-                "GET".to_string(),
-                format!("https://example.com/{}", i),
-                vec![],
-                None,
-            );
-        }
-
-        // Should be capped at MAX_HISTORY_ENTRIES
-        assert_eq!(history.entries().len(), MAX_HISTORY_ENTRIES);
-        // Most recent should be last added
-        assert!(
-            history.entries()[0]
-                .url
-                .ends_with(&format!("{}", MAX_HISTORY_ENTRIES + 9))
-        );
+        assert_eq!(ids, [0, 1, 2]);
+        let methods: Vec<_> = history
+            .entries()
+            .iter()
+            .map(|e| e.method.as_str())
+            .collect();
+        assert_eq!(methods, ["PUT", "POST", "GET"]);
+        assert_eq!(history.get(ids[0]).unwrap().url, "https://a.test/GET");
+        assert!(history.get(999).is_none());
     }
 
     #[test]
@@ -357,10 +242,10 @@ mod tests {
         for i in 0..MAX_HISTORY_ENTRIES + 5 {
             history.add("GET".into(), format!("/{i}"), vec![], None);
         }
-        assert_eq!(
-            RequestHistory::load(tmp.path()).entries().len(),
-            MAX_HISTORY_ENTRIES
-        );
+        let saved = RequestHistory::load(tmp.path());
+        assert_eq!(saved.entries().len(), MAX_HISTORY_ENTRIES);
+        let newest = format!("/{}", MAX_HISTORY_ENTRIES + 4);
+        assert_eq!(saved.entries()[0].url, newest, "the oldest are dropped");
 
         let file = protide_core::storage::data_file(tmp.path(), HISTORY_FILE);
         std::fs::write(&file, "not json").unwrap();

@@ -3,6 +3,7 @@ use super::select::LIST_NAME;
 use crate::components::icons::{ICON_CHEVRON_RIGHT, ICON_FILE, ICON_FOLDER, ICON_SM, icon};
 use crate::components::selection::{plain_click, selectable, selection_root, surface_of};
 use crate::main_window::SidebarView;
+use crate::panels::explorer::CollectionItem;
 use crate::theme::{self, sizes, text};
 use gpui::{
     ClickEvent, Context, FontWeight, IntoElement, ParentElement, Render, Styled, Window, div,
@@ -20,7 +21,7 @@ const LIST_W: f32 = 160.0;
 impl DocsPanel {
     fn render_list_row(
         &self,
-        item: &crate::panels::explorer::CollectionItem,
+        item: &CollectionItem,
         depth: usize,
         idx: usize,
         selected: Option<(&PathBuf, usize)>,
@@ -124,7 +125,8 @@ impl Render for DocsPanel {
         let theme = theme::current(cx);
         let flat_items = if let Some(explorer) = &self.explorer {
             let exp = explorer.read(cx);
-            DocsPanel::flatten(exp.collection_items(), 0)
+            // Every row, so each request of a multi request file is listed.
+            CollectionItem::flatten(exp.collection_items(), 0, |_| true)
         } else {
             Vec::new()
         };

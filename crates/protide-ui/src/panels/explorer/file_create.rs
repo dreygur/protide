@@ -30,6 +30,21 @@ fn write_new_request(picked: &Path) -> Result<PathBuf, String> {
     Ok(path)
 }
 
+/// `stem-copy.http` beside `source`, or `stem-copy-2.http` and so on,
+/// whichever is free, so a clone never overwrites a file.
+fn copy_path(source: &Path) -> Option<PathBuf> {
+    let parent = source.parent()?;
+    let stem = source
+        .file_stem()
+        .map_or_else(|| "request".into(), |s| s.to_string_lossy());
+    (1..)
+        .map(|n| match n {
+            1 => parent.join(format!("{stem}-copy.{HTTP_EXT}")),
+            _ => parent.join(format!("{stem}-copy-{n}.{HTTP_EXT}")),
+        })
+        .find(|path| !path.exists())
+}
+
 impl ExplorerPanel {
     /// Shared tail of both New Request dialogs.
     fn finish_new_request(&mut self, picked: PathBuf, cx: &mut Context<Self>) {
@@ -84,20 +99,9 @@ impl ExplorerPanel {
                 return;
             }
         };
-        let parent = match source_path.parent() {
-            Some(p) => p.to_path_buf(),
-            None => return,
+        let Some(new_path) = copy_path(&source_path) else {
+            return;
         };
-        let stem = source_path
-            .file_stem()
-            .map(|s| s.to_string_lossy().to_string())
-            .unwrap_or_else(|| "request".to_string());
-        let mut new_path = parent.join(format!("{}-copy.http", stem));
-        let mut n = 2usize;
-        while new_path.exists() {
-            new_path = parent.join(format!("{}-copy-{}.http", stem, n));
-            n += 1;
-        }
         match fs::write(&new_path, &content) {
             Ok(_) => {
                 info!("Cloned: {}", new_path.display());
@@ -155,5 +159,14 @@ mod tests {
             write_new_request(&tmp.path().join("y")),
             Ok(tmp.path().join("y.http"))
         );
+    }
+
+    #[test]
+    fn a_clone_takes_the_first_free_copy_name() {
+        let tmp = TempDir::new("clone-name");
+        let source = tmp.write("users.http", "GET https://a.test\n");
+        assert_eq!(copy_path(&source), Some(tmp.join("users-copy.http")));
+        tmp.write("users-copy.http", "");
+        assert_eq!(copy_path(&source), Some(tmp.join("users-copy-2.http")));
     }
 }

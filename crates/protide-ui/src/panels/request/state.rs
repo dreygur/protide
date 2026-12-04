@@ -1,7 +1,7 @@
 use super::*;
 use gpui::{Context, Window};
 
-impl<E: WebSocketExecutor> RequestPanel<E> {
+impl RequestPanel {
     /// Set the explorer panel reference for environment variable substitution
     pub fn set_explorer_panel(
         &mut self,
@@ -34,14 +34,7 @@ impl<E: WebSocketExecutor> RequestPanel<E> {
 
     /// Get the current request mode label for status bar display
     pub fn mode_label(&self) -> &'static str {
-        match self.request_mode {
-            RequestMode::Http => "HTTP",
-            RequestMode::GraphQL => "GraphQL",
-            RequestMode::WebSocket => "WebSocket",
-            RequestMode::Grpc => "gRPC",
-            RequestMode::Trpc => "tRPC",
-            RequestMode::SocketIo => "Socket.IO",
-        }
+        self.request_mode.label()
     }
 
     /// Set request mode (HTTP, GraphQL, or WebSocket)
@@ -66,9 +59,7 @@ impl<E: WebSocketExecutor> RequestPanel<E> {
             RequestMode::Http | RequestMode::GraphQL => "",
         };
         if self.url.is_empty() {
-            self.url = default_url.to_string();
-            let len = self.url.chars().count();
-            self.url_selection = len..len;
+            self.set_url(default_url.to_string());
         }
         cx.notify();
     }

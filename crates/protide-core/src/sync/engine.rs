@@ -1,5 +1,5 @@
-//! SyncEngine method implementations — split from mod.rs to stay within the
-//! 333-line file-size limit.
+//! SyncEngine methods, split from mod.rs to keep each file within the line
+//! budget.
 
 use super::*;
 
@@ -27,8 +27,6 @@ impl SyncEngine {
 
         #[cfg(feature = "p2p-sync")]
         self.publish_entry(&entry);
-
-        self.event_count += 1;
         entry
     }
 
@@ -44,8 +42,6 @@ impl SyncEngine {
 
         #[cfg(feature = "p2p-sync")]
         self.publish_entry(&entry);
-
-        self.event_count += 1;
         Some(entry)
     }
 
@@ -63,8 +59,6 @@ impl SyncEngine {
 
         #[cfg(feature = "p2p-sync")]
         self.publish_entry(&entry);
-
-        self.event_count += 1;
         Some(entry)
     }
 
@@ -97,26 +91,17 @@ impl SyncEngine {
         }
     }
 
-    /// Poll all backends for incoming events and drain them into the event channel.
-    pub fn poll(&mut self) -> Vec<SyncEvent> {
+    /// Poll every backend for what arrived since the last call. Call it
+    /// from a timer, about once a second.
+    pub fn tick(&mut self) -> Vec<SyncEvent> {
         let mut events = Vec::new();
 
-        // Poll file sync events
+        // A deleted entry arrives as a tombstone file, so changed files are
+        // all the folder ever reports.
         let secret = self.config.group_secret;
-        let fs_events = (self.file_sync.as_mut()).map(|fs| fs.poll_events(secret.as_ref()));
-        for fs_event in fs_events.unwrap_or_default() {
-            match fs_event {
-                FileSyncEvent::EntryReceived(entry) => {
-                    self.merge_remote_entry(entry, &mut events);
-                }
-                FileSyncEvent::EntryDeleted(_id) => {
-                    // Re-create the entry as a tombstone via remote merge
-                    // (the actual delete event will be handled when the tombstone is read)
-                }
-                FileSyncEvent::Error(e) => {
-                    events.push(SyncEvent::SyncError(e));
-                }
-            }
+        let changed = (self.file_sync.as_mut()).map(|fs| fs.poll_changed(secret.as_ref()));
+        for entry in changed.unwrap_or_default() {
+            self.merge_remote_entry(entry, &mut events);
         }
 
         // Poll P2P events - two-phase: read all events, then send any PAKE responses
@@ -213,18 +198,12 @@ impl SyncEngine {
                 events.push(SyncEvent::LiveActivity(activity));
             }
         }
-
-        self.event_count += events.len() as u64;
         events
     }
 
     /// Drain pending sync events (for the UI to consume)
     pub fn drain_events(&self) -> Vec<SyncEvent> {
-        let mut events = Vec::new();
-        while let Ok(evt) = self.event_rx.try_recv() {
-            events.push(evt);
-        }
-        events
+        self.event_rx.try_iter().collect()
     }
 
     /// Initiate a PAKE handshake with a peer who published the given `code`.
@@ -298,10 +277,5 @@ impl SyncEngine {
         {
             None
         }
-    }
-
-    /// Perform a periodic tick - call this from a timer (e.g., every 1 second)
-    pub fn tick(&mut self) -> Vec<SyncEvent> {
-        self.poll()
     }
 }

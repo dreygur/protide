@@ -12,7 +12,7 @@ pub struct ScriptTrust(pub TrustStore);
 impl gpui::Global for ScriptTrust {}
 
 /// Work that runs the request's scripts, such as a send.
-type Run<E> = fn(&mut RequestPanel<E>, &mut Context<RequestPanel<E>>);
+type Run = fn(&mut RequestPanel, &mut Context<RequestPanel>);
 
 /// How many scripts, in the order pre, post, tests, an action runs. A send
 /// runs all three; a WebSocket connect runs only the pre script.
@@ -20,9 +20,9 @@ pub(super) const ALL_SCRIPTS: usize = 3;
 pub(super) const PRE_SCRIPT: usize = 1;
 
 /// A run held back until the user decides on its untrusted scripts.
-pub(crate) struct PendingTrust<E: WebSocketExecutor> {
+pub(crate) struct PendingTrust {
     scripts: Vec<String>,
-    run: Run<E>,
+    run: Run,
     shown: bool,
 }
 
@@ -35,7 +35,7 @@ fn trust_scripts(scripts: &[String], cx: &mut gpui::App) {
     }
 }
 
-impl<E: WebSocketExecutor> RequestPanel<E> {
+impl RequestPanel {
     /// Each script editor's text, with the text it held when loaded.
     fn scripts_with_origin(&self, cx: &gpui::App) -> [(String, &str); 3] {
         let text = |editor: &Entity<InputState>| editor.read(cx).value().to_string();
@@ -60,7 +60,7 @@ impl<E: WebSocketExecutor> RequestPanel<E> {
     /// Do `run` now if the first `count` scripts, the ones it runs, are
     /// trusted, else hold it until the user has seen the untrusted ones and
     /// decided.
-    pub(super) fn run_trusted(&mut self, count: usize, run: Run<E>, cx: &mut Context<Self>) {
+    pub(super) fn run_trusted(&mut self, count: usize, run: Run, cx: &mut Context<Self>) {
         self.trust_edited_scripts(cx);
         let texts = self.scripts_with_origin(cx).map(|(text, _)| text);
         let scripts: Vec<String> = cx

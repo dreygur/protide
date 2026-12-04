@@ -2,7 +2,7 @@ use super::super::request_utils::{url_decode, url_encode};
 use super::*;
 use gpui::Context;
 
-impl<E: WebSocketExecutor> RequestPanel<E> {
+impl RequestPanel {
     /// Get the base URL without query string
     pub(super) fn get_base_url(&self) -> &str {
         self.url.split('?').next().unwrap_or(&self.url)
@@ -18,7 +18,7 @@ impl<E: WebSocketExecutor> RequestPanel<E> {
         let disabled: Vec<KeyValuePair> = self
             .params
             .iter()
-            .filter(|p| !p.enabled && (!p.key.is_empty() || !p.value.is_empty()))
+            .filter(|p| !p.enabled && !p.is_blank())
             .cloned()
             .collect();
 

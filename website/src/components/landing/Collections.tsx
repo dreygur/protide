@@ -1,4 +1,4 @@
-import { ArrowList, SectionHeader } from "./shared";
+import { animDelay, ArrowList, SectionHeader } from "./shared";
 import { tint } from "../../lib/theme";
 import { ChevronDown, ChevronRight, ExternalLink, File, FolderClosed, FolderOpen } from "./icons";
 
@@ -141,7 +141,7 @@ export default function Collections() {
           <div
             data-animate
             className="order-2 lg:order-1"
-            style={{ "--anim-delay": "100ms" } as React.CSSProperties}
+            style={animDelay(100)}
           >
             <div
               className="overflow-hidden border font-mono text-xs shadow-2xl"

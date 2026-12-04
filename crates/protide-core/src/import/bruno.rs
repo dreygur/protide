@@ -5,10 +5,10 @@ mod blocks;
 use super::ImportResult;
 use blocks::{auth_header, collect_kv, find_value, parse_blocks, split_kv};
 use http_parser::{HttpMethod, KeyValue, Protocol, Request, Scripts};
-use serde_json;
 
 const GRAPHQL_BODY: &str = "body:graphql";
 const MULTIPART_BODY: &str = "body:multipart-form";
+const URLENCODED_BODY: &str = "body:form-urlencoded";
 const NO_BODY: &str = "none";
 
 /// Bruno writes body modes as `multipartForm` but block names as
@@ -113,22 +113,19 @@ pub fn parse_bruno(content: &str) -> Result<ImportResult, String> {
             "body:graphql:vars" => {
                 graphql_vars = Some(lines.join("\n").trim().to_string());
             }
-            "body:multipart-form" => {
-                let pairs: Vec<String> = lines
-                    .iter()
-                    .filter_map(|l| split_kv(l))
-                    .filter(|(k, _)| !k.starts_with('~'))
-                    .map(|(k, v)| format!("{}={}", k, v))
-                    .collect();
-                bodies.push((block_name.clone(), pairs.join("&")));
-            }
-            "body:form-urlencoded" => {
+            "body:multipart-form" | URLENCODED_BODY => {
+                // Multipart fields go as written; a urlencoded body is encoded here
+                let encode = block_name == URLENCODED_BODY;
                 let pairs: Vec<String> = lines
                     .iter()
                     .filter_map(|l| split_kv(l))
                     .filter(|(k, _)| !k.starts_with('~'))
                     .map(|(k, v)| {
-                        format!("{}={}", urlencoding::encode(&k), urlencoding::encode(&v))
+                        if encode {
+                            format!("{}={}", urlencoding::encode(&k), urlencoding::encode(&v))
+                        } else {
+                            format!("{k}={v}")
+                        }
                     })
                     .collect();
                 bodies.push((block_name.clone(), pairs.join("&")));
@@ -351,15 +348,6 @@ tests {
         assert_eq!(enabled.len(), 2);
         assert_eq!(disabled.len(), 1);
         assert_eq!(disabled[0].key, "X-Disabled");
-    }
-
-    #[test]
-    fn test_parse_blocks() {
-        let blocks = parse_blocks(SAMPLE);
-        let names: Vec<&str> = blocks.iter().map(|(n, _)| n.as_str()).collect();
-        assert!(names.contains(&"meta"));
-        assert!(names.contains(&"get"));
-        assert!(names.contains(&"headers"));
     }
 
     #[test]

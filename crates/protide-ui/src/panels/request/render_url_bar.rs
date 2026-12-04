@@ -11,24 +11,11 @@ use super::RequestPanel;
 use super::url_metrics::URL_INPUT_PADDING;
 use crate::components::ui_kit::{field, select_trigger};
 use crate::theme::{self, MONO_FONT, sizes, space};
-use protide_core::execution::ws::WebSocketExecutor;
 
 /// Gap between a select and the menu it opens.
 pub(super) const MENU_GAP: f32 = 4.0;
 
-/// The label the mode select shows for `mode`.
-pub(super) fn mode_label(mode: RequestMode) -> &'static str {
-    match mode {
-        RequestMode::Http => "HTTP",
-        RequestMode::GraphQL => "GraphQL",
-        RequestMode::WebSocket => "WebSocket",
-        RequestMode::Grpc => "gRPC",
-        RequestMode::Trpc => "tRPC",
-        RequestMode::SocketIo => "Socket.IO",
-    }
-}
-
-impl<E: WebSocketExecutor> RequestPanel<E> {
+impl RequestPanel {
     /// The 56px URL row (contract C1). Its menus are anchored to their
     /// buttons and close on Escape or on any mouse down outside them.
     pub fn render_url_row(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
@@ -63,7 +50,7 @@ impl<E: WebSocketExecutor> RequestPanel<E> {
             .relative()
             .flex_none()
             .child(
-                select_trigger("mode-selector", mode_label(self.request_mode), open, cx)
+                select_trigger("mode-selector", self.request_mode.label(), open, cx)
                     .debug_selector(|| "mode-selector".to_string())
                     .w(px(width))
                     .h(px(sizes::INPUT_MD))

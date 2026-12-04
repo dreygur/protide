@@ -1,4 +1,5 @@
 use crate::symbols::utf16_len;
+use http_parser::set_variable;
 use std::collections::HashMap;
 use tower_lsp::lsp_types::*;
 
@@ -24,17 +25,8 @@ pub fn inlay_hints(content: &str, range: Range) -> Vec<InlayHint> {
 
 fn collect_set_vars(content: &str) -> HashMap<String, String> {
     let mut map = HashMap::new();
-    for line in content.lines() {
-        let Some(rest) = line.trim_start().strip_prefix("# @set") else {
-            continue;
-        };
-        let rest = rest.trim_start();
-        let Some(eq) = rest.find('=') else { continue };
-        let name = rest[..eq].trim().to_string();
-        let expr = rest[eq + 1..].trim().to_string();
-        if !name.is_empty() {
-            map.insert(name, expr);
-        }
+    for (name, expr) in content.lines().filter_map(set_variable) {
+        map.insert(name.to_string(), expr.to_string());
     }
     map
 }

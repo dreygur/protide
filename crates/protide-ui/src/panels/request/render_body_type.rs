@@ -11,7 +11,6 @@ use super::RequestPanel;
 use crate::components::icons::{ICON_CHECK, ICON_SM, icon};
 use crate::components::ui_kit::{ghost_select, menu_item, menu_popup, menu_surface};
 use crate::theme::{self, sizes};
-use protide_core::execution::ws::WebSocketExecutor;
 
 /// Every body type, in listbox order.
 pub(super) const BODY_TYPES: [(BodyType, &str); 5] = [
@@ -41,7 +40,7 @@ fn step(from: BodyType, step: isize) -> BodyType {
     BODY_TYPES[to].0
 }
 
-impl<E: WebSocketExecutor> RequestPanel<E> {
+impl RequestPanel {
     fn open_body_type_menu(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.body_type_menu = Some(self.body_type);
         window.focus(&self.body_type_focus, cx);
@@ -170,7 +169,6 @@ impl<E: WebSocketExecutor> RequestPanel<E> {
 #[cfg(test)]
 mod tests {
     use gpui::{AppContext as _, Modifiers, TestAppContext, VisualTestContext};
-    use protide_core::execution::ws::TungsteniteExecutor;
 
     use crate::panels::request::RequestPanel;
     use crate::panels::request_types::BodyType;
@@ -194,7 +192,7 @@ mod tests {
         init_theme(cx);
         let (p, cx) = cx.add_window_view(|window, cx| {
             let response_panel = cx.new(|cx| ResponsePanel::new(window, cx));
-            RequestPanel::<TungsteniteExecutor>::new(window, cx, response_panel)
+            RequestPanel::new(window, cx, response_panel)
         });
         p.update(cx, |p, cx| {
             p.active_tab = BODY_TAB;

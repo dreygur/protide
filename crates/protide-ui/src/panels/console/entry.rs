@@ -36,14 +36,22 @@ pub struct ConsoleEntry {
     pub troubleshoot_hint: Option<String>,
 }
 
+/// The protocol column of a system diagnostic.
+const SYS_PROTOCOL: &str = "SYS";
+
 impl ConsoleEntry {
-    /// Build a team-event entry (peer joined/left, sync status)
-    pub fn team(message: impl Into<String>) -> Self {
+    /// An entry that is only a message: no request, status or timing.
+    fn message(
+        level: LogLevel,
+        source: ConsoleEntrySource,
+        protocol: String,
+        message: impl Into<String>,
+    ) -> Self {
         Self {
             timestamp: chrono::Local::now(),
-            level: LogLevel::Info,
-            source: ConsoleEntrySource::Team,
-            protocol: String::new(),
+            level,
+            source,
+            protocol,
             method: String::new(),
             url: message.into(),
             status: 0,
@@ -54,23 +62,26 @@ impl ConsoleEntry {
         }
     }
 
+    /// Build a team-event entry (peer joined/left, sync status)
+    pub fn team(message: impl Into<String>) -> Self {
+        Self::message(
+            LogLevel::Info,
+            ConsoleEntrySource::Team,
+            String::new(),
+            message,
+        )
+    }
+
     /// Build an entry for a failed `@set` chaining extraction, so a
     /// JSONPath that doesn't resolve is visible instead of silently leaving
     /// the target variable stale.
     pub fn extraction_error(message: impl Into<String>) -> Self {
-        Self {
-            timestamp: chrono::Local::now(),
-            level: LogLevel::Error,
-            source: ConsoleEntrySource::Request,
-            protocol: String::new(),
-            method: String::new(),
-            url: message.into(),
-            status: 0,
-            duration_ms: 0,
-            error: None,
-            response_body: String::new(),
-            troubleshoot_hint: None,
-        }
+        Self::message(
+            LogLevel::Error,
+            ConsoleEntrySource::Request,
+            String::new(),
+            message,
+        )
     }
 
     /// Build a warning about a request: about to be sent, or cancelled.
@@ -83,27 +94,12 @@ impl ConsoleEntry {
 
     /// Build a system diagnostic entry (P2P internals: mDNS, PAKE, DHT, listen addr)
     pub fn system(message: impl Into<String>) -> Self {
-        Self {
-            timestamp: chrono::Local::now(),
-            level: LogLevel::Debug,
-            source: ConsoleEntrySource::System,
-            protocol: "SYS".to_string(),
-            method: String::new(),
-            url: message.into(),
-            status: 0,
-            duration_ms: 0,
-            error: None,
-            response_body: String::new(),
-            troubleshoot_hint: None,
-        }
-    }
-
-    pub fn is_success(&self) -> bool {
-        self.error.is_none() && (200..300).contains(&self.status)
-    }
-
-    pub fn is_error(&self) -> bool {
-        self.level == LogLevel::Error || self.error.is_some() || self.status >= 400
+        Self::message(
+            LogLevel::Debug,
+            ConsoleEntrySource::System,
+            SYS_PROTOCOL.to_string(),
+            message,
+        )
     }
 
     /// Build a cURL command from this entry (headers are not stored). The
@@ -135,22 +131,6 @@ impl ConsoleEntry {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn extraction_error_entry_is_flagged_as_an_error() {
-        let entry = ConsoleEntry::extraction_error("@set token: $.items[10].id did not match");
-        assert_eq!(entry.level, LogLevel::Error);
-        assert!(
-            entry.is_error(),
-            "extraction_error entries must surface as errors, not blend in as info"
-        );
-        assert!(entry.url.contains("did not match"));
-    }
-}
-
-#[cfg(test)]
 mod classification_tests {
     use super::*;
 
@@ -171,63 +151,20 @@ mod classification_tests {
     }
 
     #[test]
-    fn only_a_clean_2xx_counts_as_success() {
-        for status in [200, 201, 204, 299] {
-            assert!(request_entry(status, None).is_success(), "status {status}");
-        }
-        for status in [0, 100, 199, 300, 400, 500] {
-            assert!(!request_entry(status, None).is_success(), "status {status}");
-        }
-        assert!(
-            !request_entry(200, Some("body decode failed")).is_success(),
-            "a 2xx that still carried a transport error is not a success"
-        );
-    }
-
-    #[test]
-    fn errors_are_recognised_from_the_status_the_level_or_the_error_field() {
-        assert!(request_entry(404, None).is_error());
-        assert!(request_entry(500, None).is_error());
-        assert!(request_entry(0, Some("dns failure")).is_error());
-        let mut e = request_entry(200, None);
-        e.level = LogLevel::Error;
-        assert!(e.is_error(), "an explicitly Error-level entry is an error");
-        assert!(!request_entry(200, None).is_error());
-        assert!(
-            !request_entry(302, None).is_error(),
-            "a redirect is not an error"
-        );
-    }
-
-    #[test]
-    fn success_and_error_are_never_both_true() {
-        for status in [0, 200, 204, 301, 399, 400, 404, 500, 599, u16::MAX] {
-            for error in [None, Some("boom")] {
-                let e = request_entry(status, error);
-                assert!(
-                    !(e.is_success() && e.is_error()),
-                    "status {status} error {error:?} is both a success and an error"
-                );
-            }
-        }
-    }
-
-    #[test]
     fn the_helper_constructors_pick_the_right_level_and_source() {
         let team = ConsoleEntry::team("peer joined");
         assert_eq!(team.source, ConsoleEntrySource::Team);
         assert_eq!(team.level, LogLevel::Info);
-        assert!(!team.is_error());
 
         let system = ConsoleEntry::system("mDNS listening");
         assert_eq!(system.source, ConsoleEntrySource::System);
         assert_eq!(system.level, LogLevel::Debug);
         assert_eq!(system.protocol, "SYS");
-        assert!(!system.is_error(), "a diagnostic is not an error");
 
         let extraction = ConsoleEntry::extraction_error("$.a did not match");
         assert_eq!(extraction.source, ConsoleEntrySource::Request);
         assert_eq!(extraction.level, LogLevel::Error);
+        assert_eq!(extraction.url, "$.a did not match");
     }
 
     #[test]

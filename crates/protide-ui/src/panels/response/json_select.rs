@@ -9,12 +9,6 @@ use super::*;
 use crate::components::json_tree::JsonLines;
 use crate::components::selection::{Scroller, SelectableLines, SelectionHost, site_of, surface_of};
 
-const BODY_TAB: usize = 0;
-const HEADERS_TAB: usize = 1;
-const COOKIES_TAB: usize = 2;
-const TESTS_TAB: usize = 3;
-const EXTRACT_TAB: usize = 4;
-
 /// What each surface of the panel shows.
 #[derive(Clone, Copy)]
 #[repr(u8)]
@@ -63,16 +57,16 @@ impl Site {
     }
 
     /// The tab this site shows on; an error shows over every tab.
-    fn tab(self) -> Option<usize> {
+    fn tab(self) -> Option<Tab> {
         match self {
             Site::Error | Site::ErrorSummary => None,
-            Site::Json | Site::InvalidJson | Site::Preview => Some(BODY_TAB),
-            Site::Headers => Some(HEADERS_TAB),
+            Site::Json | Site::InvalidJson | Site::Preview => Some(Tab::Body),
+            Site::Headers => Some(Tab::Headers),
             Site::CookieName | Site::CookieValue | Site::CookiePath | Site::CookieFlags => {
-                Some(COOKIES_TAB)
+                Some(Tab::Cookies)
             }
-            Site::TestName | Site::TestExpected | Site::TestActual => Some(TESTS_TAB),
-            Site::ExtractError | Site::ExtractValue => Some(EXTRACT_TAB),
+            Site::TestName | Site::TestExpected | Site::TestActual => Some(Tab::Tests),
+            Site::ExtractError | Site::ExtractValue => Some(Tab::Extract),
         }
     }
 }
@@ -99,7 +93,7 @@ impl SelectableLines for HeaderLines<'_> {
 
 impl ResponsePanel {
     /// Whether `surface` is in view on tab `tab`.
-    fn shows_on(&self, surface: usize, tab: usize) -> bool {
+    fn shows_on(&self, surface: usize, tab: Tab) -> bool {
         let Some(&site) = Site::ALL.get(usize::from(site_of(surface))) else {
             return false;
         };
@@ -112,12 +106,12 @@ impl ResponsePanel {
     }
 
     /// Switching tabs drops a selection the new tab hides.
-    pub(super) fn set_tab(&mut self, index: usize, cx: &mut Context<Self>) {
-        self.active_tab = index;
+    pub(super) fn set_tab(&mut self, tab: Tab, cx: &mut Context<Self>) {
+        self.active_tab = tab;
         let hidden = self
             .text_selection
             .surface()
-            .is_some_and(|surface| !self.shows_on(surface, index));
+            .is_some_and(|surface| !self.shows_on(surface, tab));
         if hidden {
             self.text_selection.clear();
         }

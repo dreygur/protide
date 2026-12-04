@@ -5,14 +5,14 @@ use std::sync::mpsc;
 
 use gpui::{AppContext as _, Entity, TestAppContext, VisualTestContext};
 use protide_core::execution::sio::{SioCommand, SioDirection, SioEvent, SioUiEvent};
-use protide_core::execution::ws::{TungsteniteExecutor, WsDirection, WsMessage};
+use protide_core::execution::ws::{WsDirection, WsMessage};
 
 use crate::panels::request::RequestPanel;
 use crate::panels::request_types::{EditTarget, PendingEditor, RequestMode, SioConnectionState};
 use crate::panels::response::ResponsePanel;
 use crate::test_support::{bind_text_keys, drag, init_theme};
 
-type TestPanel = RequestPanel<TungsteniteExecutor>;
+type TestPanel = RequestPanel;
 
 /// A panel that believes it is connected, with its command channel exposed.
 fn connected_panel(

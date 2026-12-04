@@ -47,25 +47,8 @@ impl ExplorerPanel {
         let saved_entry = session.workspaces.get(&new_key).cloned();
         crate::session::save_bg(session);
 
-        self.workspace_path = Some(path.clone());
-        self.env_state = EnvironmentState::load(&path);
-        cx.set_global(RequestHistory::load(&path));
-        self.collection_items = self.scan_directory(&path);
-        self.selected_item = Option::None;
-
-        match protide_core::workspace::Workspace::open(&path) {
-            Ok(ws) => {
-                info!("Workspace loaded: {}", path.display());
-                self.workspace_watcher = Some(Rc::new(ws));
-            }
-            Err(e) => {
-                error!("File watcher failed: {}", e);
-            }
-        }
-
-        if let Some(entry) = saved_entry {
-            self.restore_workspace_session(&entry, cx);
-        }
+        self.selected_item = None;
+        self.init_workspace(path, saved_entry, cx);
 
         self.show_view(SidebarView::Collections, cx);
         if let Some(win) = self.main_window.upgrade() {
@@ -75,7 +58,9 @@ impl ExplorerPanel {
         cx.notify();
     }
 
-    /// Called on startup to seed the workspace without triggering the "save old state" path.
+    /// Open the workspace at `path`: its environments, history, tree and
+    /// watcher, then the session state it was left in. Used at startup and
+    /// by a workspace switch, which saves the old state first.
     pub fn init_workspace(
         &mut self,
         path: PathBuf,
@@ -89,15 +74,17 @@ impl ExplorerPanel {
         self.env_state = EnvironmentState::load(&path);
         cx.set_global(RequestHistory::load(&path));
         self.collection_items = self.scan_directory(&path);
-        match protide_core::workspace::Workspace::open(&path) {
+        // A failed watcher must not leave the previous workspace's in place.
+        self.workspace_watcher = match protide_core::workspace::Workspace::open(&path) {
             Ok(ws) => {
                 info!("Workspace loaded: {}", path.display());
-                self.workspace_watcher = Some(Rc::new(ws));
+                Some(Rc::new(ws))
             }
             Err(e) => {
-                error!("Workspace watcher: {}", e);
+                error!("File watcher failed: {}", e);
+                None
             }
-        }
+        };
         if let Some(entry) = saved_entry {
             self.restore_workspace_session(&entry, cx);
         }

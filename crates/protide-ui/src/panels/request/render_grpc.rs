@@ -7,12 +7,11 @@ use super::super::request_types::{GrpcStreamingType, KvList};
 use super::RequestPanel;
 use super::render_dropdowns_grpc::GrpcPicker;
 use crate::theme::{self, text};
-use protide_core::execution::ws::WebSocketExecutor;
 
 /// The splitter in `execution_grpc_stream.rs` cuts on the `---` line.
 const STREAM_HINT: &str = "Separate stream messages with a line holding only ---";
 
-impl<E: WebSocketExecutor> RequestPanel<E> {
+impl RequestPanel {
     pub(super) fn render_grpc_message_tab(
         &mut self,
         window: &mut Window,

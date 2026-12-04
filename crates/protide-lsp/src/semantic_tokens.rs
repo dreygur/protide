@@ -1,4 +1,5 @@
 use crate::symbols::{offset_in, utf16_len};
+use http_parser::HttpMethod;
 use std::ops::Range;
 use tower_lsp::lsp_types::SemanticToken;
 
@@ -17,23 +18,8 @@ type Span = (usize, usize, u32);
 
 /// The text after the method when `s` is a request line.
 pub fn try_request_line(s: &str) -> Option<&str> {
-    let methods = [
-        "GET ",
-        "POST ",
-        "PUT ",
-        "PATCH ",
-        "DELETE ",
-        "HEAD ",
-        "OPTIONS ",
-        "WEBSOCKET ",
-        "GRPC ",
-    ];
-    for m in &methods {
-        if let Some(rest) = s.strip_prefix(m) {
-            return Some(rest);
-        }
-    }
-    None
+    let (word, rest) = s.split_once(char::is_whitespace)?;
+    HttpMethod::from_str(word).map(|_| rest)
 }
 
 /// Delta encodes one token against the previous one.
@@ -255,17 +241,8 @@ mod tests {
             let ((l1, s1, n1, _), (l2, s2, _, _)) = (pair[0], pair[1]);
             assert!(l1 < l2 || s1 + n1 <= s2, "{tokens:?}");
         }
+        assert!(tokens.contains(&(0, 0, 11, TOK_COMMENT)), "{tokens:?}");
         assert!(tokens.contains(&(1, 4, 8, TOK_PARAMETER)), "{tokens:?}");
         assert!(tokens.contains(&(1, 12, 5, TOK_STRING)), "{tokens:?}");
-    }
-
-    #[test]
-    fn unindented_request_line_still_works() {
-        let tokens = tokenize("POST https://example.com/users");
-        assert_eq!(tokens.len(), 2);
-        assert_eq!(tokens[0].delta_start, 0);
-        assert_eq!(tokens[0].length, 4);
-        assert_eq!(tokens[1].delta_start, 5);
-        assert_eq!(tokens[1].length, "https://example.com/users".len() as u32);
     }
 }

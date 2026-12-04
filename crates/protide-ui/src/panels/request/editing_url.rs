@@ -3,7 +3,14 @@ use crate::components::edit_keys::{EditCommand, edit_command, typed_text};
 use crate::components::{find_word_end, find_word_start};
 use gpui::{ClipboardItem, Context, KeyDownEvent, MouseDownEvent, MouseMoveEvent, MouseUpEvent};
 
-impl<E: WebSocketExecutor> RequestPanel<E> {
+impl RequestPanel {
+    /// Replace the URL, with the cursor at its end.
+    pub(super) fn set_url(&mut self, url: String) {
+        let len = url.chars().count();
+        self.url = url;
+        self.url_selection = len..len;
+    }
+
     pub(super) fn cursor(&self) -> usize {
         self.url_selection.end
     }

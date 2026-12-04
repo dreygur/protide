@@ -6,7 +6,7 @@ pub(super) const EMPTY_JSON: &str = "{}";
 /// What the WebSocket message box holds until a request fills it.
 pub(super) const DEFAULT_WS_MESSAGE: &str = "{\"type\": \"hello\"}";
 
-impl<E: WebSocketExecutor> RequestPanel<E> {
+impl RequestPanel {
     pub fn new(
         window: &mut Window,
         cx: &mut Context<Self>,
@@ -257,7 +257,6 @@ impl<E: WebSocketExecutor> RequestPanel<E> {
             editor_pending: Vec::new(),
             pending_trust: None,
             texts: super::select::TextSurfaces::new(cx),
-            _executor: PhantomData,
         }
     }
 }

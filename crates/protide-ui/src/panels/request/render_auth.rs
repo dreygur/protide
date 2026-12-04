@@ -8,7 +8,6 @@ use super::RequestPanel;
 use super::render_kv_input::AUTH_FRAME;
 use crate::components::ui_kit::{sub_strip, tab_item};
 use crate::theme::{self, text};
-use protide_core::execution::ws::WebSocketExecutor;
 
 /// Auth fields grow with the card but stop at this width.
 const AUTH_FIELD_MAX_W: f32 = 400.0;
@@ -22,7 +21,7 @@ const AUTH_TYPES: [(AuthType, &str); 4] = [
     (AuthType::ApiKey, "API Key"),
 ];
 
-impl<E: WebSocketExecutor> RequestPanel<E> {
+impl RequestPanel {
     pub(super) fn render_auth_tab(&mut self, cx: &mut Context<Self>) -> gpui::AnyElement {
         let auth_type = self.auth_type;
         div()

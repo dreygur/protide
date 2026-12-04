@@ -83,19 +83,12 @@ impl ExplorerPanel {
         cx.notify();
     }
 
-    /// Flatten collection items into a list with depth information for rendering
+    /// The tree's visible rows: items, and the children of expanded ones.
     pub(super) fn flatten_collection_items(
         &self,
         items: &[CollectionItem],
         depth: usize,
     ) -> Vec<(CollectionItem, usize)> {
-        let mut result = Vec::new();
-        for item in items {
-            result.push((item.clone(), depth));
-            if item.is_expandable() && item.expanded {
-                result.extend(self.flatten_collection_items(&item.children, depth + 1));
-            }
-        }
-        result
+        CollectionItem::flatten(items, depth, |item| item.is_expandable() && item.expanded)
     }
 }

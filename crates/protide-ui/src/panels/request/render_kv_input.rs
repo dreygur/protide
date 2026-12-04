@@ -11,10 +11,9 @@ use gpui::{
 
 use super::super::request_types::EditTarget;
 use super::RequestPanel;
-use crate::components::render_text_view_with_max;
 use crate::components::ui_kit::focus_ring;
+use crate::components::{SELECTION_ALPHA, TextView, text_view};
 use crate::theme::{self, sizes, text};
-use protide_core::execution::ws::WebSocketExecutor;
 
 /// Width of one mono glyph at the 12px body size.
 const CHAR_W: f32 = 7.2;
@@ -38,31 +37,7 @@ pub(super) const AUTH_FRAME: BoxFrame = BoxFrame {
     pad: 12.0,
 };
 
-impl<E: WebSocketExecutor> RequestPanel<E> {
-    /// Render text with cursor/selection for kv inputs
-    pub(super) fn render_kv_text(
-        &self,
-        text: &str,
-        placeholder: &'static str,
-        is_focused: bool,
-        selection: Range<usize>,
-        max_chars: Option<usize>,
-        cx: &Context<Self>,
-    ) -> gpui::AnyElement {
-        let theme = theme::current(cx);
-        render_text_view_with_max(
-            text,
-            &selection,
-            is_focused,
-            text::BODY,
-            theme.colors.text_primary,
-            Some(placeholder),
-            theme.colors.text_muted,
-            max_chars,
-            theme.colors.accent.opacity(0.25),
-        )
-    }
-
+impl RequestPanel {
     /// An edit box bound to `target`, showing `shown` (the text, or its mask).
     /// Caller sets the width. `max_chars` cuts the idle text to fit.
     #[allow(clippy::too_many_arguments)]
@@ -136,7 +111,19 @@ impl<E: WebSocketExecutor> RequestPanel<E> {
                 .left_0()
                 .size_full()
             })
-            .child(self.render_kv_text(shown, placeholder, is_editing, selection, max_chars, cx))
+            .child(text_view(TextView {
+                text: shown,
+                selection: &selection,
+                is_focused: is_editing,
+                font_size: text::BODY,
+                text_color: c.text_primary,
+                placeholder: Some(placeholder),
+                placeholder_color: c.text_muted,
+                max_chars,
+                selection_bg: c.accent.opacity(SELECTION_ALPHA),
+                scroll_x: 0.0,
+                tints: &[],
+            }))
     }
 
     /// A key/value input field `width` wide (the key column).

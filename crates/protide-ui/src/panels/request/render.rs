@@ -7,9 +7,8 @@ use gpui::{
     Context, IntoElement, KeyDownEvent, MouseButton, MouseMoveEvent, ParentElement, Render, Styled,
     Window, deferred, div, prelude::*,
 };
-use protide_core::execution::ws::WebSocketExecutor;
 
-impl<E: WebSocketExecutor> Render for RequestPanel<E> {
+impl Render for RequestPanel {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.skip_blur = false;
         self.apply_pending_editors(window, cx);

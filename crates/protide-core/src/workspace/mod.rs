@@ -18,15 +18,6 @@ pub enum WorkspaceEvent {
     DirDeleted(PathBuf),
 }
 
-/// Scanned collection entry
-#[derive(Debug, Clone)]
-pub struct CollectionEntry {
-    pub path: PathBuf,
-    pub name: String,
-    pub is_dir: bool,
-    pub depth: usize,
-}
-
 /// Every folder under `dir`, so a later removal can still be told apart
 /// from a file's.
 fn collect_dirs(dir: &Path, out: &mut HashSet<PathBuf>) {
@@ -72,22 +63,21 @@ fn map_event(event: Event, dirs: &mut HashSet<PathBuf>) -> Vec<WorkspaceEvent> {
     out
 }
 
-/// Active workspace with optional file watcher
+/// Active workspace and its file watcher
 pub struct Workspace {
-    pub root: PathBuf,
-    _watcher: Option<RecommendedWatcher>,
-    pub rx: Option<Receiver<WorkspaceEvent>>,
+    _watcher: RecommendedWatcher,
+    rx: Receiver<WorkspaceEvent>,
 }
 
 impl Workspace {
     /// Open a workspace at `root`, starting a file watcher.
     pub fn open(root: impl AsRef<Path>) -> Result<Self, String> {
-        let root = root.as_ref().to_path_buf();
+        let root = root.as_ref();
         let (tx, rx) = mpsc::channel::<WorkspaceEvent>();
 
         let watcher_tx = tx.clone();
         let mut dirs = HashSet::new();
-        collect_dirs(&root, &mut dirs);
+        collect_dirs(root, &mut dirs);
         let mut watcher = notify::recommended_watcher(move |result: NotifyResult<Event>| {
             if let Ok(event) = result {
                 for evt in map_event(event, &mut dirs) {
@@ -98,74 +88,18 @@ impl Workspace {
         .map_err(|e| format!("Failed to create file watcher: {}", e))?;
 
         watcher
-            .watch(&root, RecursiveMode::Recursive)
+            .watch(root, RecursiveMode::Recursive)
             .map_err(|e| format!("Failed to watch directory: {}", e))?;
 
         Ok(Self {
-            root,
-            _watcher: Some(watcher),
-            rx: Some(rx),
+            _watcher: watcher,
+            rx,
         })
-    }
-
-    /// Scan the workspace and return a flat list of all entries (sorted: dirs first).
-    pub fn scan(&self) -> Vec<CollectionEntry> {
-        let mut entries = Vec::new();
-        scan_dir(&self.root, 0, &mut entries);
-        entries
     }
 
     /// Poll for pending file system events (non-blocking).
     pub fn poll_events(&self) -> Vec<WorkspaceEvent> {
-        let mut events = Vec::new();
-        if let Some(rx) = &self.rx {
-            while let Ok(evt) = rx.try_recv() {
-                events.push(evt);
-            }
-        }
-        events
-    }
-}
-
-fn scan_dir(dir: &Path, depth: usize, out: &mut Vec<CollectionEntry>) {
-    let Ok(entries) = std::fs::read_dir(dir) else {
-        return;
-    };
-
-    let mut children: Vec<_> = entries.filter_map(|e| e.ok()).collect();
-    children.sort_by(|a, b| {
-        let a_dir = a.path().is_dir();
-        let b_dir = b.path().is_dir();
-        match (a_dir, b_dir) {
-            (true, false) => std::cmp::Ordering::Less,
-            (false, true) => std::cmp::Ordering::Greater,
-            _ => a.file_name().cmp(&b.file_name()),
-        }
-    });
-
-    for entry in children {
-        let path = entry.path();
-        let name = entry.file_name().to_string_lossy().to_string();
-        if name.starts_with('.') {
-            continue;
-        }
-
-        if path.is_dir() {
-            out.push(CollectionEntry {
-                path: path.clone(),
-                name,
-                is_dir: true,
-                depth,
-            });
-            scan_dir(&path, depth + 1, out);
-        } else if path.extension().and_then(|e| e.to_str()) == Some("http") {
-            out.push(CollectionEntry {
-                path,
-                name,
-                is_dir: false,
-                depth,
-            });
-        }
+        self.rx.try_iter().collect()
     }
 }
 
@@ -272,22 +206,6 @@ pub fn synced_file_path(root: &Path, relative: &str) -> Option<PathBuf> {
 mod tests {
     use super::*;
     use crate::test_support::TempDir;
-
-    #[test]
-    fn test_scan_empty_dir() {
-        let tmp = TempDir::new("protide_workspace_test");
-        let ws = Workspace {
-            root: tmp.path().to_path_buf(),
-            _watcher: None,
-            rx: None,
-        };
-        let entries = ws.scan();
-        assert!(
-            entries
-                .iter()
-                .all(|e| e.path.extension().map(|x| x == "http").unwrap_or(true))
-        );
-    }
 
     /// FIXED: a removed path was asked `is_dir()` after it was gone, so a
     /// deleted folder always came through as `FileDeleted`.

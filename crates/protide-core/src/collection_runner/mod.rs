@@ -164,6 +164,7 @@ pub fn run_collection(config: RunConfig, tx: Sender<RunProgress>) {
 mod tests {
     use super::build::substitute;
     use super::*;
+    use crate::execution::test_server::{TestServer, json_response};
     use crate::test_support::TempDir;
 
     #[test]
@@ -244,6 +245,23 @@ mod tests {
                 _ => None,
             })
             .collect()
+    }
+
+    #[test]
+    fn a_value_set_by_one_request_reaches_the_next() {
+        let server = TestServer::spawn(vec![
+            json_response(r#"{"token":"abc"}"#),
+            json_response("{}"),
+        ]);
+        let tmp = TempDir::new("protide_runner_carry");
+        tmp.write("a.http", b"# @set tok = $.token\nGET {{base}}/login\n");
+        tmp.write("b.http", b"GET {{base}}/x/{{tok}}\n");
+        let mut config = config(tmp.path(), TrustStore::default());
+        config.env_vars = HashMap::from([("base".to_string(), server.url(""))]);
+        let (tx, _rx) = async_channel::unbounded();
+        run_collection(config, tx);
+        let targets: Vec<String> = server.requests().into_iter().map(|r| r.target).collect();
+        assert_eq!(targets, ["/login", "/x/abc"]);
     }
 
     /// REGRESSION: the runner only learned of a request when it started,

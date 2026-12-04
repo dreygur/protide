@@ -14,7 +14,44 @@ use std::path::Path;
 pub enum ExportFormat {
     Markdown,
     Html,
-    OpenApi,
+}
+
+/// What a body looks like from its first character, when no header says.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum BodyKind {
+    Json,
+    Xml,
+    Text,
+}
+
+impl BodyKind {
+    fn of(body: &str) -> Self {
+        let trimmed = body.trim_start();
+        if trimmed.starts_with('{') || trimmed.starts_with('[') {
+            Self::Json
+        } else if trimmed.starts_with('<') {
+            Self::Xml
+        } else {
+            Self::Text
+        }
+    }
+
+    /// The language tag for a fenced code block.
+    fn fence_lang(self) -> &'static str {
+        match self {
+            Self::Json => "json",
+            Self::Xml => "xml",
+            Self::Text => "text",
+        }
+    }
+
+    fn content_type(self) -> &'static str {
+        match self {
+            Self::Json => "application/json",
+            Self::Xml => "application/xml",
+            Self::Text => "text/plain",
+        }
+    }
 }
 
 /// Export a collection directory to the given format.
@@ -26,7 +63,6 @@ pub fn export_collection(root: &Path, format: ExportFormat) -> Result<String, St
             let md = export_collection_markdown(root)?;
             Ok(markdown_to_html(&md))
         }
-        ExportFormat::OpenApi => export_openapi(root),
     }
 }
 

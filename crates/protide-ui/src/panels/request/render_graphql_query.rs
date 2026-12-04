@@ -9,7 +9,6 @@ use gpui::{
 use super::super::request_types::EditTarget;
 use super::RequestPanel;
 use crate::theme::{self, text};
-use protide_core::execution::ws::WebSocketExecutor;
 
 /// The 32px head of a pane: `title` in 600 and a muted `hint` after it.
 pub(super) fn pane_head(title: &'static str, hint: &'static str, cx: &impl AppContext) -> Div {
@@ -50,7 +49,7 @@ fn editor_pane(editor: &gpui::Entity<gpui_component::input::InputState>) -> Div 
         .child(code_editor(editor))
 }
 
-impl<E: WebSocketExecutor> RequestPanel<E> {
+impl RequestPanel {
     pub(super) fn render_graphql_query_tab(&mut self, cx: &mut Context<Self>) -> gpui::AnyElement {
         let c = theme::current(cx).colors;
 

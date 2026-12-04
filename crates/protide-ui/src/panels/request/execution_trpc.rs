@@ -1,7 +1,7 @@
 use super::super::request_types::PendingEditor;
-use super::super::request_utils::status_text;
 use super::*;
 use gpui::Context;
+use protide_core::execution::status_text;
 use std::time::Duration;
 
 /// Status shown when the call itself failed, so no server status exists.
@@ -10,7 +10,7 @@ const JSON_HEADER: (&str, &str) = ("content-type", "application/json");
 
 type TrpcResult = Result<(String, Duration, u16), String>;
 
-impl<E: WebSocketExecutor> RequestPanel<E> {
+impl RequestPanel {
     /// Show `result` in the playground's Response pane and the response
     /// panel, so Send and Run never leave one of them stale.
     pub(super) fn apply_trpc_result(&mut self, result: TrpcResult, cx: &mut Context<Self>) {
@@ -69,17 +69,7 @@ impl<E: WebSocketExecutor> RequestPanel<E> {
         self.response_panel
             .update(cx, |panel, cx| panel.set_loading(cx));
 
-        let env_state = self
-            .explorer_panel
-            .as_ref()
-            .map(|p| p.read(cx).env_state().clone());
-        let substitute = move |s: &str| -> String {
-            if let Some(ref env) = env_state {
-                env.substitute(s)
-            } else {
-                s.to_string()
-            }
-        };
+        let substitute = self.substituter(cx);
         let url = substitute(&self.url);
         // The call URL is `{url}/{procedure}`, so the API key query rides on
         // the procedure; the input query is appended after it.

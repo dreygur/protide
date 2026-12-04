@@ -5,9 +5,8 @@ use gpui::Context;
 use super::super::request_types::{RequestMode, SioConnectionState, WsConnectionState};
 use super::RequestPanel;
 use super::script_trust::PRE_SCRIPT;
-use protide_core::execution::ws::WebSocketExecutor;
 
-impl<E: WebSocketExecutor> RequestPanel<E> {
+impl RequestPanel {
     /// Sends in the current mode. A WebSocket or Socket.IO connection is
     /// opened when down and sends the composed message once live, so the
     /// shortcut never drops a session the way the button's disconnect does.

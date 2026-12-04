@@ -13,10 +13,9 @@ use super::RequestPanel;
 use super::render_kv_input::BoxFrame;
 use crate::components::code_editor;
 use crate::components::icons::{ICON_SEARCH, ICON_SM, icon};
-use crate::components::ui_kit::{ButtonKind, KbdStyle, button, kbd, resize_handle, tooltip_text};
-use crate::main_window::shortcuts::{SEND_KEYS, shortcut_label};
+use crate::components::ui_kit::{ButtonKind, KbdStyle, button, kbd, resize_handle, tooltip_keys};
+use crate::main_window::shortcuts::SEND_KEYS;
 use crate::theme::{self, sizes, space, text};
-use protide_core::execution::ws::WebSocketExecutor;
 
 /// Heights a compose area can be dragged to.
 const MAX_COMPOSE_H: f32 = 500.0;
@@ -111,12 +110,12 @@ pub(super) fn send_button(
         .when(!enabled, |el| {
             el.border_color(theme::current(cx).colors.bg_elevated)
         })
-        .tooltip(tooltip_text(shortcut_label(SEND_KEYS)))
+        .tooltip(tooltip_keys(label, SEND_KEYS))
         .child(label)
         .child(kbd(SEND_KEYS, keys, cx))
 }
 
-impl<E: WebSocketExecutor> RequestPanel<E> {
+impl RequestPanel {
     /// The filter row over a message log, a search icon leading its text.
     pub(super) fn render_log_filter(
         &mut self,

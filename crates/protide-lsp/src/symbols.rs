@@ -1,3 +1,5 @@
+use crate::diagnostics::line_range;
+use http_parser::set_variable;
 use std::collections::HashMap;
 use tower_lsp::lsp_types::*;
 
@@ -89,23 +91,13 @@ pub fn document_symbols(content: &str) -> Option<DocumentSymbolResponse> {
     let symbols = requests
         .iter()
         .map(|req| {
-            let name = req
-                .meta
-                .name
-                .clone()
-                .unwrap_or_else(|| format!("{} {}", req.method.as_str(), req.url));
+            let name = req.label();
             let line = lsp_line(req);
-            let range = Range {
-                start: Position { line, character: 0 },
-                end: Position {
-                    line,
-                    character: u32::MAX,
-                },
-            };
+            let range = line_range(line);
             #[allow(deprecated)]
             DocumentSymbol {
                 name,
-                detail: Some(format!("{} {}", req.method.as_str(), req.url)),
+                detail: Some(req.summary()),
                 kind: SymbolKind::FUNCTION,
                 range,
                 selection_range: range,
@@ -217,41 +209,18 @@ fn goto_named_request(content: &str, uri: &Url, name: &str) -> Option<GotoDefini
     let line = lsp_line(target);
     Some(GotoDefinitionResponse::Scalar(Location {
         uri: uri.clone(),
-        range: Range {
-            start: Position { line, character: 0 },
-            end: Position {
-                line,
-                character: u32::MAX,
-            },
-        },
+        range: line_range(line),
     }))
 }
 
 fn goto_variable(content: &str, uri: &Url, var_name: &str) -> Option<GotoDefinitionResponse> {
-    let line_num = content.lines().enumerate().find_map(|(i, line)| {
-        let rest = line.trim_start().strip_prefix("# @set")?;
-        let rest = rest.trim_start();
-        let name_end = rest
-            .find(|c: char| c.is_whitespace() || c == '=')
-            .unwrap_or(rest.len());
-        if &rest[..name_end] == var_name {
-            Some(i as u32)
-        } else {
-            None
-        }
-    })?;
+    let line_num = content
+        .lines()
+        .position(|line| set_variable(line).is_some_and(|(name, _)| name == var_name))?
+        as u32;
     Some(GotoDefinitionResponse::Scalar(Location {
         uri: uri.clone(),
-        range: Range {
-            start: Position {
-                line: line_num,
-                character: 0,
-            },
-            end: Position {
-                line: line_num,
-                character: u32::MAX,
-            },
-        },
+        range: line_range(line_num),
     }))
 }
 

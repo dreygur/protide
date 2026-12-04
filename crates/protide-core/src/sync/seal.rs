@@ -27,27 +27,34 @@ fn data_cipher(secret: &GroupSecret) -> ChaCha20Poly1305 {
     ChaCha20Poly1305::new(Key::from_slice(&key))
 }
 
-/// Seal `entry` as nonce || ciphertext, binding `aad` as associated data so
-/// a seal never opens in any other context.
-pub(super) fn seal_entry(secret: &GroupSecret, aad: &str, entry: &CrdtEntry) -> Option<Vec<u8>> {
-    let msg = serde_json::to_vec(entry).ok()?;
+/// Seal `msg` under `cipher` as nonce || ciphertext with a random nonce,
+/// binding `aad` as associated data so a seal never opens in any other
+/// context.
+pub(super) fn seal_bytes(cipher: &ChaCha20Poly1305, aad: &[u8], msg: &[u8]) -> Option<Vec<u8>> {
     let nonce = ChaCha20Poly1305::generate_nonce(&mut OsRng);
-    let aad = aad.as_bytes();
-    let sealed = data_cipher(secret)
-        .encrypt(&nonce, Payload { msg: &msg, aad })
-        .ok()?;
+    let sealed = cipher.encrypt(&nonce, Payload { msg, aad }).ok()?;
     let mut data = nonce.to_vec();
     data.extend_from_slice(&sealed);
     Some(data)
 }
 
+/// Open what `seal_bytes` sealed for `aad` under `cipher`, or `None` when
+/// it was sealed under another key or context, altered, or truncated.
+pub(super) fn open_bytes(cipher: &ChaCha20Poly1305, aad: &[u8], data: &[u8]) -> Option<Vec<u8>> {
+    let (nonce, sealed) = data.split_at_checked(NONCE_LEN)?;
+    let payload = Payload { msg: sealed, aad };
+    cipher.decrypt(Nonce::from_slice(nonce), payload).ok()
+}
+
+/// Seal `entry` for `aad` under the key of `secret`.
+pub(super) fn seal_entry(secret: &GroupSecret, aad: &str, entry: &CrdtEntry) -> Option<Vec<u8>> {
+    let msg = serde_json::to_vec(entry).ok()?;
+    seal_bytes(&data_cipher(secret), aad.as_bytes(), &msg)
+}
+
 /// Open an entry sealed for `aad` under the key of `secret`, or `None`
 /// when it was sealed under another key or context, altered, or malformed.
 pub(super) fn open_entry(secret: &GroupSecret, aad: &str, data: &[u8]) -> Option<CrdtEntry> {
-    let (nonce, sealed) = data.split_at_checked(NONCE_LEN)?;
-    let aad = aad.as_bytes();
-    let msg = data_cipher(secret)
-        .decrypt(Nonce::from_slice(nonce), Payload { msg: sealed, aad })
-        .ok()?;
+    let msg = open_bytes(&data_cipher(secret), aad.as_bytes(), data)?;
     serde_json::from_slice(&msg).ok()
 }

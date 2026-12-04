@@ -453,7 +453,10 @@ fn error_line_numbers_survive_multibyte_and_crlf() {
 fn the_lexer_tags_every_token_with_its_source_line() {
     let content =
         "### 見出し\r\n# @name テスト\r\n\r\nGET https://api.test/🚀\r\nX-Ünïcödé: ☕\r\n";
-    let spans: Vec<_> = Lexer::new(content).collect();
+    let mut lexer = Lexer::new(content);
+    let spans: Vec<_> = std::iter::from_fn(|| Some(lexer.next_token()))
+        .take_while(|s| s.token != Token::Eof)
+        .collect();
     assert_eq!(
         spans.iter().map(|s| s.line).collect::<Vec<_>>(),
         vec![1, 2, 3, 4, 4, 5],
@@ -462,19 +465,6 @@ fn the_lexer_tags_every_token_with_its_source_line() {
     assert!(matches!(&spans[4].token, Token::Url(u) if u == "https://api.test/🚀"));
     assert!(matches!(&spans[5].token, Token::Header(k, v) if k == "X-Ünïcödé" && v == "☕"));
 }
-
-#[test]
-fn peeking_never_consumes_a_token() {
-    let mut lexer = Lexer::new("GET https://api.test/x\nAccept: */*\n");
-    let peeked = lexer.peek();
-    assert_eq!(peeked, lexer.peek(), "peek must be idempotent");
-    assert_eq!(peeked, lexer.next_token(), "peek must match the next read");
-    assert_eq!(Lexer::new("").peek().token, Token::Eof);
-}
-
-// ---------------------------------------------------------------------------
-// Ambiguity: `#` comment vs `# @annotation` vs `###` separator vs disabled header
-// ---------------------------------------------------------------------------
 
 #[test]
 fn a_hash_count_of_three_or_more_is_always_a_separator() {
@@ -820,13 +810,7 @@ fn error_lines_never_underflow() {
         "\u{feff}GET",
     ] {
         if let Err(e) = parse(input) {
-            let line = match e {
-                ParseError::UnexpectedToken { line, .. }
-                | ParseError::InvalidMethod { line, .. }
-                | ParseError::MissingUrl { line }
-                | ParseError::InvalidUrl { line, .. }
-                | ParseError::InvalidProtocol { line, .. } => line,
-            };
+            let line = e.line();
             assert!(line >= 1, "{input:?} reported line {line}");
         }
     }

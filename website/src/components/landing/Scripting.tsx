@@ -1,4 +1,4 @@
-import { ArrowList, SectionHeader } from "./shared";
+import { animDelay, ArrowList, SectionHeader } from "./shared";
 import ScriptingMockup from "./mockups/ScriptingMockup";
 
 const POINTS = [
@@ -42,7 +42,7 @@ export default function Scripting() {
             </div>
           </div>
 
-          <div data-animate style={{ "--anim-delay": "150ms" } as React.CSSProperties}>
+          <div data-animate style={animDelay(150)}>
             <ScriptingMockup />
           </div>
         </div>

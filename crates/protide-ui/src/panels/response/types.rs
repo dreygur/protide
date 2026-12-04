@@ -28,6 +28,39 @@ pub enum ResponseEvent {
     ToggleCollapse,
 }
 
+/// The panel's tabs, in strip order.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Tab {
+    #[default]
+    Body,
+    Headers,
+    Cookies,
+    Tests,
+    Extract,
+}
+
+impl Tab {
+    /// Every tab, in strip order.
+    pub const ALL: [Tab; 5] = [
+        Tab::Body,
+        Tab::Headers,
+        Tab::Cookies,
+        Tab::Tests,
+        Tab::Extract,
+    ];
+
+    /// The tab's label in the strip.
+    pub fn label(self) -> &'static str {
+        match self {
+            Tab::Body => "Body",
+            Tab::Headers => "Headers",
+            Tab::Cookies => "Cookies",
+            Tab::Tests => "Tests",
+            Tab::Extract => "Extract",
+        }
+    }
+}
+
 /// Response data from an HTTP request
 #[derive(Clone, Default)]
 pub struct ResponseData {
@@ -37,16 +70,6 @@ pub struct ResponseData {
     pub body: String,
     pub time: Duration,
     pub size: usize,
-}
-
-impl ResponseData {
-    pub fn is_success(&self) -> bool {
-        (200..300).contains(&self.status)
-    }
-
-    pub fn is_error(&self) -> bool {
-        self.status >= 400
-    }
 }
 
 /// Parsed cookie from Set-Cookie header

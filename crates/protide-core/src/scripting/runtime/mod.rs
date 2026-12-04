@@ -52,16 +52,17 @@ pub struct JsRuntime {
 }
 
 impl JsRuntime {
-    pub fn new() -> Result<Self, ScriptError> {
-        Ok(Self {
+    /// A runtime with the default deadline.
+    pub fn new() -> Self {
+        Self {
             timeout_ms: DEFAULT_SCRIPT_TIMEOUT_MS,
-        })
+        }
     }
 
     /// Construct with a custom deadline - intended for tests only.
     #[cfg(test)]
-    pub fn with_timeout_ms(timeout_ms: u64) -> Result<Self, ScriptError> {
-        Ok(Self { timeout_ms })
+    pub fn with_timeout_ms(timeout_ms: u64) -> Self {
+        Self { timeout_ms }
     }
 
     /// Execute a script with the given context.

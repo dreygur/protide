@@ -1,6 +1,6 @@
 import type { IconProps } from "./icons";
 import { Copy, EyeOff, HardDrive, Replace } from "./icons";
-import { SectionHeader } from "./shared";
+import { animDelay, SectionHeader } from "./shared";
 import CollabMockup from "./mockups/CollabMockup";
 
 const ITEMS: {
@@ -44,7 +44,7 @@ export default function Collaboration() {
             <CollabMockup />
           </div>
 
-          <div data-animate style={{ "--anim-delay": "150ms" } as React.CSSProperties}>
+          <div data-animate style={animDelay(150)}>
             <SectionHeader
               title="Team sync without a server"
               subtitle="Share a pairing code, connect instantly. No accounts, no cloud, no internet required."

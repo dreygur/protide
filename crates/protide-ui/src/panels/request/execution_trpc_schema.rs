@@ -1,8 +1,22 @@
 use super::super::request_types::{PendingEditor, TrpcPlaygroundProc, TrpcProcKind};
 use super::*;
 use gpui::Context;
+use protide_core::protocols::trpc::{TrpcSchemaProc, fetch_trpc_schema_raw, parse_trpc_schema};
 
-impl<E: WebSocketExecutor> RequestPanel<E> {
+/// A schema procedure as the playground lists it.
+fn playground_proc(proc: TrpcSchemaProc) -> TrpcPlaygroundProc {
+    let kind = if proc.is_mutation {
+        TrpcProcKind::Mutation
+    } else {
+        TrpcProcKind::Query
+    };
+    TrpcPlaygroundProc {
+        kind,
+        name: proc.name,
+    }
+}
+
+impl RequestPanel {
     pub(super) fn import_trpc_from_file(&mut self, cx: &mut Context<Self>) {
         file_dialog::prompt(
             cx,
@@ -20,27 +34,10 @@ impl<E: WebSocketExecutor> RequestPanel<E> {
                 last_paths::save_last_dir("trpc_schema", &path);
                 match std::fs::read_to_string(&path)
                     .map_err(|e| e.to_string())
-                    .and_then(|s| protide_core::protocols::trpc::parse_trpc_schema(&s))
+                    .and_then(|s| parse_trpc_schema(&s))
                 {
                     Ok(procs) => {
-                        for p in procs {
-                            let proc = TrpcPlaygroundProc {
-                                kind: if p.is_mutation {
-                                    TrpcProcKind::Mutation
-                                } else {
-                                    TrpcProcKind::Query
-                                },
-                                name: p.name,
-                            };
-                            match this
-                                .trpc_pg_procedures
-                                .iter_mut()
-                                .find(|existing| existing.name == proc.name)
-                            {
-                                Some(existing) => *existing = proc,
-                                None => this.trpc_pg_procedures.push(proc),
-                            }
-                        }
+                        this.merge_trpc_procs(procs);
                         this.trpc_pg_schema_error = None;
                     }
                     Err(e) => {
@@ -62,52 +59,46 @@ impl<E: WebSocketExecutor> RequestPanel<E> {
         if url.is_empty() {
             return;
         }
+        let fetch = move || fetch_trpc_schema_raw(&url, &[]);
+        self.load_trpc_schema(fetch, Self::apply_url_import, cx);
+    }
+
+    /// Fetch the schema from the request's own URL, with its headers and
+    /// auth, and replace the procedure list with it.
+    pub(super) fn fetch_trpc_schema(&mut self, cx: &mut Context<Self>) {
+        let substitute = self.substituter(cx);
+        let url = self.with_auth_query(substitute(&self.url), &substitute);
+        let headers = self.wire_headers(&substitute);
+        let fetch = move || fetch_trpc_schema_raw(&url, &headers);
+        self.load_trpc_schema(fetch, Self::replace_trpc_procs, cx);
+    }
+
+    /// Run `fetch` off the UI thread, parse what it returns as a schema and
+    /// hand the procedures to `apply`; an error shows under the playground.
+    fn load_trpc_schema(
+        &mut self,
+        fetch: impl FnOnce() -> Result<String, String> + Send + 'static,
+        apply: fn(&mut Self, Vec<TrpcSchemaProc>),
+        cx: &mut Context<Self>,
+    ) {
         self.trpc_pg_schema_loading = true;
         self.trpc_pg_schema_error = None;
         cx.notify();
-
         cx.spawn(
             async move |this: gpui::WeakEntity<Self>, cx: &mut gpui::AsyncApp| {
-                let result = run_blocking(cx, move || {
-                    let raw = protide_core::protocols::trpc::fetch_trpc_schema_raw(&url, &[])?;
-                    protide_core::protocols::trpc::parse_trpc_schema(&raw)
-                })
-                .await
-                .unwrap_or_else(|_| Err("URL import thread panicked".to_string()));
-
+                let result =
+                    run_blocking(cx, move || fetch().and_then(|raw| parse_trpc_schema(&raw)))
+                        .await
+                        .unwrap_or_else(|_| Err("tRPC schema thread panicked".to_string()));
                 cx.update(|cx| {
                     let _ = this.update(cx, |panel, cx| {
                         panel.trpc_pg_schema_loading = false;
                         match result {
                             Ok(procs) => {
-                                for p in procs {
-                                    let proc = TrpcPlaygroundProc {
-                                        kind: if p.is_mutation {
-                                            TrpcProcKind::Mutation
-                                        } else {
-                                            TrpcProcKind::Query
-                                        },
-                                        name: p.name,
-                                    };
-                                    match panel
-                                        .trpc_pg_procedures
-                                        .iter_mut()
-                                        .find(|existing| existing.name == proc.name)
-                                    {
-                                        Some(existing) => *existing = proc,
-                                        None => panel.trpc_pg_procedures.push(proc),
-                                    }
-                                }
-                                panel.trpc_pg_show_import_url = false;
+                                apply(panel, procs);
                                 panel.trpc_pg_schema_error = None;
-                                panel.queue_editor(
-                                    PendingEditor::TrpcPgImportUrlInput,
-                                    String::new(),
-                                );
                             }
-                            Err(e) => {
-                                panel.trpc_pg_schema_error = Some(e);
-                            }
+                            Err(e) => panel.trpc_pg_schema_error = Some(e),
                         }
                         cx.notify();
                     });
@@ -117,59 +108,28 @@ impl<E: WebSocketExecutor> RequestPanel<E> {
         .detach();
     }
 
-    pub(super) fn fetch_trpc_schema(&mut self, cx: &mut Context<Self>) {
-        self.trpc_pg_schema_loading = true;
-        self.trpc_pg_schema_error = None;
-        cx.notify();
+    /// Add `procs` to the list; one with a name already listed replaces it.
+    fn merge_trpc_procs(&mut self, procs: Vec<TrpcSchemaProc>) {
+        for proc in procs.into_iter().map(playground_proc) {
+            let listed = self
+                .trpc_pg_procedures
+                .iter_mut()
+                .find(|existing| existing.name == proc.name);
+            match listed {
+                Some(existing) => *existing = proc,
+                None => self.trpc_pg_procedures.push(proc),
+            }
+        }
+    }
 
-        let env_state = self
-            .explorer_panel
-            .as_ref()
-            .map(|p| p.read(cx).env_state().clone());
-        let substitute = |s: &str| {
-            env_state
-                .as_ref()
-                .map_or_else(|| s.to_string(), |env| env.substitute(s))
-        };
-        let url = self.with_auth_query(substitute(&self.url), &substitute);
-        let headers = self.wire_headers(&substitute);
+    fn replace_trpc_procs(&mut self, procs: Vec<TrpcSchemaProc>) {
+        self.trpc_pg_procedures = procs.into_iter().map(playground_proc).collect();
+    }
 
-        cx.spawn(
-            async move |this: gpui::WeakEntity<Self>, cx: &mut gpui::AsyncApp| {
-                let result = run_blocking(cx, move || {
-                    let raw = protide_core::protocols::trpc::fetch_trpc_schema_raw(&url, &headers);
-                    raw.and_then(|json| protide_core::protocols::trpc::parse_trpc_schema(&json))
-                })
-                .await
-                .unwrap_or_else(|_| Err("tRPC thread panicked".to_string()));
-
-                cx.update(|cx| {
-                    let _ = this.update(cx, |panel, cx| {
-                        panel.trpc_pg_schema_loading = false;
-                        match result {
-                            Ok(procs) => {
-                                panel.trpc_pg_procedures = procs
-                                    .into_iter()
-                                    .map(|p| TrpcPlaygroundProc {
-                                        kind: if p.is_mutation {
-                                            TrpcProcKind::Mutation
-                                        } else {
-                                            TrpcProcKind::Query
-                                        },
-                                        name: p.name,
-                                    })
-                                    .collect();
-                                panel.trpc_pg_schema_error = None;
-                            }
-                            Err(e) => {
-                                panel.trpc_pg_schema_error = Some(e);
-                            }
-                        }
-                        cx.notify();
-                    });
-                });
-            },
-        )
-        .detach();
+    /// A URL import merges, then closes the URL field and clears it.
+    fn apply_url_import(&mut self, procs: Vec<TrpcSchemaProc>) {
+        self.merge_trpc_procs(procs);
+        self.trpc_pg_show_import_url = false;
+        self.queue_editor(PendingEditor::TrpcPgImportUrlInput, String::new());
     }
 }

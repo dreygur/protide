@@ -1,6 +1,6 @@
 #![cfg(feature = "p2p-sync")]
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::time::Duration;
 
@@ -15,12 +15,9 @@ use super::mdns_peers::MdnsPeers;
 pub use super::p2p_swarm::PakeMsgPayload;
 use super::p2p_swarm::{build_swarm, handle_swarm_event, publish, report, switch_own_pake_topic};
 use super::p2p_topic::pake_topic;
-use super::types::NodeId;
-
-// ── Command channel ───────────────────────────────────────────────────────────
 
 /// Commands from the SyncEngine to the libp2p event loop.
-pub enum SwarmCmd {
+enum SwarmCmd {
     /// Publish bytes on a given gossipsub topic
     Publish(String, Vec<u8>),
     /// Publish bytes on the PAKE topic of a pairing code. The topic is
@@ -35,8 +32,6 @@ pub enum SwarmCmd {
     /// the command queue so it is never reordered across `SetSyncTopic`.
     PublishSync(Vec<u8>),
 }
-
-// ── Events ────────────────────────────────────────────────────────────────────
 
 /// Events from the P2P backend
 #[derive(Debug, Clone)]
@@ -67,15 +62,9 @@ pub enum P2PEvent {
     },
 }
 
-// ── P2PSync ───────────────────────────────────────────────────────────────────
-
 /// Libp2p-based P2P sync backend.
 pub struct P2PSync {
-    peer_id: PeerId,
-    _node_id: NodeId,
-    _event_tx: Sender<P2PEvent>,
     event_rx: Receiver<P2PEvent>,
-    known_peers: HashSet<PeerId>,
     /// Command channel for subscribe/publish operations on dynamic topics
     cmd_tx: Sender<SwarmCmd>,
 }
@@ -84,7 +73,6 @@ impl P2PSync {
     /// Create and start a new P2P sync node. CRDT entries travel on
     /// `sync_topic`; handshakes for `pairing_code` arrive on its PAKE topic.
     pub fn start(
-        node_id: NodeId,
         listen_port: Option<u16>,
         pairing_code: &str,
         sync_topic: String,
@@ -92,9 +80,8 @@ impl P2PSync {
         let (event_tx, event_rx) = mpsc::channel::<P2PEvent>();
         let (cmd_tx, cmd_rx) = mpsc::channel::<SwarmCmd>();
 
-        // Generate keypair here so peer_id is known before the swarm thread starts.
-        // Using with_existing_identity fixes the prior bug where self.peer_id came from
-        // a different keypair than the one actually used by the swarm.
+        // The keypair is made here so the PeerId logged below is the one
+        // the swarm runs with.
         let keypair = identity::Keypair::generate_ed25519();
         let peer_id = PeerId::from(keypair.public());
 
@@ -105,7 +92,7 @@ impl P2PSync {
         );
 
         let pairing_code_owned = pairing_code.to_string();
-        let event_tx_thread = event_tx.clone();
+        let event_tx_thread = event_tx;
 
         // Spawn a dedicated OS thread with its own current_thread Tokio runtime.
         // GPUI's main thread has no Tokio reactor, so tokio::spawn() panics there.
@@ -253,14 +240,7 @@ impl P2PSync {
             })
             .map_err(|e| format!("Failed to spawn P2P thread: {}", e))?;
 
-        Ok(Self {
-            peer_id,
-            _node_id: node_id,
-            _event_tx: event_tx,
-            event_rx,
-            known_peers: HashSet::new(),
-            cmd_tx,
-        })
+        Ok(Self { event_rx, cmd_tx })
     }
 
     /// Publish a sealed CRDT entry on the current sync topic. Callers seal
@@ -295,19 +275,7 @@ impl P2PSync {
 
     /// Poll for P2P events (non-blocking).
     pub fn poll_events(&self) -> Vec<P2PEvent> {
-        let mut events = Vec::new();
-        while let Ok(evt) = self.event_rx.try_recv() {
-            events.push(evt);
-        }
-        events
-    }
-
-    pub fn peer_id(&self) -> &PeerId {
-        &self.peer_id
-    }
-
-    pub fn known_peers(&self) -> &HashSet<PeerId> {
-        &self.known_peers
+        self.event_rx.try_iter().collect()
     }
 }
 
@@ -323,7 +291,7 @@ mod tests {
     fn a_swarm_that_cannot_listen_reports_an_error() {
         let taken = TcpListener::bind("0.0.0.0:0").unwrap();
         let port = taken.local_addr().unwrap().port();
-        let p2p = P2PSync::start(NodeId::new(), Some(port), "", "t".into()).unwrap();
+        let p2p = P2PSync::start(Some(port), "", "t".into()).unwrap();
         let deadline = Instant::now() + Duration::from_secs(10);
         while Instant::now() < deadline {
             let events = p2p.poll_events();

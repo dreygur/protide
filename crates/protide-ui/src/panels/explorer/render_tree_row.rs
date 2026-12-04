@@ -36,7 +36,6 @@ impl ExplorerPanel {
         let c = &theme.colors;
         let path = item.path.clone();
         let path_for_right_click = item.path.clone();
-        let path_for_select = item.path.clone();
         let path_for_action = item.path.clone();
         let is_folder = item.is_folder;
         let is_expandable = item.is_expandable();
@@ -65,7 +64,7 @@ impl ExplorerPanel {
         .selected(is_selected)
         .on_click(cx.listener(move |this, _, _, cx| {
             if is_expandable {
-                this.selected_item = Some(path_for_select.clone());
+                this.selected_item = Some(path.clone());
                 this.selected_request = request_index;
                 this.toggle_collection_folder(path.clone(), cx);
             } else {

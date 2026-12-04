@@ -4,6 +4,11 @@
 
 use std::path::PathBuf;
 
+pub use super::request_mode::RequestMode;
+
+/// The header naming the body's media type.
+pub const CONTENT_TYPE: &str = "Content-Type";
+
 /// What the request panel tells its subscribers.
 #[derive(Clone, Debug)]
 pub enum RequestEvent {
@@ -18,12 +23,29 @@ pub enum RequestEvent {
     },
 }
 
-/// Key-value pair for headers, params, etc.
+/// Key value pair for headers, params, etc.
 #[derive(Clone, Default)]
 pub struct KeyValuePair {
     pub key: String,
     pub value: String,
     pub enabled: bool,
+}
+
+impl KeyValuePair {
+    /// Whether the row goes on the wire: switched on and named.
+    pub fn is_sent(&self) -> bool {
+        self.enabled && !self.key.is_empty()
+    }
+
+    /// Whether the row holds no text at all.
+    pub fn is_blank(&self) -> bool {
+        self.key.is_empty() && self.value.is_empty()
+    }
+
+    /// Whether the row's key is `name`; header names ignore ASCII case.
+    pub fn has_key(&self, name: &str) -> bool {
+        self.key.eq_ignore_ascii_case(name)
+    }
 }
 
 /// Identifies which request-panel editor a deferred content update targets.
@@ -63,6 +85,13 @@ pub struct FormField {
     pub field_type: FormFieldType,
     pub file_path: Option<PathBuf>, // Path to file when field_type is File
     pub enabled: bool,
+}
+
+impl FormField {
+    /// Whether the row goes on the wire: switched on and named.
+    pub fn is_sent(&self) -> bool {
+        self.enabled && !self.key.is_empty()
+    }
 }
 
 /// Target for text editing
@@ -136,17 +165,19 @@ impl HttpMethod {
         }
     }
 
+    /// The method spelled `s` in any case; one not in `all()` is `Custom`.
     pub fn from_str(s: &str) -> Option<Self> {
-        let upper = s.to_uppercase();
-        match upper.as_str() {
-            "GET" => Some(HttpMethod::Get),
-            "POST" => Some(HttpMethod::Post),
-            "PUT" => Some(HttpMethod::Put),
-            "PATCH" => Some(HttpMethod::Patch),
-            "DELETE" => Some(HttpMethod::Delete),
-            "" => None,
-            _ => Some(HttpMethod::Custom(upper)),
+        if s.is_empty() {
+            return None;
         }
+        let known = Self::all()
+            .iter()
+            .find(|m| m.as_str().eq_ignore_ascii_case(s));
+        Some(
+            known
+                .cloned()
+                .unwrap_or_else(|| HttpMethod::Custom(s.to_uppercase())),
+        )
     }
 
     pub fn all() -> &'static [HttpMethod] {
@@ -181,36 +212,6 @@ impl BodyType {
             BodyType::Form => Some("application/x-www-form-urlencoded"),
             BodyType::Raw => Some("text/plain"),
             BodyType::Binary => None,
-        }
-    }
-}
-
-/// Request mode
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub enum RequestMode {
-    #[default]
-    Http,
-    GraphQL,
-    WebSocket,
-    Grpc,
-    Trpc,
-    SocketIo,
-}
-
-impl RequestMode {
-    /// Tabs this mode shows, in order. The single source of truth for how many
-    /// tabs exist - the tab bar renders these and `active_tab` is only valid as
-    /// an index into them.
-    pub fn tab_labels(self) -> &'static [&'static str] {
-        match self {
-            RequestMode::GraphQL => &["Query", "Variables", "Headers", "Auth", "Schema"],
-            RequestMode::WebSocket => &["Messages", "Headers"],
-            RequestMode::SocketIo => &["Events", "Headers", "Auth"],
-            RequestMode::Grpc => &["Message", "Metadata", "Proto"],
-            RequestMode::Trpc => &["Playground", "Headers", "Auth"],
-            RequestMode::Http => &[
-                "Params", "Headers", "Body", "Auth", "Scripts", "Data", "Settings",
-            ],
         }
     }
 }

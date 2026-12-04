@@ -1,6 +1,6 @@
 //! Go code generation (using net/http)
 
-use super::CodegenRequest;
+use super::{CodegenRequest, escape_literal};
 
 /// Generate Go code using net/http
 pub fn generate_go(request: &CodegenRequest) -> String {
@@ -13,11 +13,7 @@ pub fn generate_go(request: &CodegenRequest) -> String {
         "    \"net/http\"".to_string(),
     ];
 
-    let has_body = request
-        .body
-        .as_ref()
-        .map(|b| !b.trim().is_empty())
-        .unwrap_or(false);
+    let has_body = request.body.is_some();
     if has_body {
         lines.push("    \"strings\"".to_string());
     }
@@ -27,24 +23,22 @@ pub fn generate_go(request: &CodegenRequest) -> String {
     lines.push("func main() {".to_string());
 
     // Create request body
-    if has_body {
-        if let Some(body) = &request.body {
-            lines.push(format!(
-                "    body := strings.NewReader(\"{}\")",
-                escape_go_string(body)
-            ));
-            lines.push(String::new());
-            lines.push(format!(
-                "    req, err := http.NewRequest(\"{}\", \"{}\", body)",
-                escape_go_string(&request.method),
-                escape_go_string(&request.url)
-            ));
-        }
+    if let Some(body) = &request.body {
+        lines.push(format!(
+            "    body := strings.NewReader(\"{}\")",
+            escape_literal(body, '"')
+        ));
+        lines.push(String::new());
+        lines.push(format!(
+            "    req, err := http.NewRequest(\"{}\", \"{}\", body)",
+            escape_literal(&request.method, '"'),
+            escape_literal(&request.url, '"')
+        ));
     } else {
         lines.push(format!(
             "    req, err := http.NewRequest(\"{}\", \"{}\", nil)",
-            escape_go_string(&request.method),
-            escape_go_string(&request.url)
+            escape_literal(&request.method, '"'),
+            escape_literal(&request.url, '"')
         ));
     }
 
@@ -58,8 +52,8 @@ pub fn generate_go(request: &CodegenRequest) -> String {
         for (key, value) in &request.headers {
             lines.push(format!(
                 "    req.Header.Set(\"{}\", \"{}\")",
-                escape_go_string(key),
-                escape_go_string(value)
+                escape_literal(key, '"'),
+                escape_literal(value, '"')
             ));
         }
     }
@@ -83,14 +77,6 @@ pub fn generate_go(request: &CodegenRequest) -> String {
     lines.push("}".to_string());
 
     lines.join("\n")
-}
-
-fn escape_go_string(s: &str) -> String {
-    s.replace('\\', "\\\\")
-        .replace('"', "\\\"")
-        .replace('\n', "\\n")
-        .replace('\r', "\\r")
-        .replace('\t', "\\t")
 }
 
 #[cfg(test)]

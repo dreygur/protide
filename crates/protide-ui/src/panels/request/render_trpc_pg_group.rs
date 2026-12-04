@@ -9,9 +9,8 @@ use gpui::{
     ClickEvent, Context, FontWeight, IntoElement, ParentElement, Styled, div, prelude::*, px,
 };
 use gpui_component::{Sizable, input::Input};
-use protide_core::execution::ws::WebSocketExecutor;
 
-impl<E: WebSocketExecutor> RequestPanel<E> {
+impl RequestPanel {
     /// The header of group `router`, its text keyed `key`.
     pub(super) fn render_pg_group_header(
         &self,

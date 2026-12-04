@@ -4,6 +4,7 @@ use serde_json::{Map, Value, json};
 use std::collections::HashSet;
 use std::path::Path;
 
+use super::BodyKind;
 use super::walk::{read_requests, skipped_note, visible_entries};
 
 const OPENAPI_VERSION: &str = "3.0.0";
@@ -116,16 +117,6 @@ fn query_type(value: &str) -> &'static str {
     }
 }
 
-fn detect_content_type(body: &str) -> &'static str {
-    if body.starts_with('{') || body.starts_with('[') {
-        "application/json"
-    } else if body.starts_with('<') {
-        "application/xml"
-    } else {
-        "text/plain"
-    }
-}
-
 fn request_body(req: &http_parser::Request) -> Option<Value> {
     let trimmed = req.body.as_deref()?.trim();
     if trimmed.is_empty() {
@@ -136,7 +127,7 @@ fn request_body(req: &http_parser::Request) -> Option<Value> {
         .iter()
         .find(|h| h.enabled && h.key.eq_ignore_ascii_case("content-type"))
         .map(|h| h.value.as_str())
-        .unwrap_or_else(|| detect_content_type(trimmed));
+        .unwrap_or_else(|| BodyKind::of(trimmed).content_type());
     let example = if ct.contains("json") {
         serde_json::from_str::<Value>(trimmed).unwrap_or_else(|_| json!(trimmed))
     } else {

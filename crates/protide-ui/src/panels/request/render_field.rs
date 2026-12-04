@@ -7,9 +7,8 @@ use super::super::request_types::EditTarget;
 use super::RequestPanel;
 use super::render_socketio_helpers::sio_section_label;
 use crate::theme;
-use protide_core::execution::ws::WebSocketExecutor;
 
-impl<E: WebSocketExecutor> RequestPanel<E> {
+impl RequestPanel {
     /// The input alone, drawn as `field-{target:?}`.
     pub(super) fn render_input(
         &mut self,

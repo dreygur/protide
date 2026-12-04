@@ -4,7 +4,6 @@ use gpui::{ParentElement, Styled, div, prelude::*, px};
 
 use super::super::request_types::ApiKeyLocation;
 use crate::theme::{self, MONO_FONT, sizes, text};
-use protide_core::execution::ws::WebSocketExecutor;
 
 /// Each place the key can go: its id, glyph and label.
 const LOCATIONS: [(ApiKeyLocation, &str, &str, &str); 2] = [
@@ -17,9 +16,9 @@ const LOCATIONS: [(ApiKeyLocation, &str, &str, &str); 2] = [
     ),
 ];
 
-pub(super) fn render_apikey_location_selector<E: WebSocketExecutor>(
+pub(super) fn render_apikey_location_selector(
     location: ApiKeyLocation,
-    cx: &mut gpui::Context<super::RequestPanel<E>>,
+    cx: &mut gpui::Context<super::RequestPanel>,
 ) -> gpui::Div {
     let c = theme::current(cx).colors;
     div()

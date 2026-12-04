@@ -4,6 +4,7 @@ use std::path::Path;
 
 use http_parser::Request;
 
+use super::BodyKind;
 use super::walk::{read_requests, skipped_note, visible_entries};
 
 const DEFAULT_TITLE: &str = "API Collection";
@@ -41,17 +42,6 @@ fn code_cell(s: &str) -> String {
 /// so the content cannot close it early.
 fn code_fence(content: &str) -> String {
     "`".repeat((longest_backtick_run(content) + 1).max(3))
-}
-
-fn detect_body_lang(body: &str) -> &'static str {
-    let trimmed = body.trim();
-    if trimmed.starts_with('{') || trimmed.starts_with('[') {
-        "json"
-    } else if trimmed.starts_with('<') {
-        "xml"
-    } else {
-        "text"
-    }
 }
 
 fn append_http_request(md: &mut String, name: &str, requests: &[Request], heading_level: usize) {
@@ -98,7 +88,7 @@ fn append_http_request(md: &mut String, name: &str, requests: &[Request], headin
             let trimmed = body.trim();
             if !trimmed.is_empty() {
                 md.push_str("**Request Body**\n\n");
-                let lang = detect_body_lang(trimmed);
+                let lang = BodyKind::of(trimmed).fence_lang();
                 let fence = code_fence(trimmed);
                 md.push_str(&format!("{}{}\n{}\n{}\n\n", fence, lang, trimmed, fence));
             }
@@ -169,10 +159,11 @@ mod tests {
 
     #[test]
     fn test_detect_body_lang() {
-        assert_eq!(detect_body_lang("{\"key\": 1}"), "json");
-        assert_eq!(detect_body_lang("[1, 2]"), "json");
-        assert_eq!(detect_body_lang("<root/>"), "xml");
-        assert_eq!(detect_body_lang("plain text"), "text");
+        let lang = |body| BodyKind::of(body).fence_lang();
+        assert_eq!(lang("{\"key\": 1}"), "json");
+        assert_eq!(lang("[1, 2]"), "json");
+        assert_eq!(lang("<root/>"), "xml");
+        assert_eq!(lang("plain text"), "text");
     }
 
     #[test]

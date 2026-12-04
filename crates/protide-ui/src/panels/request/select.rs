@@ -4,7 +4,6 @@
 //! surfaces.
 
 use gpui::{Context, IntoElement, ScrollHandle, SharedString};
-use protide_core::execution::ws::WebSocketExecutor;
 
 use super::super::request_types::RequestMode;
 use super::RequestPanel;
@@ -51,7 +50,7 @@ impl TextSurfaces {
     }
 }
 
-impl<E: WebSocketExecutor> RequestPanel<E> {
+impl RequestPanel {
     /// The tRPC playground fills the tab without scrolling it.
     pub(super) fn shows_playground(&self) -> bool {
         self.request_mode == RequestMode::Trpc && self.active_tab == 0
@@ -64,12 +63,12 @@ impl<E: WebSocketExecutor> RequestPanel<E> {
         row: usize,
         value: T,
         cx: &Context<Self>,
-    ) -> impl IntoElement + use<E, T> {
+    ) -> impl IntoElement + use<T> {
         selectable(&self.texts.selection, surface_of(site, row), value, cx)
     }
 }
 
-impl<E: WebSocketExecutor> SelectionHost for RequestPanel<E> {
+impl SelectionHost for RequestPanel {
     fn text_selection(&self) -> &TextSelection {
         &self.texts.selection
     }

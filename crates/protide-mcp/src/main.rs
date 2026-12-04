@@ -148,7 +148,7 @@ fn read_line(reader: &mut impl BufRead) -> io::Result<Incoming> {
     Ok(Incoming::Line(String::from_utf8_lossy(&buf).into_owned()))
 }
 
-async fn call_tool(id: Value, params: &Value) -> Response {
+fn call_tool(id: Value, params: &Value) -> Response {
     let name = params["name"].as_str().unwrap_or("");
     if name != TOOL_NAME {
         return Response::rpc_error(id, INVALID_PARAMS, &format!("Unknown tool: {name}"));
@@ -193,11 +193,11 @@ async fn call_tool(id: Value, params: &Value) -> Response {
         impersonate_browser: false,
     };
 
-    let result = tokio::task::spawn_blocking(move || {
-        protide_core::execution::execute(req, &Default::default())
-    })
-    .await
-    .unwrap_or_else(|_| Err("Execution thread panicked".into()));
+    // Own thread so a panic in the executor fails this call, not the server.
+    let result =
+        std::thread::spawn(move || protide_core::execution::execute(req, &Default::default()))
+            .join()
+            .unwrap_or_else(|_| Err("Execution thread panicked".into()));
 
     match result {
         Ok(r) => {
@@ -209,7 +209,7 @@ async fn call_tool(id: Value, params: &Value) -> Response {
 }
 
 /// The response to one line, or `None` for a notification or blank line.
-async fn handle(line: &str) -> Option<Response> {
+fn handle(line: &str) -> Option<Response> {
     if line.trim().is_empty() {
         return None;
     }
@@ -238,7 +238,7 @@ async fn handle(line: &str) -> Option<Response> {
         ),
         "ping" => Response::ok(id, json!({})),
         "tools/list" => Response::ok(id, tools_list()),
-        "tools/call" => call_tool(id, &params).await,
+        "tools/call" => call_tool(id, &params),
         _ => Response::rpc_error(id, METHOD_NOT_FOUND, "Method not found"),
     })
 }
@@ -249,8 +249,7 @@ fn reply(out: &mut impl Write, resp: &Response) -> io::Result<()> {
     out.flush()
 }
 
-#[tokio::main]
-async fn main() {
+fn main() {
     let mut input = io::stdin().lock();
     let mut out = io::stdout().lock();
 
@@ -261,7 +260,7 @@ async fn main() {
                 let message = "Invalid Request: line exceeds maximum allowed size";
                 Some(Response::rpc_error(Value::Null, INVALID_REQUEST, message))
             }
-            Ok(Incoming::Line(line)) => handle(&line).await,
+            Ok(Incoming::Line(line)) => handle(&line),
             Err(e) => {
                 eprintln!("[-] reading stdin failed: {e}");
                 break;

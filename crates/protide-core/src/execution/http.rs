@@ -231,41 +231,18 @@ pub async fn run_http(
     })
 }
 
-pub(crate) fn status_text(status: u16) -> &'static str {
-    match status {
-        100 => "Continue",
-        101 => "Switching Protocols",
-        200 => "OK",
-        201 => "Created",
-        202 => "Accepted",
-        204 => "No Content",
-        301 => "Moved Permanently",
-        302 => "Found",
-        304 => "Not Modified",
-        307 => "Temporary Redirect",
-        308 => "Permanent Redirect",
-        400 => "Bad Request",
-        401 => "Unauthorized",
-        403 => "Forbidden",
-        404 => "Not Found",
-        405 => "Method Not Allowed",
-        408 => "Request Timeout",
-        409 => "Conflict",
-        422 => "Unprocessable Entity",
-        429 => "Too Many Requests",
-        500 => "Internal Server Error",
-        501 => "Not Implemented",
-        502 => "Bad Gateway",
-        503 => "Service Unavailable",
-        504 => "Gateway Timeout",
-        _ => "Unknown",
-    }
+/// The reason phrase for `status`, "Unknown" for a code with none.
+pub fn status_text(status: u16) -> &'static str {
+    reqwest::StatusCode::from_u16(status)
+        .ok()
+        .and_then(|code| code.canonical_reason())
+        .unwrap_or("Unknown")
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::execution::test_server::{TestServer, json_response, response};
+    use crate::execution::test_server::{STALL_HOLD, TestServer, json_response, response};
     use crate::execution::{CancelToken, FormPart, run_cancellable};
     use crate::test_support::TempDir;
 
@@ -794,13 +771,14 @@ mod tests {
             true,
             false,
         ))
-        .expect_err("must time out or fail");
+        .expect_err("must time out");
+        // Finishing before the server gives up proves the 1 s timeout cut
+        // the request, not the server closing it.
         assert!(
-            start.elapsed() < Duration::from_secs(20),
-            "took {:?}",
+            start.elapsed() < STALL_HOLD,
+            "took {:?}: {err}",
             start.elapsed()
         );
-        assert!(!err.is_empty());
     }
 
     // ── Redirects ────────────────────────────────────────────────────────────
@@ -843,17 +821,9 @@ mod tests {
         );
     }
 
-    // ── Status text table ────────────────────────────────────────────────────
-
     #[test]
-    fn status_text_maps_known_codes() {
-        assert_eq!(status_text(200), "OK");
+    fn status_text_names_known_codes_and_falls_back() {
         assert_eq!(status_text(404), "Not Found");
-        assert_eq!(status_text(503), "Service Unavailable");
-    }
-
-    #[test]
-    fn status_text_falls_back_for_unknown_codes() {
         assert_eq!(status_text(599), "Unknown");
     }
 }

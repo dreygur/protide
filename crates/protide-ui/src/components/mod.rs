@@ -20,5 +20,5 @@ pub use action_row::ActionRow;
 pub use code_editor::{FormatCode, code_editor, read_only_code};
 pub use ui_helpers::{code_input, icon_btn, tab_item, toolbar_btn, tooltip_text};
 
-pub use text_view::{render_text_view_with_max, render_text_view_with_max_scrolled};
+pub use text_view::{SELECTION_ALPHA, TextView, text_view};
 pub use word_select::{find_word_end, find_word_start};

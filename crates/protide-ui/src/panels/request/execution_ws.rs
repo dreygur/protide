@@ -1,15 +1,22 @@
-use super::console_log::error_entry;
+use super::console_log::{CONNECT_METHOD, error_entry};
+use super::live_pump::Pump;
 use super::*;
-use crate::components::message_log::{cut_at_close, spawn_batches, yield_now};
 use gpui::Context;
 
-/// The protocol and verb a failed WebSocket connect is logged under.
-const WS_PROTOCOL: &str = "WebSocket";
-const CONNECT_METHOD: &str = "CONNECT";
 /// The verb a failed on message script is logged under.
 const SCRIPT_METHOD: &str = "ON MESSAGE";
 
-impl<E: WebSocketExecutor> RequestPanel<E> {
+/// Log a connection event; `url` is as written, without resolved secrets.
+fn log_ws_event(event: &WsEvent, url: &str) {
+    match event {
+        WsEvent::Connected => log::info!("WS connected: {url}"),
+        WsEvent::Disconnected => log::info!("WS disconnected: {url}"),
+        WsEvent::Error(e) => log::error!("WS error {url}: {e}"),
+        WsEvent::Message { .. } | WsEvent::ScriptError(_) => {}
+    }
+}
+
+impl RequestPanel {
     /// The script a WebSocket runs on every message. WebSocket mode has no
     /// Scripts tab, so only the script a WebSocket request file carried
     /// runs; a pre script left from another mode stays out.
@@ -39,7 +46,8 @@ impl<E: WebSocketExecutor> RequestPanel<E> {
                     msgs.push(msg);
                 }
                 WsEvent::ScriptError(e) => {
-                    let entry = error_entry(WS_PROTOCOL, SCRIPT_METHOD, &self.url, e);
+                    let entry =
+                        error_entry(RequestMode::WebSocket.label(), SCRIPT_METHOD, &self.url, e);
                     self.log_console(entry, cx);
                 }
                 WsEvent::Disconnected => {
@@ -49,7 +57,12 @@ impl<E: WebSocketExecutor> RequestPanel<E> {
                 WsEvent::Error(e) => {
                     self.ws_state = WsConnectionState::Error;
                     self.ws_send_tx = None;
-                    let entry = error_entry(WS_PROTOCOL, CONNECT_METHOD, &self.url, e.clone());
+                    let entry = error_entry(
+                        RequestMode::WebSocket.label(),
+                        CONNECT_METHOD,
+                        &self.url,
+                        e.clone(),
+                    );
                     self.log_console(entry, cx);
                     failure = Some(WsMessage {
                         direction: WsDirection::Received,
@@ -79,40 +92,22 @@ impl<E: WebSocketExecutor> RequestPanel<E> {
         }
 
         self.ws_generation = self.ws_generation.wrapping_add(1);
-        let my_generation = self.ws_generation;
 
         self.ws_state = WsConnectionState::Connecting;
         self.ws_log.update(cx, |log, cx| log.clear(cx));
         cx.notify();
 
-        let env_state = self
-            .explorer_panel
-            .as_ref()
-            .map(|p| p.read(cx).env_state().clone());
-        let substitute = |s: &str| -> String {
-            env_state
-                .as_ref()
-                .map_or_else(|| s.to_string(), |e| e.substitute(s))
-        };
+        let substitute = self.substituter(cx);
 
         let url = substitute(&self.url);
         let headers = self.enabled_headers(&substitute);
         let on_message_script = self.ws_on_message_script(cx);
-        let env_vars: std::collections::HashMap<String, String> = env_state
-            .as_ref()
-            .and_then(|e| e.active())
-            .map(|env| {
-                env.variables
-                    .iter()
-                    .map(|(k, v)| (k.clone(), v.clone()))
-                    .collect()
-            })
-            .unwrap_or_default();
+        let env_vars = self.env_vars(cx);
         // As written: the sent URL carries resolved secrets.
         let ws_log_url = self.url.clone();
         log::info!("WS connecting: {}", ws_log_url);
 
-        let handle = E::connect(WsConnectionParams {
+        let handle = TungsteniteExecutor::connect(WsConnectionParams {
             url,
             headers,
             on_message_script,
@@ -120,56 +115,27 @@ impl<E: WebSocketExecutor> RequestPanel<E> {
         });
         self.ws_send_tx = Some(handle.cmd_tx);
 
-        let fwd_rx = spawn_batches(handle.event_rx);
-        cx.spawn(
-            async move |this: gpui::WeakEntity<Self>, cx: &mut gpui::AsyncApp| {
-                while let Ok(mut batch) = fwd_rx.recv().await {
-                    let closed = cut_at_close(&mut batch, |event| {
-                        matches!(event, WsEvent::Disconnected | WsEvent::Error(_))
-                    });
-                    cx.update(|cx| {
-                        for event in &batch {
-                            match event {
-                                WsEvent::Connected => log::info!("WS connected: {}", ws_log_url),
-                                WsEvent::Disconnected => {
-                                    log::info!("WS disconnected: {}", ws_log_url)
-                                }
-                                WsEvent::Message { .. } | WsEvent::ScriptError(_) => {}
-                                WsEvent::Error(e) => {
-                                    log::error!("WS error {}: {}", ws_log_url, e);
-                                }
-                            }
-                        }
-                        let _ = this.update(cx, |this, cx| {
-                            if this.ws_generation != my_generation {
-                                return;
-                            }
-                            this.apply_ws_events(batch, cx);
-                        });
-                    });
-                    if closed {
-                        break;
-                    }
-                    yield_now().await;
+        let pump = Pump {
+            is_close: |event| matches!(event, WsEvent::Disconnected | WsEvent::Error(_)),
+            generation: |this: &Self| this.ws_generation,
+            apply: Box::new(move |this: &mut Self, batch: Vec<WsEvent>, cx| {
+                for event in &batch {
+                    log_ws_event(event, &ws_log_url);
                 }
-                cx.update(|cx| {
-                    let _ = this.update(cx, |this, cx| {
-                        if this.ws_generation != my_generation {
-                            return;
-                        }
-                        if !matches!(
-                            this.ws_state,
-                            WsConnectionState::Disconnected | WsConnectionState::Error
-                        ) {
-                            this.ws_state = WsConnectionState::Disconnected;
-                            this.ws_send_tx = None;
-                            cx.notify();
-                        }
-                    });
-                });
+                this.apply_ws_events(batch, cx);
+            }),
+            on_end: |this, cx| {
+                if !matches!(
+                    this.ws_state,
+                    WsConnectionState::Disconnected | WsConnectionState::Error
+                ) {
+                    this.ws_state = WsConnectionState::Disconnected;
+                    this.ws_send_tx = None;
+                    cx.notify();
+                }
             },
-        )
-        .detach();
+        };
+        self.pump_events(handle.event_rx, pump, cx);
     }
 
     pub(super) fn disconnect_websocket(&mut self, cx: &mut Context<Self>) {

@@ -281,11 +281,7 @@ impl MainWindow {
         }
 
         if changed {
-            let now = std::time::Instant::now();
-            if now.duration_since(self.last_p2p_notify).as_millis() >= 100 {
-                self.last_p2p_notify = now;
-                cx.notify();
-            }
+            cx.notify();
         }
     }
 }

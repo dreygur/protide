@@ -1,6 +1,6 @@
 #[cfg(test)]
 mod tests {
-    use crate::panels::response::{ResponseData, ResponsePanel};
+    use crate::panels::response::{ResponseData, ResponsePanel, Tab};
     use crate::test_support::{init_theme, menu_has};
     use gpui::TestAppContext;
 
@@ -13,7 +13,7 @@ mod tests {
             assert!(p.response.is_none());
             assert!(!p.loading);
             assert!(p.error.is_none());
-            assert_eq!(p.active_tab, 0);
+            assert_eq!(p.active_tab, Tab::Body);
         });
     }
 
@@ -104,42 +104,6 @@ mod tests {
             assert!(p.response.is_some());
         });
     }
-
-    // ── G4: ConsolePanel eviction at MAX_ENTRIES ────────────────────────────
-
-    #[gpui::test]
-    async fn test_console_log_eviction_at_max(cx: &mut TestAppContext) {
-        use crate::panels::console::{ConsoleEntry, ConsolePanel, MAX_ENTRIES};
-        use gpui::AppContext as _;
-        let panel = cx.new(ConsolePanel::new);
-        panel.update(cx, |p, cx| {
-            for i in 0..MAX_ENTRIES + 5 {
-                p.log(ConsoleEntry::team(format!("msg-{}", i)), cx);
-            }
-        });
-        cx.run_until_parked();
-        panel.read_with(cx, |p, _| {
-            assert_eq!(p.entry_count(), MAX_ENTRIES);
-            // Newest entry should be msg-504 (MAX_ENTRIES + 4 = 504)
-            let back = p.entries.back().unwrap();
-            assert!(
-                back.url.ends_with(&format!("{}", MAX_ENTRIES + 4)),
-                "expected back url to end with {}, got: {}",
-                MAX_ENTRIES + 4,
-                back.url
-            );
-            // The first 5 entries (msg-0 .. msg-4) should have been evicted;
-            // msg-5 is now the oldest entry at the front.
-            let front = p.entries.front().unwrap();
-            assert!(
-                front.url.ends_with("5"),
-                "expected msg-5 at front, got: {}",
-                front.url
-            );
-        });
-    }
-
-    // ── G5: ResponsePanel JSON collapse reduces row count ──────────────────
 
     #[gpui::test]
     async fn test_json_tree_collapse_reduces_rows(cx: &mut TestAppContext) {
@@ -308,7 +272,7 @@ mod tests {
 
 #[cfg(test)]
 mod header_selection_tests {
-    use crate::panels::response::{ResponseData, ResponsePanel};
+    use crate::panels::response::{ResponseData, ResponsePanel, Tab};
     use crate::test_support::{
         bind_text_keys, copy_from_menu, drag, init_theme, menu_has, painted,
     };
@@ -338,7 +302,7 @@ mod header_selection_tests {
         let (panel, cx) = cx.add_window_view(ResponsePanel::new);
         panel.update(cx, |p, cx| {
             p.set_response(response(headers), cx);
-            p.set_tab(1, cx);
+            p.set_tab(Tab::Headers, cx);
         });
         cx.run_until_parked();
         (panel, cx)
@@ -431,7 +395,7 @@ mod header_selection_tests {
             let mut json = response(vec![]);
             json.body = r#"{"user":{"id":7}}"#.to_string();
             p.set_response(json, cx);
-            p.set_tab(4, cx);
+            p.set_tab(Tab::Extract, cx);
             p.extraction_result = Some(Ok(r#"{"id":7}"#.to_string()));
             p.extraction_text = "{\n  \"id\": 7\n}".into();
         });
@@ -462,7 +426,7 @@ mod header_selection_tests {
         });
         cx.run_until_parked();
         drag_value(cx, 0);
-        panel.update(cx, |p, cx| p.set_tab(0, cx));
+        panel.update(cx, |p, cx| p.set_tab(Tab::Body, cx));
         cx.run_until_parked();
 
         cx.write_to_clipboard(gpui::ClipboardItem::new_string(String::new()));

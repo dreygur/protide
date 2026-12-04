@@ -1,3 +1,4 @@
+use super::lines::value_text;
 use super::{JsonRow, PrimVal, RowKind};
 
 /// What a right click on `row` offers to copy, as (label, text): first the
@@ -14,13 +15,10 @@ pub(crate) fn copy_items(
         .collect();
     let (key, path, value) = match &row.kind {
         RowKind::Leaf { key, val, path } => {
+            // A string copies as received, not as drawn.
             let value = match val {
-                PrimVal::Null => "null".to_string(),
-                PrimVal::Bool(b) => b.to_string(),
-                PrimVal::Num(n) => n.to_string(),
                 PrimVal::Str { raw, .. } => raw.clone(),
-                PrimVal::EmptyArr => "[]".to_string(),
-                PrimVal::EmptyObj => "{}".to_string(),
+                other => value_text(other).to_string(),
             };
             (key, path, Some(value))
         }

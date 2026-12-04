@@ -7,7 +7,6 @@ use super::super::request_types::{EditTarget, KeyValuePair, KvList};
 use super::RequestPanel;
 use crate::components::ui_kit::{add_row, kv_row, top_bar};
 use crate::theme;
-use protide_core::execution::ws::WebSocketExecutor;
 
 /// What tells one key/value list's table from another's.
 struct KvTable {
@@ -56,7 +55,7 @@ fn table_of(list: KvList) -> KvTable {
     }
 }
 
-impl<E: WebSocketExecutor> RequestPanel<E> {
+impl RequestPanel {
     pub(super) fn render_params_tab(&mut self, cx: &mut Context<Self>) -> gpui::AnyElement {
         self.render_kv_tab(KvList::Params, cx)
     }
@@ -108,15 +107,8 @@ impl<E: WebSocketExecutor> RequestPanel<E> {
         let c = theme::current(cx).colors;
         let t = table_of(list);
         let active_edit = self.active_edit;
-        let rows: Vec<_> = self
-            .kv_list(list)
-            .iter()
-            .map(|p| (p.enabled, p.key.clone(), p.value.clone()))
-            .collect();
-        let enabled_count = rows
-            .iter()
-            .filter(|(on, k, _)| *on && !k.is_empty())
-            .count();
+        let rows = self.kv_list(list).to_vec();
+        let enabled_count = rows.iter().filter(|row| row.is_sent()).count();
         let dragging = self.kv_row_drag.map(|(l, _, _)| l) == Some(list);
         let prefix = t.prefix;
 
@@ -129,12 +121,17 @@ impl<E: WebSocketExecutor> RequestPanel<E> {
             .child(self.render_kv_table_header(t.key_label, "VALUE", enabled_count, cx));
 
         let row_count = rows.len();
-        for (i, (is_enabled, key, value)) in rows.into_iter().enumerate() {
+        for (i, row) in rows.into_iter().enumerate() {
             let can_remove = if t.remove_any {
                 row_count > 1
             } else {
-                !key.is_empty() || !value.is_empty()
+                !row.is_blank()
             };
+            let KeyValuePair {
+                enabled: is_enabled,
+                key,
+                value,
+            } = row;
             let (key_target, value_target) = ((t.key)(i), (t.value)(i));
             let selection = |target| {
                 if active_edit == Some(target) {
@@ -149,7 +146,7 @@ impl<E: WebSocketExecutor> RequestPanel<E> {
             let drop_here = dragging && self.kv_row_drag_over == Some(i);
 
             container = container.child(
-                kv_row(cx)
+                kv_row()
                     .id(SharedString::from(format!("{prefix}-row-{i}")))
                     .when(!editing_key && !editing_value, |el| {
                         el.hover(|s| s.bg(c.hover))

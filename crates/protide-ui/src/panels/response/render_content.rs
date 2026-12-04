@@ -66,7 +66,7 @@ impl ResponsePanel {
         }
 
         // Tests tab can be shown even without a response (but will be empty)
-        if self.active_tab == 3 {
+        if self.active_tab == Tab::Tests {
             return self.scrolled("tests-scroll", self.render_tests_tab(cx));
         }
 
@@ -82,11 +82,12 @@ impl ResponsePanel {
         };
         match self.active_tab {
             // Body tab handles its own scroll internally (editor + JSON tree)
-            0 => self.render_body_tab(response, cx),
-            1 => self.scrolled("headers-scroll", self.render_headers_tab(response, cx)),
-            2 => self.scrolled("cookies-scroll", self.render_cookies_tab(response, cx)),
-            4 => self.scrolled("extract-scroll", self.render_extract_tab(response, cx)),
-            _ => div().into_any_element(),
+            Tab::Body => self.render_body_tab(response, cx),
+            Tab::Headers => self.scrolled("headers-scroll", self.render_headers_tab(response, cx)),
+            Tab::Cookies => self.scrolled("cookies-scroll", self.render_cookies_tab(response, cx)),
+            Tab::Extract => self.scrolled("extract-scroll", self.render_extract_tab(response, cx)),
+            // Answered above, before the response check.
+            Tab::Tests => div().into_any_element(),
         }
     }
 }

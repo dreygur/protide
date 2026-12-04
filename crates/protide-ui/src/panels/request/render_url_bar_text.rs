@@ -2,12 +2,11 @@ use gpui::Context;
 
 use super::RequestPanel;
 use super::url_metrics::URL_FONT_SIZE;
-use crate::components::render_text_view_with_max_scrolled;
+use crate::components::{SELECTION_ALPHA, TextView, text_view};
 use crate::theme;
-use protide_core::execution::ws::WebSocketExecutor;
 use protide_core::models::Environment;
 
-impl<E: WebSocketExecutor> RequestPanel<E> {
+impl RequestPanel {
     pub(super) fn render_url_text(&self, is_focused: bool, cx: &Context<Self>) -> gpui::AnyElement {
         let theme = theme::current(cx);
         let scroll = self.effective_url_scroll(is_focused);
@@ -15,18 +14,18 @@ impl<E: WebSocketExecutor> RequestPanel<E> {
             .into_iter()
             .map(|span| (span, theme.colors.variable))
             .collect();
-        render_text_view_with_max_scrolled(
-            &self.url,
-            &self.url_selection,
+        text_view(TextView {
+            text: &self.url,
+            selection: &self.url_selection,
             is_focused,
-            URL_FONT_SIZE,
-            theme.colors.text_primary,
-            Some("Enter request URL..."),
-            theme.colors.text_muted,
-            None,
-            theme.colors.accent.opacity(0.25),
-            scroll,
-            &tints,
-        )
+            font_size: URL_FONT_SIZE,
+            text_color: theme.colors.text_primary,
+            placeholder: Some("Enter request URL..."),
+            placeholder_color: theme.colors.text_muted,
+            max_chars: None,
+            selection_bg: theme.colors.accent.opacity(SELECTION_ALPHA),
+            scroll_x: scroll,
+            tints: &tints,
+        })
     }
 }

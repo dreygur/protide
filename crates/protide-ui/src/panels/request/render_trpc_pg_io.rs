@@ -10,7 +10,6 @@ use crate::theme::{self, MONO_FONT, sizes, text};
 use gpui::{
     AppContext, Context, Div, FontWeight, IntoElement, ParentElement, Styled, div, prelude::*, px,
 };
-use protide_core::execution::ws::WebSocketExecutor;
 
 /// The 36px head of a playground pane, titled `title`.
 fn pane_head(title: &'static str, cx: &impl AppContext) -> Div {
@@ -33,7 +32,7 @@ fn pane_head(title: &'static str, cx: &impl AppContext) -> Div {
         )
 }
 
-impl<E: WebSocketExecutor> RequestPanel<E> {
+impl RequestPanel {
     pub(super) fn render_pg_middle(&mut self, cx: &mut Context<Self>) -> gpui::AnyElement {
         let c = theme::current(cx).colors;
         let selected = self

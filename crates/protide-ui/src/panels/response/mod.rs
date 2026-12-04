@@ -24,23 +24,23 @@ use protide_core::chaining;
 use protide_core::scripting::results::TestResult;
 
 mod ingest;
-pub mod json;
+mod json;
 mod json_select;
-pub mod render;
-pub mod render_body;
-pub mod render_content;
-pub mod render_cookies;
-pub mod render_extract;
-pub mod render_headers;
-pub mod render_html_preview;
-pub mod render_json;
-pub mod render_json_row;
+mod render;
+mod render_body;
+mod render_content;
+mod render_cookies;
+mod render_extract;
+mod render_headers;
+mod render_html_preview;
+mod render_json;
+mod render_json_row;
 mod render_menus;
 mod render_status;
-pub mod render_tabs;
-pub mod render_tests;
-pub mod render_util;
-pub mod types;
+mod render_tabs;
+mod render_tests;
+mod render_util;
+mod types;
 
 pub use crate::components::json_tree::JsonRow;
 pub use render_tabs::collapsed_response_strip;
@@ -50,7 +50,7 @@ pub use types::*;
 /// Response viewer panel
 pub struct ResponsePanel {
     /// Active tab index for body/headers/cookies/tests/extract
-    pub(super) active_tab: usize,
+    pub(super) active_tab: Tab,
     /// Response data (None if no request sent yet)
     pub(super) response: Option<ResponseData>,
     /// Loading state
@@ -120,7 +120,7 @@ impl ResponsePanel {
         });
         let jsonpath_input = cx.new(|cx| InputState::new(window, cx));
         Self {
-            active_tab: 0,
+            active_tab: Tab::Body,
             response: None,
             loading: false,
             error: None,

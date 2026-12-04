@@ -1,4 +1,5 @@
 use crate::symbols::utf16_offset_to_byte_offset;
+use http_parser::{HttpMethod, set_variable};
 use tower_lsp::lsp_types::*;
 
 pub fn complete(content: &str, pos: Position) -> Vec<CompletionItem> {
@@ -41,8 +42,9 @@ pub fn complete(content: &str, pos: Position) -> Vec<CompletionItem> {
 
 fn is_request_line(before: &str) -> bool {
     let upper = before.trim_start().to_uppercase();
-    ["GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS"]
+    HttpMethod::ALL
         .iter()
+        .map(HttpMethod::as_str)
         .any(|m| upper.starts_with(m) || m.starts_with(upper.trim()))
 }
 
@@ -120,17 +122,9 @@ fn variable_completions(content: &str) -> Vec<CompletionItem> {
     let mut vars: Vec<String> = Vec::new();
 
     // Collect @set declarations
-    for line in content.lines() {
-        let t = line.trim_start();
-        if let Some(rest) = t.strip_prefix("# @set") {
-            let rest = rest.trim();
-            let name = rest
-                .split(|c: char| c.is_whitespace() || c == '=')
-                .next()
-                .unwrap_or("");
-            if !name.is_empty() && !vars.contains(&name.to_string()) {
-                vars.push(name.to_string());
-            }
+    for (name, _) in content.lines().filter_map(set_variable) {
+        if !vars.iter().any(|v| v == name) {
+            vars.push(name.to_string());
         }
     }
 
@@ -161,10 +155,10 @@ fn variable_completions(content: &str) -> Vec<CompletionItem> {
 }
 
 fn method_completions() -> Vec<CompletionItem> {
-    ["GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS"]
+    HttpMethod::ALL
         .iter()
         .map(|m| CompletionItem {
-            label: m.to_string(),
+            label: m.as_str().to_string(),
             kind: Some(CompletionItemKind::KEYWORD),
             ..Default::default()
         })

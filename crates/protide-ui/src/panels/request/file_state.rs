@@ -1,7 +1,7 @@
 use super::super::request_utils::split_grpc_url;
 use super::*;
 
-impl<E: WebSocketExecutor> RequestPanel<E> {
+impl RequestPanel {
     /// Re-render the explorer so its dirty marker follows this panel. Deferred
     /// because it is also called while this panel renders.
     fn notify_explorer(&self, cx: &mut Context<Self>) {

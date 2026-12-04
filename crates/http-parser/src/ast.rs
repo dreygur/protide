@@ -36,23 +36,35 @@ pub enum HttpMethod {
     Grpc,
 }
 
+/// Short spelling read as `WEBSOCKET`.
+const WS_ALIAS: &str = "WS";
+
 impl HttpMethod {
+    /// Every method, the one list the lexer, the parser and the editor
+    /// tooling read.
+    pub const ALL: [HttpMethod; 11] = [
+        Self::Get,
+        Self::Post,
+        Self::Put,
+        Self::Patch,
+        Self::Delete,
+        Self::Head,
+        Self::Options,
+        Self::Connect,
+        Self::Trace,
+        Self::WebSocket,
+        Self::Grpc,
+    ];
+
+    /// The method spelled `s`, in any ASCII case; `WS` reads as `WEBSOCKET`.
     #[allow(clippy::should_implement_trait)]
     pub fn from_str(s: &str) -> Option<Self> {
-        match s.to_uppercase().as_str() {
-            "GET" => Some(Self::Get),
-            "POST" => Some(Self::Post),
-            "PUT" => Some(Self::Put),
-            "PATCH" => Some(Self::Patch),
-            "DELETE" => Some(Self::Delete),
-            "HEAD" => Some(Self::Head),
-            "OPTIONS" => Some(Self::Options),
-            "CONNECT" => Some(Self::Connect),
-            "TRACE" => Some(Self::Trace),
-            "WEBSOCKET" | "WS" => Some(Self::WebSocket),
-            "GRPC" => Some(Self::Grpc),
-            _ => None,
+        if s.eq_ignore_ascii_case(WS_ALIAS) {
+            return Some(Self::WebSocket);
         }
+        Self::ALL
+            .into_iter()
+            .find(|m| m.as_str().eq_ignore_ascii_case(s))
     }
 
     pub fn as_str(&self) -> &'static str {
@@ -186,29 +198,15 @@ impl Request {
             .find(|h| h.key.eq_ignore_ascii_case(name) && h.enabled)
             .map(|h| h.value.as_str())
     }
-}
 
-/// A parsed .http file containing multiple requests
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct HttpFile {
-    /// List of requests in the file
-    pub requests: Vec<Request>,
-    /// File-level variables
-    pub variables: Vec<KeyValue>,
-}
-
-impl HttpFile {
-    pub fn new() -> Self {
-        Self {
-            requests: Vec::new(),
-            variables: Vec::new(),
-        }
+    /// Method and URL, as an unnamed request is shown.
+    pub fn summary(&self) -> String {
+        format!("{} {}", self.method.as_str(), self.url)
     }
-}
 
-impl Default for HttpFile {
-    fn default() -> Self {
-        Self::new()
+    /// Display name: `@name`, else method and URL.
+    pub fn label(&self) -> String {
+        self.meta.name.clone().unwrap_or_else(|| self.summary())
     }
 }
 
@@ -216,24 +214,9 @@ impl Default for HttpFile {
 mod tests {
     use super::*;
 
-    /// Every variant, so a newly added method can't silently miss `from_str`.
-    const ALL_METHODS: &[HttpMethod] = &[
-        HttpMethod::Get,
-        HttpMethod::Post,
-        HttpMethod::Put,
-        HttpMethod::Patch,
-        HttpMethod::Delete,
-        HttpMethod::Head,
-        HttpMethod::Options,
-        HttpMethod::Connect,
-        HttpMethod::Trace,
-        HttpMethod::WebSocket,
-        HttpMethod::Grpc,
-    ];
-
     #[test]
     fn method_round_trips_through_as_str() {
-        for m in ALL_METHODS {
+        for m in &HttpMethod::ALL {
             assert_eq!(
                 HttpMethod::from_str(m.as_str()),
                 Some(*m),
@@ -255,8 +238,8 @@ mod tests {
 
     #[test]
     fn method_parsing_rejects_junk_without_panicking() {
-        // Empty, whitespace-padded, near-misses, non-ASCII and multi-byte
-        // input all take the `to_uppercase()` path; none may panic.
+        // Empty, padded, near misses, non ASCII and multibyte input; none
+        // may panic or match.
         for junk in [
             "",
             " ",
@@ -279,34 +262,6 @@ mod tests {
                 "{junk:?} must not parse as a method"
             );
         }
-    }
-
-    #[test]
-    fn method_default_is_get() {
-        assert_eq!(HttpMethod::default(), HttpMethod::Get);
-        assert_eq!(HttpMethod::default().as_str(), "GET");
-    }
-
-    #[test]
-    fn key_value_new_is_enabled_and_accepts_borrowed_or_owned() {
-        let kv = KeyValue::new("Accept", String::from("*/*"));
-        assert_eq!(kv.key, "Accept");
-        assert_eq!(kv.value, "*/*");
-        assert!(kv.enabled, "a freshly built pair is enabled");
-    }
-
-    #[test]
-    fn request_new_starts_empty() {
-        let r = Request::new(HttpMethod::Post, "https://example.test".to_string());
-        assert_eq!(r.method, HttpMethod::Post);
-        assert_eq!(r.url, "https://example.test");
-        assert!(r.headers.is_empty());
-        assert!(r.body.is_none());
-        assert!(!r.has_body());
-        assert_eq!(r.line, 0);
-        assert!(r.meta.name.is_none());
-        assert!(r.meta.variable_extractions.is_empty());
-        assert!(r.scripts.pre_script.is_none());
     }
 
     #[test]
@@ -368,13 +323,5 @@ mod tests {
             KeyValue::new("accept", "second"),
         ];
         assert_eq!(r.get_header("Accept"), Some("first"));
-    }
-
-    #[test]
-    fn http_file_default_matches_new() {
-        let f = HttpFile::default();
-        assert!(f.requests.is_empty());
-        assert!(f.variables.is_empty());
-        assert_eq!(HttpFile::new().requests.len(), f.requests.len());
     }
 }

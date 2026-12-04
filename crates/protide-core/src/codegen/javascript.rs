@@ -1,24 +1,18 @@
 //! JavaScript code generation (using fetch API)
 
-use super::CodegenRequest;
+use super::{CodegenRequest, escape_literal, is_json};
 
 /// Generate JavaScript code using the fetch API
 pub fn generate_javascript(request: &CodegenRequest) -> String {
     let mut lines = Vec::new();
 
-    // Headers object
     let has_headers = !request.headers.is_empty();
-    let has_body = request
-        .body
-        .as_ref()
-        .map(|b| !b.trim().is_empty())
-        .unwrap_or(false);
 
     // Options object
     lines.push("const options = {".to_string());
     lines.push(format!(
         "  method: '{}',",
-        escape_js_string(&request.method)
+        escape_literal(&request.method, '\'')
     ));
 
     if has_headers {
@@ -26,21 +20,15 @@ pub fn generate_javascript(request: &CodegenRequest) -> String {
         for (key, value) in &request.headers {
             lines.push(format!(
                 "    '{}': '{}',",
-                escape_js_string(key),
-                escape_js_string(value)
+                escape_literal(key, '\''),
+                escape_literal(value, '\'')
             ));
         }
         lines.push("  },".to_string());
     }
 
-    if has_body && let Some(body) = &request.body {
-        // Check if it's JSON
-        let is_json = request
-            .headers
-            .iter()
-            .any(|(k, v)| k.eq_ignore_ascii_case("content-type") && v.contains("application/json"));
-
-        if is_json {
+    if let Some(body) = &request.body {
+        if is_json(request) {
             // Try to format as JavaScript object
             if let Ok(json_val) = serde_json::from_str::<serde_json::Value>(body) {
                 lines.push(format!(
@@ -48,10 +36,10 @@ pub fn generate_javascript(request: &CodegenRequest) -> String {
                     json_to_js(&json_val, 2)
                 ));
             } else {
-                lines.push(format!("  body: '{}',", escape_js_string(body)));
+                lines.push(format!("  body: '{}',", escape_literal(body, '\'')));
             }
         } else {
-            lines.push(format!("  body: '{}',", escape_js_string(body)));
+            lines.push(format!("  body: '{}',", escape_literal(body, '\'')));
         }
     }
 
@@ -61,21 +49,13 @@ pub fn generate_javascript(request: &CodegenRequest) -> String {
     // Fetch call
     lines.push(format!(
         "fetch('{}', options)",
-        escape_js_string(&request.url)
+        escape_literal(&request.url, '\'')
     ));
     lines.push("  .then(response => response.json())".to_string());
     lines.push("  .then(data => console.log(data))".to_string());
     lines.push("  .catch(error => console.error('Error:', error));".to_string());
 
     lines.join("\n")
-}
-
-fn escape_js_string(s: &str) -> String {
-    s.replace('\\', "\\\\")
-        .replace('\'', "\\'")
-        .replace('\n', "\\n")
-        .replace('\r', "\\r")
-        .replace('\t', "\\t")
 }
 
 /// Render a JSON object key as an object-literal key. Only keys that are
@@ -91,7 +71,7 @@ fn js_object_key(key: &str) -> String {
     if is_identifier {
         key.to_string()
     } else {
-        format!("'{}'", escape_js_string(key))
+        format!("'{}'", escape_literal(key, '\''))
     }
 }
 
@@ -101,7 +81,7 @@ fn json_to_js(value: &serde_json::Value, indent: usize) -> String {
         serde_json::Value::Null => "null".to_string(),
         serde_json::Value::Bool(b) => b.to_string(),
         serde_json::Value::Number(n) => n.to_string(),
-        serde_json::Value::String(s) => format!("'{}'", escape_js_string(s)),
+        serde_json::Value::String(s) => format!("'{}'", escape_literal(s, '\'')),
         serde_json::Value::Array(arr) => {
             if arr.is_empty() {
                 "[]".to_string()

@@ -1,5 +1,9 @@
-use super::super::request_utils::{base64_encode, url_encode, url_encode_template};
+use super::super::request_utils::{url_encode, url_encode_template};
 use super::*;
+use base64::Engine;
+use base64::engine::general_purpose::STANDARD;
+use protide_core::models::EnvironmentState;
+use std::collections::HashMap;
 
 const AUTHORIZATION: &str = "Authorization";
 
@@ -9,13 +13,52 @@ pub(super) enum AuthPart {
     Query(String, String),
 }
 
+/// The rows of `rows` that go on the wire, keys and values passed through
+/// `substitute`.
+pub(super) fn sent_pairs<F>(rows: &[KeyValuePair], substitute: &F) -> Vec<(String, String)>
+where
+    F: Fn(&str) -> String,
+{
+    rows.iter()
+        .filter(|row| row.is_sent())
+        .map(|row| (substitute(&row.key), substitute(&row.value)))
+        .collect()
+}
+
 /// `url` with `name=value` appended to its query string.
 fn append_query(url: String, name: &str, value: &str) -> String {
     let separator = if url.contains('?') { '&' } else { '?' };
     format!("{url}{separator}{name}={value}")
 }
 
-impl<E: WebSocketExecutor> RequestPanel<E> {
+impl RequestPanel {
+    /// The environments a send fills `{{variables}}` from, when an explorer
+    /// is connected.
+    pub(super) fn env_state(&self, cx: &gpui::App) -> Option<EnvironmentState> {
+        let explorer = self.explorer_panel.as_ref()?;
+        Some(explorer.read(cx).env_state().clone())
+    }
+
+    /// Fills `{{variables}}` from the active environment; text passes as is
+    /// without one. It owns its copy, so a send can move it to a thread.
+    pub(super) fn substituter(&self, cx: &gpui::App) -> impl Fn(&str) -> String + 'static {
+        let env_state = self.env_state(cx);
+        move |s: &str| {
+            env_state
+                .as_ref()
+                .map_or_else(|| s.to_string(), |env| env.substitute(s))
+        }
+    }
+
+    /// The active environment's variables, which scripts read and change.
+    pub(super) fn env_vars(&self, cx: &gpui::App) -> HashMap<String, String> {
+        let env_state = self.env_state(cx);
+        let active = env_state.as_ref().and_then(|state| state.active());
+        active
+            .map(|env| env.variables.clone().into_iter().collect())
+            .unwrap_or_default()
+    }
+
     /// The Auth tab's credential, its fields passed through `substitute`.
     /// Send and save both read it, so what is saved is what is sent.
     pub(super) fn auth_part<F>(&self, substitute: &F) -> Option<AuthPart>
@@ -35,7 +78,7 @@ impl<E: WebSocketExecutor> RequestPanel<E> {
                         substitute(&self.basic_username),
                         substitute(&self.basic_password)
                     );
-                    let encoded = base64_encode(credentials.as_bytes());
+                    let encoded = STANDARD.encode(credentials.as_bytes());
                     AuthPart::Header(AUTHORIZATION.into(), format!("Basic {encoded}"))
                 }),
             AuthType::ApiKey => {
@@ -69,11 +112,7 @@ impl<E: WebSocketExecutor> RequestPanel<E> {
     where
         F: Fn(&str) -> String,
     {
-        self.headers
-            .iter()
-            .filter(|h| h.enabled && !h.key.is_empty())
-            .map(|h| (substitute(&h.key), substitute(&h.value)))
-            .collect()
+        sent_pairs(&self.headers, substitute)
     }
 
     /// Every header an HTTP style request sends: the enabled ones, then auth.

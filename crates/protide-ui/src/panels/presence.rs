@@ -8,7 +8,6 @@ pub struct Peer {
     pub id: String,
     pub name: String,
     pub last_seen: Instant,
-    pub is_active: bool,
     /// What protocol the peer was discovered through
     pub source: PeerSource,
 }
@@ -17,7 +16,6 @@ pub struct Peer {
 pub enum PeerSource {
     UDPBroadcast,
     P2P,
-    FileSync,
 }
 
 impl Peer {
@@ -26,7 +24,6 @@ impl Peer {
             id,
             name,
             last_seen: Instant::now(),
-            is_active: true,
             source,
         }
     }
@@ -107,7 +104,6 @@ impl PresenceManager {
     pub fn upsert_peer(&mut self, id: String, name: String, source: PeerSource) {
         if let Some(existing) = self.peers.iter_mut().find(|p| p.id == id) {
             existing.last_seen = Instant::now();
-            existing.is_active = true;
             existing.name = name;
         } else {
             self.peers.push(Peer::new(id, name, source));
@@ -123,11 +119,6 @@ impl PresenceManager {
     pub fn reap_stale(&mut self) {
         let cutoff = Instant::now() - Duration::from_secs(30);
         self.peers.retain(|p| p.last_seen > cutoff);
-    }
-
-    /// Get active peers
-    pub fn active_peers(&self) -> &[Peer] {
-        &self.peers
     }
 
     /// Number of active peers

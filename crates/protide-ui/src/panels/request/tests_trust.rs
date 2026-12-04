@@ -8,12 +8,11 @@ use crate::panels::request::script_trust::PRE_SCRIPT;
 use crate::panels::response::ResponsePanel;
 use crate::test_support::init_theme;
 use gpui::{AppContext, Entity, TestAppContext, VisualTestContext, WeakEntity};
-use protide_core::execution::ws::TungsteniteExecutor;
 use std::io::{Read, Write};
 use std::net::TcpListener;
 use std::time::{Duration, Instant};
 
-type TestPanel = RequestPanel<TungsteniteExecutor>;
+type TestPanel = RequestPanel;
 
 const SCRIPT: &str = "env.set('ran', 'yes');";
 

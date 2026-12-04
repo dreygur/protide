@@ -1,3 +1,4 @@
+use super::super::request_types::CONTENT_TYPE;
 use super::super::request_utils::url_encode;
 use super::*;
 
@@ -16,7 +17,7 @@ fn picked_file(field: &FormField) -> Option<&std::path::PathBuf> {
         .flatten()
 }
 
-impl<E: WebSocketExecutor> RequestPanel<E> {
+impl RequestPanel {
     /// Add the body type's Content-Type for a text body unless the user set
     /// one. Multipart is left alone: reqwest adds it with the boundary.
     pub(super) fn add_body_content_type(
@@ -26,7 +27,7 @@ impl<E: WebSocketExecutor> RequestPanel<E> {
     ) {
         if let (ExecutionBody::Text(_), Some(content_type)) = (body, self.body_type.content_type())
         {
-            add_default_header(headers, "Content-Type", content_type);
+            add_default_header(headers, CONTENT_TYPE, content_type);
         }
     }
 
@@ -47,7 +48,7 @@ impl<E: WebSocketExecutor> RequestPanel<E> {
     {
         self.form_data
             .iter()
-            .filter(|f| f.enabled && !f.key.is_empty() && f.field_type != FormFieldType::File)
+            .filter(|f| f.is_sent() && f.field_type != FormFieldType::File)
             .map(|f| {
                 let key = url_encode(&substitute(&f.key));
                 format!("{key}={}", url_encode(&substitute(&f.value)))
@@ -62,7 +63,7 @@ impl<E: WebSocketExecutor> RequestPanel<E> {
     {
         self.form_data
             .iter()
-            .filter(|f| f.enabled && !f.key.is_empty())
+            .filter(|f| f.is_sent())
             .filter_map(|f| {
                 let value = match f.field_type {
                     FormFieldType::Text => FormPartValue::Text(substitute(&f.value)),

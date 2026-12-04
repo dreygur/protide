@@ -37,10 +37,6 @@ impl MockServer {
         self.shutdown_tx.is_some()
     }
 
-    pub fn addr(&self) -> Option<SocketAddr> {
-        self.addr
-    }
-
     /// Takes effect on the next `start`.
     pub fn set_port(&mut self, port: u16) {
         self.port = port;
@@ -68,20 +64,6 @@ impl MockServer {
         self.routes.read().map(|r| r.clone()).unwrap_or_default()
     }
 
-    pub fn update_route(&mut self, index: usize, route: MockRoute) {
-        if let Ok(mut routes) = self.routes.write()
-            && index < routes.len()
-        {
-            routes[index] = route;
-        }
-    }
-
-    pub fn clear_routes(&mut self) {
-        if let Ok(mut routes) = self.routes.write() {
-            routes.clear();
-        }
-    }
-
     pub fn set_record_mode(&mut self, enabled: bool, target: Option<String>) {
         self.record_mode
             .store(enabled, std::sync::atomic::Ordering::Relaxed);
@@ -92,10 +74,6 @@ impl MockServer {
 
     pub fn is_recording(&self) -> bool {
         self.record_mode.load(std::sync::atomic::Ordering::Relaxed)
-    }
-
-    pub fn record_target(&self) -> Option<String> {
-        self.record_target.read().ok().and_then(|t| t.clone())
     }
 
     pub fn drain_recorded(&mut self) -> Vec<MockRoute> {
@@ -207,44 +185,6 @@ mod tests {
     }
 
     #[test]
-    fn test_mock_server_creation() {
-        let server = MockServer::new(9999);
-        assert!(!server.is_running());
-        assert_eq!(server.routes().len(), 0);
-    }
-
-    #[test]
-    fn test_add_route() {
-        let mut server = MockServer::new(9999);
-        server.add_route(MockRoute::new(
-            HttpMethod::Get,
-            "/test",
-            MockResponse::ok("Hello"),
-        ));
-        assert_eq!(server.routes().len(), 1);
-    }
-
-    #[test]
-    fn test_server_start_stop() {
-        let mut server = MockServer::new(0);
-        server.add_route(MockRoute::new(
-            HttpMethod::Get,
-            "/health",
-            MockResponse::ok(r#"{"status":"ok"}"#).with_header("Content-Type", "application/json"),
-        ));
-
-        let result = server.start();
-        assert!(result.is_ok());
-        assert!(server.is_running());
-
-        let addr = result.unwrap();
-        assert!(addr.port() > 0);
-
-        server.stop();
-        assert!(!server.is_running());
-    }
-
-    #[test]
     fn a_route_serves_its_configured_body() {
         let mut server = MockServer::new(0);
         server.add_route(MockRoute::new(
@@ -253,6 +193,7 @@ mod tests {
             MockResponse::new(201, r#"{"id":7}"#).with_header("Content-Type", "application/json"),
         ));
         let addr = server.start().expect("server should start");
+        assert!(server.is_running());
 
         let resp = test_client()
             .get(format!("http://{}/user", addr))
@@ -262,6 +203,7 @@ mod tests {
         assert_eq!(resp.status(), 201);
         assert_eq!(resp.text().expect("body"), r#"{"id":7}"#);
         server.stop();
+        assert!(!server.is_running());
     }
 
     #[test]
@@ -411,30 +353,20 @@ mod tests {
         let mut server_a = MockServer::new(0);
         let mut server_b = MockServer::new(0);
 
-        // Placeholder targets - the real target URL needs the other server's
-        // port, which is only known after both servers have started.
+        // Each route needs the other server's port, known only once both
+        // run; a running server picks up routes added later.
+        let addr_a = server_a.start().expect("server A should start");
+        let addr_b = server_b.start().expect("server B should start");
         server_a.add_route(MockRoute::proxy(
             HttpMethod::Get,
             "/loop",
-            "http://placeholder",
+            format!("http://{}", addr_b),
         ));
         server_b.add_route(MockRoute::proxy(
             HttpMethod::Get,
             "/loop",
-            "http://placeholder",
+            format!("http://{}", addr_a),
         ));
-
-        let addr_a = server_a.start().expect("server A should start");
-        let addr_b = server_b.start().expect("server B should start");
-
-        server_a.update_route(
-            0,
-            MockRoute::proxy(HttpMethod::Get, "/loop", format!("http://{}", addr_b)),
-        );
-        server_b.update_route(
-            0,
-            MockRoute::proxy(HttpMethod::Get, "/loop", format!("http://{}", addr_a)),
-        );
 
         let resp = test_client()
             .get(format!("http://{}/loop", addr_a))

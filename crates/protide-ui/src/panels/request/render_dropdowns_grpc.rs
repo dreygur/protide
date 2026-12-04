@@ -10,7 +10,6 @@ use super::super::request_types::GrpcStreamingType;
 use super::RequestPanel;
 use crate::components::ui_kit::{listbox_option, menu_popup, menu_surface, select_trigger};
 use crate::theme::{self, MONO_FONT, sizes, text};
-use protide_core::execution::ws::WebSocketExecutor;
 
 /// Which of the two gRPC pickers.
 #[derive(Clone, Copy, PartialEq)]
@@ -34,7 +33,7 @@ pub(super) fn streaming_badge(kind: GrpcStreamingType, cx: &impl gpui::AppContex
         .child(kind.label())
 }
 
-impl<E: WebSocketExecutor> RequestPanel<E> {
+impl RequestPanel {
     fn grpc_picker_open(&self, picker: GrpcPicker) -> bool {
         match picker {
             GrpcPicker::Service => self.grpc_service_picker_open,
@@ -197,7 +196,6 @@ mod tests {
     use crate::panels::response::ResponsePanel;
     use crate::test_support::init_theme;
     use gpui::{AppContext as _, Modifiers, TestAppContext, point, px};
-    use protide_core::execution::ws::TungsteniteExecutor;
 
     /// The picker opens under its select, a second click on the select
     /// closes it, and a mouse down anywhere else closes it too.
@@ -206,7 +204,7 @@ mod tests {
         init_theme(cx);
         let (p, cx) = cx.add_window_view(|window, cx| {
             let response = cx.new(|cx| ResponsePanel::new(window, cx));
-            RequestPanel::<TungsteniteExecutor>::new(window, cx, response)
+            RequestPanel::new(window, cx, response)
         });
         p.update(cx, |p, cx| {
             p.grpc_services = vec!["chat.Greeter".into()];

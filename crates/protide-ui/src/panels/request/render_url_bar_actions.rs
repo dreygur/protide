@@ -9,7 +9,6 @@ use crate::components::toolbar_btn;
 use crate::components::ui_kit::{ButtonKind, KbdStyle, button, kbd, status_dot, tooltip_text};
 use crate::main_window::shortcuts::SEND_KEYS;
 use crate::theme::{self, sizes, text};
-use protide_core::execution::ws::WebSocketExecutor;
 
 /// Fits "Saved!" and the changed on disk dot, so the label swap never moves the URL field.
 const SAVE_BTN_W: f32 = 64.0;
@@ -26,7 +25,7 @@ pub(super) enum SendAction {
     Disconnect,
 }
 
-impl<E: WebSocketExecutor> RequestPanel<E> {
+impl RequestPanel {
     pub(super) fn send_action(&self) -> SendAction {
         if self.is_loading() {
             return SendAction::Cancel;

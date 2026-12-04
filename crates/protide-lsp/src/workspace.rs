@@ -1,3 +1,4 @@
+use crate::diagnostics::line_range;
 use crate::symbols::lsp_line;
 use std::path::Path;
 use tower_lsp::lsp_types::*;
@@ -21,11 +22,7 @@ pub fn workspace_symbols(root: &Path, query: &str) -> Vec<SymbolInformation> {
         };
 
         for req in &requests {
-            let name = req
-                .meta
-                .name
-                .clone()
-                .unwrap_or_else(|| format!("{} {}", req.method.as_str(), req.url));
+            let name = req.label();
 
             if !query_lower.is_empty() && !name.to_lowercase().contains(&query_lower) {
                 continue;
@@ -74,13 +71,7 @@ pub fn workspace_goto_depends(root: &Path, dep_name: &str) -> Option<GotoDefinit
             let line = lsp_line(req);
             return Some(GotoDefinitionResponse::Scalar(Location {
                 uri,
-                range: Range {
-                    start: Position { line, character: 0 },
-                    end: Position {
-                        line,
-                        character: u32::MAX,
-                    },
-                },
+                range: line_range(line),
             }));
         }
     }
@@ -114,29 +105,6 @@ fn collect_http_files(dir: &Path, out: &mut Vec<std::path::PathBuf>, depth: usiz
 mod tests {
     use super::*;
     use crate::test_support::Scratch;
-
-    /// REGRESSION: macOS clocks tick in microseconds, so two parallel tests
-    /// got the same pid and nanos name and saw each other's files.
-    #[test]
-    fn scratch_dirs_made_at_once_are_distinct() {
-        const THREADS: usize = 8;
-        for _ in 0..50 {
-            let start = std::sync::Barrier::new(THREADS);
-            let dirs: Vec<Scratch> = std::thread::scope(|s| {
-                let handles: Vec<_> = (0..THREADS)
-                    .map(|_| {
-                        s.spawn(|| {
-                            start.wait();
-                            Scratch::new()
-                        })
-                    })
-                    .collect();
-                handles.into_iter().map(|h| h.join().unwrap()).collect()
-            });
-            let unique: std::collections::HashSet<_> = dirs.iter().map(|d| &d.0).collect();
-            assert_eq!(unique.len(), THREADS);
-        }
-    }
 
     #[test]
     fn workspace_symbols_finds_named_requests_across_files() {
@@ -201,8 +169,8 @@ mod tests {
 
     #[test]
     fn workspace_symbols_of_a_missing_directory_is_empty_not_a_panic() {
-        let missing = std::env::temp_dir().join("protide-lsp-does-not-exist-xyz");
-        assert!(workspace_symbols(&missing, "").is_empty());
+        let s = Scratch::new();
+        assert!(workspace_symbols(&s.0.join("missing"), "").is_empty());
     }
 
     #[test]

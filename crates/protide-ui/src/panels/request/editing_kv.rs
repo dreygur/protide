@@ -2,7 +2,7 @@ use super::super::request_types::KvList;
 use super::*;
 use gpui::Context;
 
-impl<E: WebSocketExecutor> RequestPanel<E> {
+impl RequestPanel {
     pub(super) fn toggle_header(&mut self, index: usize, cx: &mut Context<Self>) {
         if let Some(header) = self.headers.get_mut(index) {
             header.enabled = !header.enabled;

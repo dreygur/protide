@@ -1,5 +1,5 @@
 use crate::components::selection::TextSelection;
-use crate::panels::explorer::{CollectionItem, ExplorerPanel};
+use crate::panels::explorer::ExplorerPanel;
 use gpui::{Context, Entity, ScrollHandle};
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
@@ -79,16 +79,5 @@ impl DocsPanel {
         {
             self.select(detail.path.clone(), detail.index);
         }
-    }
-
-    /// Every row of the list: folders, files, and the requests of a file
-    /// holding several, so each one is reachable.
-    pub(super) fn flatten(items: &[CollectionItem], depth: usize) -> Vec<(CollectionItem, usize)> {
-        let mut out = Vec::new();
-        for item in items {
-            out.push((item.clone(), depth));
-            out.extend(Self::flatten(&item.children, depth + 1));
-        }
-        out
     }
 }

@@ -60,7 +60,7 @@ pub enum WsCommand {
     Disconnect,
 }
 
-/// Thin session handle returned by `WebSocketExecutor::connect`.
+/// Thin session handle returned by `TungsteniteExecutor::connect`.
 /// The UI owns this; dropping `cmd_tx` is equivalent to sending `Disconnect`.
 pub struct WsHandle {
     pub cmd_tx: mpsc::Sender<WsCommand>,
@@ -77,39 +77,36 @@ pub struct WsConnectionParams {
     pub env_vars: HashMap<String, String>,
 }
 
-/// Abstracts over WebSocket backends.
-///
-/// The `'static` supertrait is required so `RequestPanel<E>` can be used as a
-/// GPUI entity (which demands `'static` on its type parameter).
-pub trait WebSocketExecutor: 'static {
-    /// Open a connection. Returns immediately; the session runs in a background thread.
-    fn connect(params: WsConnectionParams) -> WsHandle
-    where
-        Self: Sized;
+/// Run `session` to the end on its own thread and tokio runtime, since no
+/// session future may run on the UI executor. `fail` reports a runtime
+/// that cannot start.
+pub(super) fn spawn_session<F: std::future::Future<Output = ()>>(
+    session: impl FnOnce() -> F + Send + 'static,
+    fail: impl FnOnce(std::io::Error) + Send + 'static,
+) {
+    std::thread::spawn(move || match tokio::runtime::Runtime::new() {
+        Ok(rt) => rt.block_on(session()),
+        Err(e) => fail(e),
+    });
 }
 
 /// Production WebSocket executor backed by `tokio-tungstenite`.
 pub struct TungsteniteExecutor;
 
-impl WebSocketExecutor for TungsteniteExecutor {
-    fn connect(params: WsConnectionParams) -> WsHandle {
+impl TungsteniteExecutor {
+    /// Open a connection. Returns at once; the session runs on its own thread.
+    pub fn connect(params: WsConnectionParams) -> WsHandle {
         let (cmd_tx, cmd_rx) = mpsc::channel::<WsCommand>();
         let (event_tx, event_rx) = mpsc::channel::<WsEvent>();
 
-        std::thread::spawn(move || {
-            let rt = match tokio::runtime::Runtime::new() {
-                Ok(rt) => rt,
-                Err(e) => {
-                    let _ = event_tx.send(WsEvent::Error(format!(
-                        "Failed to start WebSocket runtime: {}",
-                        e
-                    )));
-                    return;
-                }
-            };
-            rt.block_on(run_connection(params, cmd_rx, event_tx));
-        });
-
+        let fail_tx = event_tx.clone();
+        spawn_session(
+            move || run_connection(params, cmd_rx, event_tx),
+            move |e| {
+                let msg = format!("Failed to start WebSocket runtime: {e}");
+                let _ = fail_tx.send(WsEvent::Error(msg));
+            },
+        );
         WsHandle { cmd_tx, event_rx }
     }
 }
@@ -161,7 +158,7 @@ fn run_message_script(
     env: &mut HashMap<String, String>,
     message_content: &str,
 ) -> Result<ScriptOutcome, String> {
-    let engine = ScriptEngine::new().map_err(|e| e.to_string())?;
+    let engine = ScriptEngine::new();
     let resp = ScriptResponseData::new(0, "ws_message", message_content.to_string());
     let mut ctx = ScriptContext::new().with_env(env.clone());
     ctx.set_response(resp);
@@ -345,17 +342,45 @@ mod tests {
         }
     }
 
-    /// Dropping the handle (and with it `cmd_tx`) must end the session
-    /// thread rather than leaking it.
+    /// Dropping the handle (and with it `cmd_tx`) must end the session,
+    /// closing the socket, rather than leaking it.
     #[test]
-    fn dropping_handle_does_not_panic() {
-        let handle = TungsteniteExecutor::connect(WsConnectionParams {
-            url: "not a url".to_string(),
-            headers: Vec::new(),
-            on_message_script: String::new(),
-            env_vars: HashMap::new(),
-        });
+    fn dropping_the_handle_closes_the_session() {
+        let server = WsTestServer::spawn(Vec::new());
+        drop(connect_to(&server, Vec::new(), ""));
+        assert_closed(&server);
+    }
+
+    #[test]
+    fn a_sent_message_reaches_the_server_and_is_logged() {
+        let server = WsTestServer::spawn(Vec::new());
+        let handle = connect_to(&server, Vec::new(), "");
+        handle
+            .cmd_tx
+            .send(WsCommand::Send("hi".to_string()))
+            .expect("session alive");
+        match next(&handle) {
+            WsEvent::Message { msg, .. } => {
+                assert_eq!(msg.direction, WsDirection::Sent);
+                assert_eq!(msg.content, "hi");
+            }
+            other => panic!("expected the sent message, got {other:?}"),
+        }
         drop(handle);
+        assert_closed(&server);
+        assert_eq!(server.recording().texts, ["hi"]);
+    }
+
+    /// Wait, bounded, for the server to record a Close frame.
+    fn assert_closed(server: &WsTestServer) {
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        while !server.recording().closed && std::time::Instant::now() < deadline {
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        assert!(
+            server.recording().closed,
+            "no Close frame reached the server"
+        );
     }
 
     fn connect_to(server: &WsTestServer, headers: Vec<(String, String)>, script: &str) -> WsHandle {
@@ -441,15 +466,7 @@ mod tests {
             .send(WsCommand::Disconnect)
             .expect("session alive");
         assert!(matches!(next(&handle), WsEvent::Disconnected));
-
-        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
-        while !server.recording().closed && std::time::Instant::now() < deadline {
-            std::thread::sleep(std::time::Duration::from_millis(10));
-        }
-        assert!(
-            server.recording().closed,
-            "no Close frame reached the server"
-        );
+        assert_closed(&server);
     }
 
     // ── Error formatting ─────────────────────────────────────────────────────

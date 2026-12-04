@@ -154,7 +154,7 @@ pub(super) fn parse_sio_header(raw: &str) -> Option<(u8, String, Option<u32>, &s
     let digit_end = after_ns
         .find(|c: char| !c.is_ascii_digit())
         .unwrap_or(after_ns.len());
-    let (ack_id, data) = if digit_end > 0 && !after_ns.starts_with('[') {
+    let (ack_id, data) = if digit_end > 0 {
         (
             after_ns[..digit_end].parse::<u32>().ok(),
             &after_ns[digit_end..],
@@ -499,6 +499,8 @@ mod tests {
         assert_eq!(payload, r#"[{"a":1},"extra"]"#);
         let (_, single) = parse_event_array(r#"["evt",{"a":1}]"#).expect("parses");
         assert_eq!(single, r#"{"a":1}"#);
+        let (_, none) = parse_event_array(r#"["ping"]"#).expect("parses");
+        assert_eq!(none, "null");
     }
 
     #[test]

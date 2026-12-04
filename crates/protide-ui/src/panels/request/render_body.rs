@@ -10,7 +10,6 @@ use super::RequestPanel;
 use crate::components::icons::{ICON_FILE, ICON_FOLDER, ICON_LG, ICON_MD, icon};
 use crate::components::ui_kit::{ButtonKind, button, count_chip};
 use crate::theme::{self, MONO_FONT, sizes, text};
-use protide_core::execution::ws::WebSocketExecutor;
 
 /// A byte count as "184.2 KB".
 fn human_size(bytes: u64) -> String {
@@ -23,7 +22,7 @@ fn human_size(bytes: u64) -> String {
     }
 }
 
-impl<E: WebSocketExecutor> RequestPanel<E> {
+impl RequestPanel {
     pub(super) fn render_body_tab(
         &mut self,
         window: &Window,
@@ -31,11 +30,7 @@ impl<E: WebSocketExecutor> RequestPanel<E> {
     ) -> gpui::AnyElement {
         let c = theme::current(cx).colors;
         let right = if self.body_type == BodyType::Form {
-            let fields = self
-                .form_data
-                .iter()
-                .filter(|f| f.enabled && !f.key.is_empty())
-                .count();
+            let fields = self.form_data.iter().filter(|f| f.is_sent()).count();
             count_chip(counted(fields, "field"), Some(c.accent), cx)
                 .px(px(12.0))
                 .py(px(2.0))

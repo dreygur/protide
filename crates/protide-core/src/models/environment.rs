@@ -3,7 +3,7 @@
 use crate::storage::{data_file, load_json, save_json};
 use indexmap::IndexMap;
 use serde::{Deserialize, Serialize};
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 const ENVIRONMENTS_FILE: &str = "environments.json";
 
@@ -22,17 +22,14 @@ pub struct Environment {
     pub name: String,
     /// Variables in this environment
     pub variables: IndexMap<String, String>,
-    /// Path to the environment file
-    #[serde(skip)]
-    pub file_path: Option<PathBuf>,
 }
 
 impl Environment {
+    /// An environment with no variables.
     pub fn new(name: impl Into<String>) -> Self {
         Self {
             name: name.into(),
             variables: IndexMap::new(),
-            file_path: None,
         }
     }
 
@@ -62,25 +59,17 @@ impl Environment {
     /// longer depends on map iteration order.
     pub fn substitute(&self, input: &str) -> String {
         let mut result = String::with_capacity(input.len());
-        let mut rest = input;
-        while let Some(start) = rest.find("{{") {
-            result.push_str(&rest[..start]);
-            let after_open = &rest[start + 2..];
-            if let Some(end) = after_open.find("}}") {
-                let var_name = &after_open[..end];
-                match self.variables.get(var_name) {
-                    Some(value) => result.push_str(value),
-                    None => result.push_str(&rest[start..start + 2 + end + 2]),
-                }
-                rest = &after_open[end + 2..];
-            } else {
-                // No closing `}}` - emit the rest verbatim and stop.
-                result.push_str(&rest[start..]);
-                rest = "";
-                break;
+        let mut copied = 0;
+        for span in Self::variable_spans(input) {
+            result.push_str(&input[copied..span.start]);
+            let name = &input[span.start + 2..span.end - 2];
+            match self.variables.get(name) {
+                Some(value) => result.push_str(value),
+                None => result.push_str(&input[span.clone()]),
             }
+            copied = span.end;
         }
-        result.push_str(rest);
+        result.push_str(&input[copied..]);
         result
     }
 
@@ -107,11 +96,6 @@ impl Environment {
             from = end;
         }
         spans
-    }
-
-    /// Check if a string contains any variable references
-    pub fn has_variables(input: &str) -> bool {
-        input.contains("{{") && input.contains("}}")
     }
 }
 
@@ -242,12 +226,6 @@ mod tests {
                 "{body:?}"
             );
         }
-    }
-}
-
-impl Default for Environment {
-    fn default() -> Self {
-        Self::new("Default")
     }
 }
 

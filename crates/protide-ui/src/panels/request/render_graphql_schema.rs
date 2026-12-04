@@ -14,9 +14,8 @@ use crate::components::icons::{
 };
 use crate::components::ui_kit::{ButtonKind, button, empty_state};
 use crate::theme::{self, MONO_FONT, text};
-use protide_core::execution::ws::WebSocketExecutor;
 
-impl<E: WebSocketExecutor> RequestPanel<E> {
+impl RequestPanel {
     pub(super) fn render_graphql_schema_tab(&mut self, cx: &mut Context<Self>) -> gpui::AnyElement {
         let c = theme::current(cx).colors;
         let schema = self.graphql_schema.clone();

@@ -1,5 +1,3 @@
-use gpui::Pixels;
-
 /// Opacity of a disabled control.
 pub const DISABLED_OPACITY: f32 = 0.4;
 
@@ -9,7 +7,6 @@ pub mod sizes {
     pub const INPUT_XS: f32 = 24.0; // inline / extra small input
     pub const INPUT_SM: f32 = 28.0; // text field, small button, select
     pub const INPUT_MD: f32 = 32.0; // URL row controls, listbox option
-    pub const INPUT_LG: f32 = 36.0; // large input, large button
     /// Buttons in a dialog footer.
     pub const DIALOG_BUTTON: f32 = 30.0;
     /// Sub bars, sub strips and the response status row.
@@ -39,10 +36,6 @@ pub mod sizes {
     pub const ICON_BUTTON: f32 = 28.0;
     /// Every drag handle between resizable sections.
     pub const RESIZE_HANDLE: f32 = 4.0;
-    /// Gap between the expand/collapse chevron and the item icon in tree rows.
-    pub const CHEVRON_ICON_GAP: f32 = 4.0;
-    /// Gap between an icon and its adjacent label/badge in tree rows.
-    pub const ICON_TEXT_GAP: f32 = 8.0;
 }
 
 /// Spacing scale for gaps and padding.
@@ -69,37 +62,4 @@ pub mod text {
     pub const DIALOG_TITLE: f32 = 14.0;
     pub const ALERT_TITLE: f32 = 15.0;
     pub const ABOUT_TITLE: f32 = 20.0;
-}
-
-/// Pixel typed component dimensions for use via `theme.sizes.*`.
-#[derive(Clone, Copy)]
-pub struct ComponentSizes {
-    pub input_xs: Pixels,
-    pub input_sm: Pixels,
-    pub input_md: Pixels,
-    pub input_lg: Pixels,
-    pub panel_header: Pixels,
-    pub toolbar: Pixels,
-    pub url_bar: Pixels,
-}
-
-impl ComponentSizes {
-    pub fn new() -> Self {
-        use gpui::px;
-        Self {
-            input_xs: px(sizes::INPUT_XS),
-            input_sm: px(sizes::INPUT_SM),
-            input_md: px(sizes::INPUT_MD),
-            input_lg: px(sizes::INPUT_LG),
-            panel_header: px(sizes::PANEL_HEADER),
-            toolbar: px(sizes::TOOLBAR),
-            url_bar: px(sizes::URL_BAR),
-        }
-    }
-}
-
-impl Default for ComponentSizes {
-    fn default() -> Self {
-        Self::new()
-    }
 }

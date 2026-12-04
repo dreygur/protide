@@ -48,7 +48,7 @@ fn rewritten(
         .ok_or_else(|| format!("request {} is no longer in the file", index + 1))
 }
 
-impl<E: WebSocketExecutor> RequestPanel<E> {
+impl RequestPanel {
     /// Save the current request to a .http file. Returns whether it was
     /// written in place; a request without a file opens a save dialog.
     pub fn save_request(&mut self, cx: &mut Context<Self>) -> bool {

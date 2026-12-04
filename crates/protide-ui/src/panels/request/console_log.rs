@@ -2,6 +2,9 @@
 
 use super::*;
 
+/// The verb a failed live connection (WebSocket, Socket.IO) is logged under.
+pub(super) const CONNECT_METHOD: &str = "CONNECT";
+
 /// Return an actionable troubleshooting hint for DNS/network failures.
 pub(super) fn dns_troubleshoot_hint(err: &str) -> Option<String> {
     let lower = err.to_lowercase();
@@ -52,7 +55,7 @@ pub(super) fn error_entry(
     }
 }
 
-impl<E: WebSocketExecutor> RequestPanel<E> {
+impl RequestPanel {
     /// Add `entry` to the console, when one is connected.
     pub(super) fn log_console(&self, entry: ConsoleEntry, cx: &mut gpui::App) {
         if let Some(console) = &self.console_panel {

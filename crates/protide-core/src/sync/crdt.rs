@@ -80,19 +80,7 @@ impl CrdtStore {
         let id = entry.id;
         match self.entries.get(&id) {
             Some(local) => {
-                // Ordered by (timestamp, node_id) and then by the payload itself.
-                // The payload tie-break is what makes the order *total*: node ids
-                // are not guaranteed unique (the id is persisted under config_dir,
-                // so a cloned machine image or a synced config directory gives two
-                // live nodes the same one). Without it, two same-millisecond edits
-                // from the same node id leave each replica holding whichever it saw
-                // first, and the divergence never heals. Comparing data/deleted is
-                // arbitrary but identical on every replica, which is all convergence
-                // requires. Entries equal on all four are genuinely the same write,
-                // so re-applying one stays idempotent.
-                if (entry.timestamp, &entry.node_id, &entry.data, entry.deleted)
-                    > (local.timestamp, &local.node_id, &local.data, local.deleted)
-                {
+                if entry.wins_over(local) {
                     self.entries.insert(id, entry.clone());
                     MergeResult::Accepted(entry)
                 } else {
@@ -133,24 +121,6 @@ impl CrdtStore {
     pub fn is_empty(&self) -> bool {
         self.entries.is_empty()
     }
-
-    /// Serialize the full store to JSON bytes
-    pub fn serialize(&self) -> Result<Vec<u8>, String> {
-        let entries: Vec<&CrdtEntry> = self.entries.values().collect();
-        serde_json::to_vec(&entries).map_err(|e| e.to_string())
-    }
-
-    /// Deserialize and merge a full snapshot from JSON bytes
-    pub fn deserialize_snapshot(&mut self, bytes: &[u8]) -> Result<usize, String> {
-        let entries: Vec<CrdtEntry> = serde_json::from_slice(bytes).map_err(|e| e.to_string())?;
-        let mut count = 0;
-        for entry in entries {
-            if let MergeResult::Accepted(_) = self.merge_remote(entry) {
-                count += 1;
-            }
-        }
-        Ok(count)
-    }
 }
 
 /// Result of merging a remote entry
@@ -167,12 +137,10 @@ mod tests {
     use super::*;
     use std::collections::BTreeMap;
 
-    // ── Convergence harness ──────────────────────────────────────────────
-    //
-    // A LWW-register CRDT must be a join-semilattice: merging the same set of
-    // operations in ANY delivery order must produce the same state on every
-    // replica. Gossipsub and cloud-folder sync both reorder and re-deliver
-    // messages freely, so anything less is silent data loss.
+    // A last writer wins register must be a join semilattice: merging the
+    // same set of operations in ANY delivery order must produce the same
+    // state on every replica. Gossipsub and cloud folder sync both reorder
+    // and deliver messages again freely, so anything less is silent data loss.
 
     fn entry(id: Uuid, ts: u64, node: &str, data: &str, deleted: bool) -> CrdtEntry {
         CrdtEntry {
@@ -318,13 +286,13 @@ mod tests {
 
     /// A malicious or corrupt remote peer can broadcast a CrdtEntry with
     /// `timestamp: u64::MAX` for any id (merge_remote has no upper-bound
-    /// validation — "higher timestamp always wins"). `update_local`/
+    /// validation: "higher timestamp always wins"). `update_local`/
     /// `delete_local` used to compute `existing.timestamp + 1` unchecked,
     /// which overflowed and panicked in debug builds (or silently wrapped in
     /// release, corrupting LWW ordering) the next time the local user
     /// touched that entry. They now use `saturating_add(1)`, so a
     /// `u64::MAX` timestamp just pins the entry there instead of crashing or
-    /// wrapping — a real but non-exploitable degenerate case.
+    /// wrapping, a real but harmless degenerate case.
     #[test]
     fn test_remote_max_timestamp_then_local_update_does_not_overflow() {
         let node_a = NodeId("aaaa".into());
@@ -359,8 +327,6 @@ mod tests {
         assert_eq!(deleted.timestamp, u64::MAX);
         assert!(deleted.deleted);
     }
-
-    // ── Convergence ──────────────────────────────────────────────────────
 
     /// Concurrent update-vs-delete on the same key, plus a second key edited
     /// concurrently: whatever order the four messages arrive in, every replica
@@ -465,41 +431,6 @@ mod tests {
         assert_eq!(state[&id].data, "year-292-million");
     }
 
-    /// Tombstones must survive a full-snapshot round trip, and re-merging the
-    /// same snapshot must change nothing (idempotent full sync).
-    #[test]
-    fn test_snapshot_roundtrip_is_lossless_and_idempotent() {
-        let node = NodeId("aaaa".into());
-        let mut source = CrdtStore::new(node.clone());
-        let kept = source.apply_local(DataType::Request, "kept".into());
-        let killed = source.apply_local(DataType::Environment, "killed".into());
-        source.delete_local(killed.id);
-
-        let bytes = source.serialize().unwrap();
-        let mut target = CrdtStore::new(NodeId("bbbb".into()));
-        assert_eq!(target.deserialize_snapshot(&bytes).unwrap(), 2);
-        assert_eq!(snapshot(&target), snapshot(&source));
-        assert!(
-            target.get(&killed.id).unwrap().deleted,
-            "tombstone must survive"
-        );
-        assert_eq!(target.get(&kept.id).unwrap().data, "kept");
-
-        // Second application accepts nothing and mutates nothing.
-        let before = snapshot(&target);
-        assert_eq!(target.deserialize_snapshot(&bytes).unwrap(), 0);
-        assert_eq!(snapshot(&target), before);
-    }
-
-    #[test]
-    fn test_deserialize_snapshot_rejects_garbage() {
-        let mut store = CrdtStore::new(NodeId("aaaa".into()));
-        assert!(store.deserialize_snapshot(b"not json").is_err());
-        assert!(store.deserialize_snapshot(b"{}").is_err());
-        assert!(store.deserialize_snapshot(b"[]").is_ok());
-        assert!(store.is_empty());
-    }
-
     /// Two real replicas performing local edits (wall-clock timestamps, not
     /// hand-written ones) must converge once they exchange entries, no matter
     /// which direction the messages flow first.
@@ -575,16 +506,16 @@ mod tests {
     /// whichever it saw first, so replicas permanently disagree and the
     /// difference never heals.
     ///
-    /// Reachable when one node's identity is duplicated: `SyncEngine::new`
-    /// loads the node id from `config_dir()/protide/node_id`
-    /// (`crates/protide/src/main.rs:147`), so cloning a machine image, syncing
-    /// a dotfiles/config directory between laptops, or restoring a backup
-    /// gives two live nodes the same `node_id`. Two same-millisecond edits to
-    /// the same entry then diverge silently.
+    /// Reachable when one node's identity is duplicated: `SyncConfig::lan`
+    /// loads the node id from `config_dir()/protide/node_id`, so cloning a
+    /// machine image, syncing a dotfiles or config directory between
+    /// laptops, or restoring a backup gives two live nodes the same
+    /// `node_id`. Two edits to the same entry in one millisecond then
+    /// diverge silently.
     ///
-    /// FIXED: `merge_remote` now applies a final deterministic tie-break on the
-    /// payload (`data`, then `deleted`), making the order total so both replicas
-    /// pick the same winner.
+    /// FIXED: `CrdtEntry::wins_over`, which `merge_remote` uses, now breaks a
+    /// final tie on the payload (`data`, then `deleted`), making the order
+    /// total so both replicas pick the same winner.
     #[test]
     fn test_identical_timestamp_and_node_id_must_still_converge() {
         let id = Uuid::new_v4();

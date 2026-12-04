@@ -238,11 +238,9 @@ mod tests {
     use super::*;
     use serde_json::json;
 
-    /// A self-referential schema (`Node { children: Node[] }`) previously
-    /// caused unbounded recursion through generate_schema_example ->
-    /// generate_property_example -> generate_schema_example... and would
-    /// stack-overflow-crash the process. Cycle detection via `visited` must
-    /// stop the recursion and return a placeholder instead.
+    /// A self referential schema (`Node { children: Node[] }`) used to
+    /// recurse through `example` and `property_example` until the stack
+    /// overflowed. The `visited` cycle guard must stop it with a placeholder.
     #[test]
     fn test_self_referential_schema_does_not_stack_overflow() {
         let root = json!({

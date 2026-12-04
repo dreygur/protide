@@ -88,6 +88,8 @@ mod tests {
     use super::*;
     use crate::test_support::TempDir;
 
+    type Map = std::collections::HashMap<String, String>;
+
     // FIXED: saves wrote the file in place and dropped every error, so a
     // failed write left a truncated file and nobody heard of it.
     #[test]
@@ -100,5 +102,45 @@ mod tests {
         assert!(write_atomic(&file, "{}").is_err());
         let left: Vec<_> = std::fs::read_dir(tmp.path()).unwrap().collect();
         assert_eq!(left.len(), 1, "only the folder in the way remains");
+    }
+
+    /// Every way a file goes bad (missing, a folder in its place, cut short
+    /// mid write, not JSON, the wrong shape, not UTF 8) loads the default.
+    #[test]
+    fn a_bad_file_loads_the_default() {
+        let tmp = TempDir::new("json-store-bad");
+        assert!(load::<Map>(&tmp.join("missing.json")).is_empty());
+        assert!(load::<Map>(tmp.path()).is_empty(), "a folder in its place");
+        for (name, body) in [
+            ("garbage.json", "}{"),
+            ("truncated.json", "{\"a\": \"b"),
+            ("empty.json", ""),
+            ("whitespace.json", "  \n\t "),
+            ("string.json", "\"just a string\""),
+            ("array.json", "[1,2,3]"),
+            ("null.json", "null"),
+            ("wrong-value.json", "{\"a\": 42}"),
+            ("nul.json", "\0\0\0"),
+        ] {
+            let file = tmp.write(name, body);
+            assert!(load::<Map>(&file).is_empty(), "{name}");
+        }
+        let binary = tmp.join("binary.json");
+        std::fs::write(&binary, [0xffu8, 0xfe, 0x00, 0x80]).unwrap();
+        assert!(load::<Map>(&binary).is_empty(), "not UTF 8");
+    }
+
+    /// A save makes the folders it needs, and a shorter save leaves nothing
+    /// of the longer one before it.
+    #[test]
+    fn a_save_makes_its_folders_and_replaces_the_file() {
+        let tmp = TempDir::new("json-store-save");
+        let file = tmp.join("a").join("b").join("prefs.json");
+        let long: Map = [("a", "1"), ("b", "2")]
+            .map(|(k, v)| (k.into(), v.into()))
+            .into();
+        save(&file, &long);
+        save(&file, &Map::from([("a".to_string(), "1".to_string())]));
+        assert_eq!(load::<Map>(&file).len(), 1);
     }
 }

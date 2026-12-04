@@ -155,9 +155,7 @@ futures-util = "0.3"
 tower-lsp = "0.20"
 
 # gRPC client
-tonic = "0.12"
 prost = "0.13"
-prost-types = "0.13"
 prost-reflect = { version = "0.14", features = ["serde"] }
 protox = "0.7"
 

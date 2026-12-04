@@ -2,11 +2,10 @@ use super::console_log::error_entry;
 use super::*;
 use gpui::Context;
 
-/// The protocol and verb a proto that does not compile is logged under.
-const GRPC_PROTOCOL: &str = "gRPC";
+/// The verb a proto that does not compile is logged under.
 const PARSE_METHOD: &str = "PROTO";
 
-impl<E: WebSocketExecutor> RequestPanel<E> {
+impl RequestPanel {
     pub(super) fn load_proto_file(&mut self, cx: &mut Context<Self>) {
         file_dialog::prompt(
             cx,
@@ -43,7 +42,7 @@ impl<E: WebSocketExecutor> RequestPanel<E> {
                     let message =
                         format!("{e}; services were read from the text, every method as unary");
                     self.log_console(
-                        error_entry(GRPC_PROTOCOL, PARSE_METHOD, &target, message),
+                        error_entry(RequestMode::Grpc.label(), PARSE_METHOD, &target, message),
                         cx,
                     );
                 }

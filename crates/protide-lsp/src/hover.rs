@@ -1,4 +1,5 @@
 use crate::symbols::{offset_in, utf16_offset_to_byte_offset, var_at_cursor};
+use http_parser::set_variable;
 use tower_lsp::lsp_types::*;
 
 const METHOD_DOCS: &[(&str, &str)] = &[
@@ -102,16 +103,10 @@ fn markdown(value: String) -> Hover {
 }
 
 fn find_set_expr<'a>(content: &'a str, var_name: &str) -> Option<&'a str> {
-    content.lines().find_map(|line| {
-        let rest = line.trim_start().strip_prefix("# @set")?;
-        let rest = rest.trim_start();
-        let eq = rest.find('=')?;
-        if rest[..eq].trim() == var_name {
-            Some(rest[eq + 1..].trim())
-        } else {
-            None
-        }
-    })
+    content
+        .lines()
+        .filter_map(set_variable)
+        .find_map(|(name, expr)| (name == var_name).then_some(expr))
 }
 
 /// Word surrounding `utf16_cursor`, an LSP `Position.character` (a UTF-16

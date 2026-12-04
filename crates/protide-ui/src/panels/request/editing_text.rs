@@ -1,7 +1,32 @@
 use super::*;
 use gpui::{Context, Window};
 
-impl<E: WebSocketExecutor> RequestPanel<E> {
+/// What an edit did to the row it touched.
+#[derive(PartialEq)]
+enum RowEdit {
+    /// A disabled row got text and was switched on.
+    TurnedOn,
+    Unchanged,
+}
+
+/// After typing in row `i`: a disabled row that now holds text turns on,
+/// and text in the last row adds a blank row after it.
+fn after_row_edit(rows: &mut Vec<KeyValuePair>, i: usize) -> RowEdit {
+    let mut edit = RowEdit::Unchanged;
+    if let Some(row) = rows.get_mut(i)
+        && !row.enabled
+        && !row.is_blank()
+    {
+        row.enabled = true;
+        edit = RowEdit::TurnedOn;
+    }
+    if i + 1 == rows.len() && rows.last().is_some_and(|row| !row.is_blank()) {
+        rows.push(KeyValuePair::default());
+    }
+    edit
+}
+
+impl RequestPanel {
     pub(super) fn get_edit_text(&self, target: EditTarget) -> &str {
         match target {
             EditTarget::HeaderKey(i) => self.headers.get(i).map(|h| h.key.as_str()).unwrap_or(""),
@@ -219,47 +244,14 @@ impl<E: WebSocketExecutor> RequestPanel<E> {
             }
             match target {
                 EditTarget::ParamKey(i) | EditTarget::ParamValue(i) => {
-                    let (key_empty, val_empty) = self
-                        .params
-                        .get(i)
-                        .map_or((true, true), |p| (p.key.is_empty(), p.value.is_empty()));
-                    if let Some(param) = self.params.get_mut(i)
-                        && !param.enabled
-                        && (!key_empty || !val_empty)
-                    {
-                        param.enabled = true;
+                    if after_row_edit(&mut self.params, i) == RowEdit::TurnedOn {
                         self.sync_url_from_params(cx);
                     }
-                    if i + 1 == self.params.len()
-                        && self
-                            .params
-                            .last()
-                            .is_some_and(|p| !p.key.is_empty() || !p.value.is_empty())
-                    {
-                        self.params.push(KeyValuePair::default());
-                        cx.notify();
-                    }
+                    cx.notify();
                 }
                 EditTarget::HeaderKey(i) | EditTarget::HeaderValue(i) => {
-                    let (key_empty, val_empty) = self
-                        .headers
-                        .get(i)
-                        .map_or((true, true), |h| (h.key.is_empty(), h.value.is_empty()));
-                    if let Some(header) = self.headers.get_mut(i)
-                        && !header.enabled
-                        && (!key_empty || !val_empty)
-                    {
-                        header.enabled = true;
-                    }
-                    if i + 1 == self.headers.len()
-                        && self
-                            .headers
-                            .last()
-                            .is_some_and(|h| !h.key.is_empty() || !h.value.is_empty())
-                    {
-                        self.headers.push(KeyValuePair::default());
-                        cx.notify();
-                    }
+                    after_row_edit(&mut self.headers, i);
+                    cx.notify();
                 }
                 _ => {}
             }

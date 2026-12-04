@@ -2,7 +2,10 @@ use super::super::request_utils::split_grpc_url;
 use super::init::{DEFAULT_GRAPHQL_QUERY, DEFAULT_WS_MESSAGE, EMPTY_JSON};
 use super::*;
 
-impl<E: WebSocketExecutor> RequestPanel<E> {
+/// The path segment a tRPC URL's procedure follows.
+const TRPC_SEGMENT: &str = "/trpc/";
+
+impl RequestPanel {
     /// Reset every per request field to its default so a loaded request that
     /// leaves a field undefined never inherits the previous request's value.
     /// Auth is reset too: a saved request carries it as a plain header.
@@ -48,9 +51,7 @@ impl<E: WebSocketExecutor> RequestPanel<E> {
             self.method = m;
         }
 
-        self.url = url;
-        let char_count = self.url.chars().count();
-        self.url_selection = char_count..char_count;
+        self.set_url(url);
 
         self.headers = headers
             .into_iter()
@@ -109,9 +110,7 @@ impl<E: WebSocketExecutor> RequestPanel<E> {
                 if let Some(m) = HttpMethod::from_str(req.method.as_str()) {
                     self.method = m;
                 }
-                self.url = req.url.clone();
-                let len = self.url.chars().count();
-                self.url_selection = len..len;
+                self.set_url(req.url.clone());
                 if let Some(body) = &req.body {
                     self.set_body_content(body, cx);
                 }
@@ -119,9 +118,7 @@ impl<E: WebSocketExecutor> RequestPanel<E> {
             }
             Protocol::GraphQL => {
                 self.method = HttpMethod::Post;
-                self.url = req.url.clone();
-                let len = self.url.chars().count();
-                self.url_selection = len..len;
+                self.set_url(req.url.clone());
                 if let Some(body) = &req.body
                     && let Ok(json) = serde_json::from_str::<serde_json::Value>(body)
                 {
@@ -138,9 +135,7 @@ impl<E: WebSocketExecutor> RequestPanel<E> {
                 }
             }
             Protocol::WebSocket => {
-                self.url = req.url.clone();
-                let len = self.url.chars().count();
-                self.url_selection = len..len;
+                self.set_url(req.url.clone());
                 if let Some(body) = &req.body {
                     self.queue_editor(PendingEditor::WsMessage, body.clone());
                 }
@@ -148,9 +143,7 @@ impl<E: WebSocketExecutor> RequestPanel<E> {
             Protocol::Grpc => {
                 // The URL bar holds the server; the service and method part is
                 // the method picker's, and is written back on save.
-                self.url = split_grpc_url(&req.url).0.to_string();
-                let len = self.url.chars().count();
-                self.url_selection = len..len;
+                self.set_url(split_grpc_url(&req.url).0.to_string());
                 if let Some(body) = &req.body {
                     self.queue_editor(PendingEditor::GrpcMessage, body.clone());
                 }
@@ -158,22 +151,20 @@ impl<E: WebSocketExecutor> RequestPanel<E> {
             Protocol::Trpc => {
                 self.method = HttpMethod::Post;
                 let url = req.url.as_str();
-                if let Some(idx) = url.find("/trpc/") {
-                    self.url = url[..idx + 6].to_string();
-                    self.trpc_procedure = url[idx + 6..].to_string();
-                } else {
-                    self.url = url.to_string();
+                match url.find(TRPC_SEGMENT) {
+                    Some(idx) => {
+                        let (base, procedure) = url.split_at(idx + TRPC_SEGMENT.len());
+                        self.set_url(base.to_string());
+                        self.trpc_procedure = procedure.to_string();
+                    }
+                    None => self.set_url(url.to_string()),
                 }
-                let len = self.url.chars().count();
-                self.url_selection = len..len;
                 if let Some(body) = &req.body {
                     self.queue_editor(PendingEditor::TrpcParams, body.clone());
                 }
             }
             Protocol::SocketIO => {
-                self.url = req.url.clone();
-                let len = self.url.chars().count();
-                self.url_selection = len..len;
+                self.set_url(req.url.clone());
                 self.load_sio(req);
             }
         }

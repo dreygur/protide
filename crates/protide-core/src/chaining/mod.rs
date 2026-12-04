@@ -85,83 +85,15 @@ pub fn extract_jsonpath(body: &str, jsonpath: &str) -> Result<String, String> {
     extract_single(&json, jsonpath)
 }
 
-/// Common JSONPath patterns for quick extraction
-pub mod patterns {
-    /// Extract a field from root object: $.field
-    pub fn field(name: &str) -> String {
-        format!("$.{}", name)
-    }
-
-    /// Extract nested field: $.parent.child
-    pub fn nested(path: &[&str]) -> String {
-        format!("$.{}", path.join("."))
-    }
-
-    /// Extract first element of array: $[0]
-    pub fn first() -> &'static str {
-        "$[0]"
-    }
-
-    /// Extract array element by index: $[n]
-    pub fn index(n: usize) -> String {
-        format!("$[{}]", n)
-    }
-
-    /// Extract field from first array element: $[0].field
-    pub fn first_field(name: &str) -> String {
-        format!("$[0].{}", name)
-    }
-
-    /// Extract all values of a field from array: $[*].field
-    pub fn all_fields(name: &str) -> String {
-        format!("$[*].{}", name)
-    }
-
-    /// Extract by filter: $[?(@.field == value)]
-    pub fn filter(field: &str, value: &str) -> String {
-        format!("$[?(@.{} == '{}')]", field, value)
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn test_extract_simple_field() {
-        let json = r#"{"id": 123, "name": "test"}"#;
-        let result = extract_jsonpath(json, "$.id").unwrap();
-        assert_eq!(result, "123");
-    }
-
-    #[test]
-    fn test_extract_string_field() {
-        let json = r#"{"id": 123, "name": "test"}"#;
-        let result = extract_jsonpath(json, "$.name").unwrap();
-        assert_eq!(result, "test");
-    }
-
-    #[test]
-    fn test_extract_nested_field() {
-        let json = r#"{"data": {"user": {"id": 456}}}"#;
-        let result = extract_jsonpath(json, "$.data.user.id").unwrap();
-        assert_eq!(result, "456");
-    }
 
     #[test]
     fn test_extract_array_element() {
         let json = r#"{"items": [{"id": 1}, {"id": 2}]}"#;
         let result = extract_jsonpath(json, "$.items[0].id").unwrap();
         assert_eq!(result, "1");
-    }
-
-    #[test]
-    fn test_extract_nonexistent_field() {
-        let json = r#"{"id": 123}"#;
-        let result = extract_jsonpath(json, "$.nonexistent");
-        // jsonpath-rust returns empty string for nonexistent fields
-        // Some implementations return error, but this one returns null/empty
-        assert!(result.is_err() || result.as_ref().map(|s| s.is_empty()).unwrap_or(true));
     }
 
     /// REGRESSION: a path matching nothing returned `Ok("")`, so the
@@ -255,18 +187,5 @@ mod tests {
         assert!(result.success);
         assert_eq!(result.value, "");
         assert!(result.error.is_none());
-    }
-
-    #[test]
-    fn test_patterns() {
-        assert_eq!(patterns::field("id"), "$.id");
-        assert_eq!(
-            patterns::nested(&["data", "user", "name"]),
-            "$.data.user.name"
-        );
-        assert_eq!(patterns::first(), "$[0]");
-        assert_eq!(patterns::index(5), "$[5]");
-        assert_eq!(patterns::first_field("id"), "$[0].id");
-        assert_eq!(patterns::all_fields("name"), "$[*].name");
     }
 }

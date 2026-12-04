@@ -11,13 +11,9 @@ use super::RequestPanel;
 use crate::components::tab_item;
 use crate::components::ui_kit::{count_chip, status_dot, tab_strip};
 use crate::theme::{self, Colors, text};
-use protide_core::execution::ws::WebSocketExecutor;
 
 fn active_count(pairs: &[KeyValuePair]) -> usize {
-    pairs
-        .iter()
-        .filter(|p| p.enabled && !p.key.is_empty())
-        .count()
+    pairs.iter().filter(|p| p.is_sent()).count()
 }
 
 /// How a live connection reads at the right of the tab strip: label, colour,
@@ -31,7 +27,7 @@ fn connection_badge(state: WsConnectionState, c: &Colors) -> (&'static str, Hsla
     }
 }
 
-impl<E: WebSocketExecutor> RequestPanel<E> {
+impl RequestPanel {
     /// The number a tab label carries; 0 shows none.
     pub(super) fn tab_count(&self, label: &str) -> usize {
         match label {

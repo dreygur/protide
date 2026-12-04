@@ -10,7 +10,6 @@ use gpui::{
     div, prelude::*, px,
 };
 use gpui_component::{Sizable, input::Input};
-use protide_core::execution::ws::WebSocketExecutor;
 
 /// The colour of a procedure kind: queries read like GET, mutations like POST.
 pub(super) fn kind_color(kind: TrpcProcKind, c: &Colors) -> Hsla {
@@ -91,7 +90,7 @@ pub(super) fn row_action(
         )
 }
 
-impl<E: WebSocketExecutor> RequestPanel<E> {
+impl RequestPanel {
     pub(super) fn render_pg_proc_row(
         &self,
         idx: usize,

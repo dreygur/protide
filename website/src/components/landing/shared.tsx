@@ -24,6 +24,9 @@ export function Badge({
   );
 }
 
+/** Staggers a `data-animate` element's entrance by `ms`. */
+export const animDelay = (ms: number) => ({ "--anim-delay": `${ms}ms` }) as React.CSSProperties;
+
 const BUTTON_BASE =
   "inline-flex items-center gap-2 px-6 py-3 text-sm font-semibold no-underline transition-all duration-200";
 

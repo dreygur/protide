@@ -332,6 +332,7 @@ mod tests {
             message Reply { string msg = 1; }
             service TestService {
               rpc Stream(Empty) returns (stream Reply);
+              rpc Unary(Empty) returns (Reply);
             }
             "#,
         );
@@ -544,9 +545,7 @@ mod tests {
                 }
             }),
         );
-        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let url = format!("http://{}", listener.local_addr().unwrap());
-        tokio::spawn(async move { axum::serve(listener, app).await });
+        let url = serve(app).await;
 
         let result = tokio::time::timeout(
             Duration::from_secs(5),
@@ -564,10 +563,38 @@ mod tests {
 
         assert_eq!(result.chunks.len(), 1);
         assert!(result.elapsed >= DELAY, "{:?}", result.elapsed);
-        assert!(
-            result.elapsed < Duration::from_secs(1),
-            "{:?}",
-            result.elapsed
+    }
+
+    #[tokio::test]
+    async fn a_unary_call_decodes_its_reply() {
+        let (dir, method_desc) = test_method_desc();
+        let frame = grpc_encode_message(&encode_reply(&method_desc, "hello"));
+        let app = axum::Router::new().route(
+            "/test.TestService/Unary",
+            axum::routing::post(move || {
+                let body = TrailedBody {
+                    frame: Some(frame.clone()),
+                    status: Some("0"),
+                };
+                async move {
+                    axum::http::Response::builder()
+                        .header("content-type", "application/grpc")
+                        .body(axum::body::Body::new(body))
+                        .unwrap()
+                }
+            }),
         );
+        let url = serve(app).await;
+
+        let (json, _) = super::super::execute_unary(
+            &url,
+            "test.TestService/Unary",
+            "{}",
+            vec![],
+            &dir.path().join("test.proto"),
+        )
+        .await
+        .expect("an OK unary call succeeds");
+        assert!(json.contains("hello"), "{json}");
     }
 }

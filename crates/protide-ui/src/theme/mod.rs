@@ -8,7 +8,7 @@ mod colors;
 mod tokens;
 
 pub use colors::Colors;
-pub use tokens::{ComponentSizes, DISABLED_OPACITY, sizes, space, text};
+pub use tokens::{DISABLED_OPACITY, sizes, space, text};
 
 use gpui::{App, Hsla};
 
@@ -71,7 +71,6 @@ pub struct Theme {
     pub colors: Colors,
     pub is_dark: bool,
     pub mode: ThemeMode,
-    pub sizes: ComponentSizes,
 }
 
 impl Theme {
@@ -80,7 +79,6 @@ impl Theme {
             colors: Colors::dark(),
             is_dark: true,
             mode: ThemeMode::System,
-            sizes: ComponentSizes::new(),
         }
     }
 
@@ -89,7 +87,6 @@ impl Theme {
             colors: Colors::light(),
             is_dark: false,
             mode: ThemeMode::System,
-            sizes: ComponentSizes::new(),
         }
     }
 
@@ -277,16 +274,28 @@ mod tests {
     const ALL_MODES: [ThemeMode; 3] = [ThemeMode::System, ThemeMode::Light, ThemeMode::Dark];
 
     /// REGRESSION: the status bar's "Socket.IO" label fell through to grey.
+    /// Labels arrive in any case, from the mode toggle and from history.
     #[test]
-    fn every_mode_label_has_its_protocol_colour() {
+    fn every_protocol_label_maps_to_its_colour() {
         let theme = Theme::dark();
         let c = &theme.colors;
         for (label, colour) in [
             ("WebSocket", c.protocol_ws),
+            ("websocket", c.protocol_ws),
+            ("WEBSOCKET", c.protocol_ws),
+            ("WS", c.protocol_ws),
             ("Socket.IO", c.protocol_ws),
+            ("SIO", c.protocol_ws),
             ("gRPC", c.protocol_grpc),
+            ("GRPC", c.protocol_grpc),
             ("tRPC", c.protocol_grpc),
+            ("TRPC", c.protocol_grpc),
             ("GraphQL", c.protocol_graphql),
+            ("GRAPHQL", c.protocol_graphql),
+            ("GQL", c.protocol_graphql),
+            ("get", c.method_get),
+            ("Get", c.method_get),
+            ("gEt", c.method_get),
         ] {
             assert_eq!(theme.method_color(label), colour, "{label}");
         }
@@ -447,45 +456,6 @@ mod tests {
             let (l, d) = (light.method_color(m).h, dark.method_color(m).h);
             let diff = (l - d).abs().min(1.0 - (l - d).abs());
             assert!(diff * 360.0 < 1.0, "{m}: light hue {l} vs dark hue {d}");
-        }
-    }
-
-    #[test]
-    fn method_colours_are_case_insensitive() {
-        let theme = Theme::dark();
-        for m in ["get", "Get", "gEt"] {
-            assert_eq!(theme.method_color(m), theme.colors.method_get, "{m}");
-        }
-        assert_eq!(
-            theme.method_color("websocket"),
-            theme.colors.protocol_ws,
-            "lowercase protocol labels must resolve too"
-        );
-    }
-
-    #[test]
-    fn protocol_labels_map_to_their_protocol_colour() {
-        let theme = Theme::dark();
-        for label in ["WS", "WEBSOCKET", "SIO"] {
-            assert_eq!(
-                theme.method_color(label),
-                theme.colors.protocol_ws,
-                "{label}"
-            );
-        }
-        for label in ["GRPC", "TRPC"] {
-            assert_eq!(
-                theme.method_color(label),
-                theme.colors.protocol_grpc,
-                "{label}"
-            );
-        }
-        for label in ["GQL", "GRAPHQL"] {
-            assert_eq!(
-                theme.method_color(label),
-                theme.colors.protocol_graphql,
-                "{label}"
-            );
         }
     }
 

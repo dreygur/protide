@@ -7,21 +7,16 @@ use super::super::request_types::{EditTarget, FormFieldType};
 use super::RequestPanel;
 use crate::components::ui_kit::{ButtonKind, button, column_label, kv_header, kv_row, top_bar};
 use crate::theme::{self, MONO_FONT, sizes, text};
-use protide_core::execution::ws::WebSocketExecutor;
 
 const KEY_W: f32 = 130.0;
 const TYPE_W: f32 = 50.0;
 
-impl<E: WebSocketExecutor> RequestPanel<E> {
+impl RequestPanel {
     pub(super) fn render_form_body(&mut self, cx: &mut Context<Self>) -> gpui::AnyElement {
         let c = theme::current(cx).colors;
         let can_remove = self.form_data.len() > 1;
         let active_edit = self.active_edit;
-        let enabled_count = self
-            .form_data
-            .iter()
-            .filter(|f| f.enabled && !f.key.is_empty())
-            .count();
+        let enabled_count = self.form_data.iter().filter(|f| f.is_sent()).count();
         let rows: Vec<_> = self
             .form_data
             .iter()
@@ -70,7 +65,7 @@ impl<E: WebSocketExecutor> RequestPanel<E> {
             let drop_here = dragging && self.form_row_drag_over == Some(i);
 
             container = container.child(
-                kv_row(cx)
+                kv_row()
                     .id(SharedString::from(format!("form-row-{i}")))
                     .when(!editing_key && !editing_value, |el| {
                         el.hover(|s| s.bg(c.hover))

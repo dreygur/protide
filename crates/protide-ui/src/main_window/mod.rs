@@ -135,8 +135,6 @@ pub struct MainWindow {
     pub(super) join_input: Entity<InputState>,
     /// When the current PAKE handshake was initiated (for 10-second timeout)
     pub(super) handshake_started: Option<std::time::Instant>,
-    /// Last time cx.notify() was called from the P2P sync poller
-    pub(super) last_p2p_notify: std::time::Instant,
 }
 
 impl MainWindow {
@@ -267,7 +265,6 @@ impl MainWindow {
             sync_folder,
             join_input,
             handshake_started: None,
-            last_p2p_notify: std::time::Instant::now(),
         }
     }
 
@@ -324,7 +321,7 @@ mod tests {
     use super::{
         DockTab, MainWindow, ShowHelp, SidebarView, SyncEngine, ToggleConsole, ToggleMockServer,
     };
-    use gpui::{AppContext as _, Entity, Modifiers, TestAppContext, VisualTestContext};
+    use gpui::{Entity, Modifiers, TestAppContext, VisualTestContext};
 
     /// A main window with the global keys bound and its root focused, as the
     /// real app has on activation (a headless window never focuses itself).
@@ -417,27 +414,6 @@ mod tests {
         cx.dispatch_action(ToggleConsole);
         cx.run_until_parked();
         assert_eq!(dock(cx), None, "closes on its own tab");
-    }
-
-    /// Counter entity used as a lightweight stand in; it needs no Render.
-    struct Counter(u32);
-
-    /// Validates the C1 invariant: `WeakEntity::update` returns `Err` after all
-    /// strong refs drop. The MainWindow poll loop uses this as its exit condition:
-    ///   `if poll_weak.update(cx, ...).is_err() { break; }`
-    #[gpui::test]
-    fn test_weak_entity_errors_after_drop(cx: &mut TestAppContext) {
-        let entity = cx.new(|_cx| Counter(0));
-        let weak = entity.downgrade();
-
-        // Update succeeds while the entity is alive.
-        assert!(weak.update(cx, |c, _| c.0 += 1).is_ok());
-
-        // Drop the only strong reference.
-        drop(entity);
-
-        // Weak update must now return Err: the poll loop's exit relies on this.
-        assert!(weak.update(cx, |c, _| c.0).is_err());
     }
 
     /// Drives the real `ShowHelp` action through GPUI's action-dispatch
@@ -557,6 +533,24 @@ mod tests {
             "GET /peer",
             "a newer peer version is written"
         );
+    }
+
+    /// A peer's path that climbs out of the workspace is refused, never
+    /// written, whatever its timestamp.
+    #[gpui::test]
+    fn a_synced_file_outside_the_workspace_is_refused(cx: &mut TestAppContext) {
+        let (window, cx) = open_window(cx);
+        let tmp = crate::test_support::TempDir::new("synced-outside");
+        let root = tmp.join("ws");
+        std::fs::create_dir_all(&root).unwrap();
+        let explorer = window.read_with(cx, |mw, _| mw.explorer.clone());
+        explorer.update(cx, |e, cx| e.init_workspace(root, None, cx));
+
+        let written = window.update(cx, |mw, cx| {
+            mw.receive_file("../escape.http", "GET /x", false, u64::MAX, cx)
+        });
+        assert!(!written);
+        assert!(!tmp.join("escape.http").exists());
     }
 
     // FIXED: the collection runner ran every request with the default

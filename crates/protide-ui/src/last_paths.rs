@@ -62,39 +62,6 @@ mod tests {
     }
 
     #[test]
-    fn creates_missing_parent_directories() {
-        let tmp = TempDir::new("last-paths-mkdir");
-        let file = tmp.join("nested").join("deep").join("last_paths.json");
-        json_store::save(&file, &HashMap::<String, PathBuf>::new());
-        assert!(file.exists(), "a save must create intermediate dirs");
-    }
-
-    #[test]
-    fn missing_file_loads_empty() {
-        let tmp = TempDir::new("last-paths-missing");
-        assert!(json_store::load::<HashMap<String, PathBuf>>(&tmp.join("nope.json")).is_empty());
-    }
-
-    #[test]
-    fn corrupt_file_loads_empty_without_panicking() {
-        let tmp = TempDir::new("last-paths-corrupt");
-        for (name, body) in [
-            ("garbage.json", "not json at all"),
-            ("truncated.json", "{\"open_folder\": \"/a/b"),
-            ("empty.json", ""),
-            ("wrong-schema.json", "[1, 2, 3]"),
-            ("wrong-value.json", "{\"open_folder\": 42}"),
-            ("nul.json", "\0\0\0"),
-        ] {
-            let file = tmp.write(name, body);
-            assert!(
-                json_store::load::<HashMap<String, PathBuf>>(&file).is_empty(),
-                "{name} should load as empty"
-            );
-        }
-    }
-
-    #[test]
     fn a_directory_is_remembered_as_itself() {
         let tmp = TempDir::new("last-paths-dir");
         assert_eq!(dir_of(tmp.path()), Some(tmp.path().to_path_buf()));

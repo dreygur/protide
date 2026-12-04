@@ -5,9 +5,8 @@ use gpui::{Context, ParentElement, Styled, div, prelude::*, px};
 use super::super::request_types::{EditTarget, WsConnectionState};
 use super::RequestPanel;
 use super::render_compose::{Compose, payload_box, section_title, send_button};
-use protide_core::execution::ws::WebSocketExecutor;
 
-impl<E: WebSocketExecutor> RequestPanel<E> {
+impl RequestPanel {
     pub(super) fn render_websocket_messages_tab(
         &mut self,
         cx: &mut Context<Self>,

@@ -1,7 +1,8 @@
+use super::super::request_types::CONTENT_TYPE;
 use super::*;
 use gpui::{Context, Window};
 
-impl<E: WebSocketExecutor> RequestPanel<E> {
+impl RequestPanel {
     /// Queue a deferred editor content update to be applied on the next render.
     /// Last-write-wins per target: queuing the same target twice before a render
     /// silently discards the first value. Callers must call `cx.notify()` to schedule the render.
@@ -67,17 +68,13 @@ impl<E: WebSocketExecutor> RequestPanel<E> {
         let Some(content_type) = body_type.content_type() else {
             return cx.notify();
         };
-        if let Some(header) = self
-            .headers
-            .iter_mut()
-            .find(|h| h.key.eq_ignore_ascii_case("content-type"))
-        {
+        if let Some(header) = self.headers.iter_mut().find(|h| h.has_key(CONTENT_TYPE)) {
             header.value = content_type.to_string();
         } else {
             self.headers.insert(
                 0,
                 KeyValuePair {
-                    key: "Content-Type".to_string(),
+                    key: CONTENT_TYPE.to_string(),
                     value: content_type.to_string(),
                     enabled: true,
                 },

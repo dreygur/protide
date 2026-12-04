@@ -2,7 +2,7 @@ use super::*;
 use crate::components::edit_keys::{EditCommand, edit_command, typed_text};
 use gpui::{ClipboardItem, Context, KeyDownEvent};
 
-impl<E: WebSocketExecutor> RequestPanel<E> {
+impl RequestPanel {
     fn handle_edit_command(&mut self, command: EditCommand, shift: bool, cx: &mut Context<Self>) {
         match command {
             EditCommand::SelectAll => self.edit_select_all(cx),

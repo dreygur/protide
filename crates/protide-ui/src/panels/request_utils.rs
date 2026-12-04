@@ -1,40 +1,8 @@
 //! Utility functions for the request panel
 //!
-//! Contains URL encoding/decoding, base64, and HTTP status helpers.
+//! URL encoding and decoding, variable checks and gRPC URL splitting.
 
 use protide_core::models::{Environment, EnvironmentState};
-
-/// HTTP status code to text description
-pub fn status_text(status: u16) -> &'static str {
-    match status {
-        100 => "Continue",
-        101 => "Switching Protocols",
-        200 => "OK",
-        201 => "Created",
-        202 => "Accepted",
-        204 => "No Content",
-        301 => "Moved Permanently",
-        302 => "Found",
-        304 => "Not Modified",
-        307 => "Temporary Redirect",
-        308 => "Permanent Redirect",
-        400 => "Bad Request",
-        401 => "Unauthorized",
-        403 => "Forbidden",
-        404 => "Not Found",
-        405 => "Method Not Allowed",
-        408 => "Request Timeout",
-        409 => "Conflict",
-        422 => "Unprocessable Entity",
-        429 => "Too Many Requests",
-        500 => "Internal Server Error",
-        501 => "Not Implemented",
-        502 => "Bad Gateway",
-        503 => "Service Unavailable",
-        504 => "Gateway Timeout",
-        _ => "Unknown",
-    }
-}
 
 /// URL encode a string for query parameters
 pub fn url_encode(input: &str) -> String {
@@ -103,12 +71,6 @@ pub fn url_decode(input: &str) -> String {
     String::from_utf8(bytes).unwrap_or_else(|e| String::from_utf8_lossy(e.as_bytes()).into_owned())
 }
 
-/// Base64 encode data (for Basic auth)
-pub fn base64_encode(data: &[u8]) -> String {
-    use base64::Engine;
-    base64::engine::general_purpose::STANDARD.encode(data)
-}
-
 /// Names of the `{{variables}}` in `input` that the active environment does
 /// not define, so they would be sent literally.
 pub fn undefined_variables(env: Option<&EnvironmentState>, input: &str) -> Vec<String> {
@@ -132,24 +94,25 @@ pub fn split_grpc_url(url: &str) -> (&str, Option<&str>) {
 mod tests {
     use super::*;
 
+    /// Query style: a space is `+`, and every reserved character, `+` and
+    /// `%` included, is percent encoded.
     #[test]
     fn test_url_encode() {
         assert_eq!(url_encode("hello world"), "hello+world");
-        assert_eq!(url_encode("foo=bar"), "foo%3Dbar");
+        assert_eq!(url_encode("foo=bar&b"), "foo%3Dbar%26b");
+        assert_eq!(url_encode("100%+?#/:"), "100%25%2B%3F%23%2F%3A");
         assert_eq!(url_encode("test"), "test");
     }
 
+    /// `+` and `%20` both read as a space; a broken escape stays as typed.
     #[test]
     fn test_url_decode() {
         assert_eq!(url_decode("hello+world"), "hello world");
+        assert_eq!(url_decode("hello%20world"), "hello world");
         assert_eq!(url_decode("foo%3Dbar"), "foo=bar");
-        assert_eq!(url_decode("test"), "test");
-    }
-
-    #[test]
-    fn test_base64_encode() {
-        assert_eq!(base64_encode(b"hello"), "aGVsbG8=");
-        assert_eq!(base64_encode(b"user:pass"), "dXNlcjpwYXNz");
+        assert_eq!(url_decode("%"), "%");
+        assert_eq!(url_decode("%2"), "%2");
+        assert_eq!(url_decode("%GG"), "%GG");
     }
 
     #[test]
@@ -164,12 +127,5 @@ mod tests {
             vec!["base_url".to_string()]
         );
         assert!(undefined_variables(Some(&env), "plain").is_empty());
-    }
-
-    #[test]
-    fn test_status_text() {
-        assert_eq!(status_text(200), "OK");
-        assert_eq!(status_text(404), "Not Found");
-        assert_eq!(status_text(500), "Internal Server Error");
     }
 }

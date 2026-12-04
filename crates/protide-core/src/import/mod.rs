@@ -18,7 +18,6 @@ pub use postman::parse_postman;
 
 use crate::models::Environment;
 use http_parser::Request;
-use std::path::Path;
 
 /// Supported import formats
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -30,16 +29,6 @@ pub enum ImportFormat {
 }
 
 impl ImportFormat {
-    /// Detect format from file extension
-    pub fn from_extension(path: &Path) -> Option<Self> {
-        match path.extension()?.to_str()? {
-            "bru" => Some(Self::Bruno),
-            "json" => None, // Could be Postman or OpenAPI - inspect content
-            "yaml" | "yml" => Some(Self::OpenApi),
-            _ => None,
-        }
-    }
-
     /// Detect format from content
     pub fn detect(content: &str) -> Option<Self> {
         let trimmed = content.trim();
@@ -84,7 +73,7 @@ impl ImportFormat {
 }
 
 /// Import result containing parsed requests
-#[derive(Debug)]
+#[derive(Debug, Default)]
 pub struct ImportResult {
     /// Collection name (if available)
     pub name: Option<String>,
@@ -99,19 +88,9 @@ pub struct ImportResult {
 }
 
 impl ImportResult {
+    /// An empty result.
     pub fn new() -> Self {
-        Self {
-            name: None,
-            requests: Vec::new(),
-            request_folders: Vec::new(),
-            warnings: Vec::new(),
-            environments: Vec::new(),
-        }
-    }
-
-    pub fn with_name(mut self, name: impl Into<String>) -> Self {
-        self.name = Some(name.into());
-        self
+        Self::default()
     }
 
     pub fn add_request(&mut self, request: Request) {
@@ -126,12 +105,6 @@ impl ImportResult {
 
     pub fn add_warning(&mut self, warning: impl Into<String>) {
         self.warnings.push(warning.into());
-    }
-}
-
-impl Default for ImportResult {
-    fn default() -> Self {
-        Self::new()
     }
 }
 

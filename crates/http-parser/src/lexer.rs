@@ -2,8 +2,9 @@
 //!
 //! Tokenizes .http file content into a stream of tokens for the parser.
 
+use crate::ast::HttpMethod;
 use crate::body_escape::{self, Spot};
-use crate::line_kind::{is_header_name, method_of, without_version};
+use crate::line_kind::{is_header_name, method_of, set_parts, without_version};
 
 /// Schemes that make a line unambiguously a URL rather than a header.
 const URL_SCHEMES: [&str; 5] = ["http://", "https://", "ws://", "wss://", "grpc://"];
@@ -18,7 +19,7 @@ pub enum Token {
     /// Annotation like @name, @protocol, etc.
     Annotation(String, Option<String>),
     /// HTTP method (GET, POST, etc.)
-    Method(String),
+    Method(HttpMethod),
     /// URL
     Url(String),
     /// Header line (Key: Value)
@@ -94,11 +95,6 @@ impl<'a> Lexer<'a> {
             in_request: false,
             after_blank: false,
         }
-    }
-
-    /// Peek at the next token without consuming it
-    pub fn peek(&self) -> TokenSpan {
-        self.clone().next_token()
     }
 
     /// Get the next token, tagged with the 1-indexed source line it came from.
@@ -249,19 +245,8 @@ impl<'a> Lexer<'a> {
             return Token::ScriptMarker(ScriptType::Tests);
         }
 
-        // Variable extraction: @set name = expression
-        if annotation.starts_with("set ") {
-            let rest = annotation.trim_start_matches("set ").trim();
-            if let Some(eq_pos) = rest.find('=') {
-                // A blank name would define a nameless environment variable, so it
-                // falls through to the generic annotation path - which the parser
-                // ignores - exactly as a `@set` with no `=` already does.
-                let name = rest[..eq_pos].trim();
-                if !name.is_empty() {
-                    let expr = rest[eq_pos + 1..].trim().to_string();
-                    return Token::SetVariable(name.to_string(), expr);
-                }
-            }
+        if let Some((name, expr)) = set_parts(annotation) {
+            return Token::SetVariable(name.to_string(), expr.to_string());
         }
 
         // Regular annotation: @key value or @key
@@ -270,19 +255,6 @@ impl<'a> Lexer<'a> {
         let value = parts.get(1).map(|s| s.trim().to_string());
 
         Token::Annotation(key, value)
-    }
-}
-
-impl<'a> Iterator for Lexer<'a> {
-    type Item = TokenSpan;
-
-    fn next(&mut self) -> Option<Self::Item> {
-        let token = self.next_token();
-        if token.token == Token::Eof {
-            None
-        } else {
-            Some(token)
-        }
     }
 }
 
@@ -295,7 +267,10 @@ mod tests {
         let content = "GET https://api.example.com/users";
         let mut lexer = Lexer::new(content);
 
-        assert!(matches!(lexer.next_token().token, Token::Method(m) if m == "GET"));
+        assert!(matches!(
+            lexer.next_token().token,
+            Token::Method(HttpMethod::Get)
+        ));
     }
 
     #[test]
@@ -326,31 +301,5 @@ GET https://api.example.com"#;
         assert!(
             matches!(lexer.next_token().token, Token::Annotation(k, Some(v)) if k == "protocol" && v == "graphql")
         );
-    }
-
-    #[test]
-    fn test_lexer_token_line_numbers() {
-        // Each token should carry the 1-indexed line it was actually read from,
-        // regardless of how far the lexer's internal cursor has advanced.
-        let content = "### My Request\n# @name my-request\n\nGET https://api.example.com\nAuthorization: Bearer tok";
-        let mut lexer = Lexer::new(content);
-
-        let sep = lexer.next_token();
-        assert_eq!(sep.line, 1);
-        let name = lexer.next_token();
-        assert_eq!(name.line, 2);
-        let empty = lexer.next_token();
-        assert_eq!(empty.line, 3);
-        let method = lexer.next_token();
-        assert_eq!(method.line, 4);
-        assert!(matches!(method.token, Token::Method(_)));
-        let url = lexer.next_token();
-        assert_eq!(
-            url.line, 4,
-            "URL on same line as method must share its line number"
-        );
-        assert!(matches!(url.token, Token::Url(_)));
-        let header = lexer.next_token();
-        assert_eq!(header.line, 5);
     }
 }

@@ -35,7 +35,7 @@ pub fn kv_header(cx: &impl AppContext) -> Div {
 
 /// A 36px key/value row: grip, checkbox, key, value, remove. Rows carry no
 /// divider; the header's rule alone separates the table from its rows.
-pub fn kv_row(_cx: &impl AppContext) -> Div {
+pub fn kv_row() -> Div {
     div()
         .flex_none()
         .h(px(sizes::KV_ROW))

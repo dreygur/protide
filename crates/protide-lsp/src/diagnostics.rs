@@ -129,13 +129,7 @@ fn detect_cycles(requests: &[http_parser::Request]) -> Vec<Diagnostic> {
 
 fn parse_error_diagnostic(e: &ParseError) -> Diagnostic {
     // `ParseError` lines are 1 indexed; LSP lines are 0 indexed.
-    let line = match e {
-        ParseError::UnexpectedToken { line, .. } => line.saturating_sub(1) as u32,
-        ParseError::InvalidMethod { line, .. } => line.saturating_sub(1) as u32,
-        ParseError::MissingUrl { line, .. } => line.saturating_sub(1) as u32,
-        ParseError::InvalidUrl { line, .. } => line.saturating_sub(1) as u32,
-        ParseError::InvalidProtocol { line, .. } => line.saturating_sub(1) as u32,
-    };
+    let line = e.line().saturating_sub(1) as u32;
     Diagnostic {
         range: line_range(line),
         severity: Some(DiagnosticSeverity::ERROR),

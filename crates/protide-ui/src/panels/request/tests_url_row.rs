@@ -10,9 +10,8 @@ use gpui::{
     TestAppContext, VisualTestContext, Window, div,
 };
 use protide_core::execution::CancelToken;
-use protide_core::execution::ws::TungsteniteExecutor;
 
-type TestPanel = RequestPanel<TungsteniteExecutor>;
+type TestPanel = RequestPanel;
 
 /// Draws the URL row above the panel, as the main window does.
 struct UrlRowHost(Entity<TestPanel>);

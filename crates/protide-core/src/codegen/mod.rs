@@ -25,26 +25,18 @@ pub enum Language {
 }
 
 impl Language {
+    /// The short label the code generation panel shows for this language.
     pub fn name(&self) -> &'static str {
         match self {
             Language::Curl => "cURL",
             Language::Python => "Python",
-            Language::JavaScript => "JavaScript",
+            Language::JavaScript => "JS",
             Language::Go => "Go",
             Language::Rust => "Rust",
         }
     }
 
-    pub fn extension(&self) -> &'static str {
-        match self {
-            Language::Curl => "sh",
-            Language::Python => "py",
-            Language::JavaScript => "js",
-            Language::Go => "go",
-            Language::Rust => "rs",
-        }
-    }
-
+    /// Every language, in the order the panel lists them.
     pub fn all() -> &'static [Language] {
         &[
             Language::Curl,
@@ -94,6 +86,24 @@ impl CodegenRequest {
     }
 }
 
+/// Escape `s` for a one line string literal closed by `quote`. Go, Python,
+/// Rust and JavaScript share these escapes.
+fn escape_literal(s: &str, quote: char) -> String {
+    s.replace('\\', "\\\\")
+        .replace(quote, &format!("\\{quote}"))
+        .replace('\n', "\\n")
+        .replace('\r', "\\r")
+        .replace('\t', "\\t")
+}
+
+/// Whether the request's Content-Type says JSON.
+fn is_json(request: &CodegenRequest) -> bool {
+    request
+        .headers
+        .iter()
+        .any(|(k, v)| k.eq_ignore_ascii_case("content-type") && v.contains("application/json"))
+}
+
 /// The app sends a body for every method except GET and DELETE.
 fn sends_body(method: &str) -> bool {
     !method.eq_ignore_ascii_case("GET") && !method.eq_ignore_ascii_case("DELETE")
@@ -134,48 +144,6 @@ pub fn generate(request: &CodegenRequest, language: Language) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    fn sample_request() -> CodegenRequest {
-        CodegenRequest::new("POST", "https://api.example.com/users")
-            .with_headers(vec![
-                ("Content-Type".to_string(), "application/json".to_string()),
-                ("Authorization".to_string(), "Bearer token123".to_string()),
-            ])
-            .with_body(Some(
-                r#"{"name": "John", "email": "john@example.com"}"#.to_string(),
-            ))
-    }
-
-    #[test]
-    fn test_language_names() {
-        assert_eq!(Language::Curl.name(), "cURL");
-        assert_eq!(Language::Python.name(), "Python");
-        assert_eq!(Language::JavaScript.name(), "JavaScript");
-        assert_eq!(Language::Go.name(), "Go");
-        assert_eq!(Language::Rust.name(), "Rust");
-    }
-
-    #[test]
-    fn test_language_extensions() {
-        assert_eq!(Language::Curl.extension(), "sh");
-        assert_eq!(Language::Python.extension(), "py");
-        assert_eq!(Language::JavaScript.extension(), "js");
-        assert_eq!(Language::Go.extension(), "go");
-        assert_eq!(Language::Rust.extension(), "rs");
-    }
-
-    #[test]
-    fn test_generate_all_languages() {
-        let request = sample_request();
-        for lang in Language::all() {
-            let code = generate(&request, *lang);
-            assert!(
-                !code.is_empty(),
-                "{} should generate non-empty code",
-                lang.name()
-            );
-        }
-    }
 
     /// Every generator must survive hostile/degenerate input without
     /// panicking: control characters, lone quotes, newlines, NUL, emoji and

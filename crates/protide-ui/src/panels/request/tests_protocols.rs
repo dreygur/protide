@@ -1,7 +1,6 @@
 //! GraphQL, gRPC and tRPC: the fields, counts and results each mode shows.
 
 use gpui::{AppContext as _, Entity, TestAppContext, VisualTestContext};
-use protide_core::execution::ws::TungsteniteExecutor;
 use protide_core::execution::{CANCELLED, ExecutionBody};
 
 use crate::panels::request::{GqlSchemaType, GraphqlSchemaState, RequestPanel};
@@ -12,7 +11,7 @@ use crate::panels::request_types::{
 use crate::panels::response::ResponsePanel;
 use crate::test_support::{TempDir, init_theme};
 
-type TestPanel = RequestPanel<TungsteniteExecutor>;
+type TestPanel = RequestPanel;
 
 const SCHEMA_TAB: usize = 4;
 const DATA_TAB: usize = 5;

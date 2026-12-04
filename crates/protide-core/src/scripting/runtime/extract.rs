@@ -3,7 +3,7 @@
 use rquickjs::{Ctx, Object};
 
 use crate::scripting::context::ScriptContext;
-use crate::scripting::results::{ScriptError, ScriptOutcome, TestResult};
+use crate::scripting::results::{ModifiedRequest, ScriptError, ScriptOutcome, TestResult};
 
 /// Replay the script's ordered `env.set` / `env.remove` calls into the final
 /// state of each key: `(sets, removals)`, disjoint, each in the order of the
@@ -24,96 +24,69 @@ fn fold_env_ops(ops: &rquickjs::Array) -> (Vec<(String, String)>, Vec<String>) {
     (sets, removals)
 }
 
-/// Extract results from JS `__storage` back into the Rust `ScriptContext`.
+/// The array stored under `key` in `obj`.
+fn array<'js>(obj: &Object<'js>, key: &str) -> Result<rquickjs::Array<'js>, ScriptError> {
+    obj.get(key)
+        .map_err(|e| ScriptError::new(format!("Script storage has no {key}: {e}")))
+}
+
+/// Every string entry of `arr`, in order.
+fn strings(arr: &rquickjs::Array<'_>) -> Vec<String> {
+    arr.iter::<String>().flatten().collect()
+}
+
+/// Build the outcome from the JS `__storage` object, and apply its
+/// variable changes to `script_ctx.env` so a later script on the same
+/// context sees them.
 pub(super) fn extract_results(
     ctx: &Ctx<'_>,
     script_ctx: &mut ScriptContext,
 ) -> Result<ScriptOutcome, ScriptError> {
-    let globals = ctx.globals();
-
-    let storage: Object = globals
+    let storage: Object = ctx
+        .globals()
         .get("__storage")
         .map_err(|e| ScriptError::new(format!("Failed to get storage: {}", e)))?;
 
-    // Console output
-    let console_arr: rquickjs::Array = storage
-        .get("consoleOutput")
-        .map_err(|e| ScriptError::new(format!("{}", e)))?;
-    let mut console_output = Vec::new();
-    for i in 0..console_arr.len() {
-        if let Ok(s) = console_arr.get::<String>(i) {
-            console_output.push(s);
-        }
-    }
-    script_ctx.console_output = console_output.clone();
-
-    // Test results
-    let test_arr: rquickjs::Array = storage
-        .get("testResults")
-        .map_err(|e| ScriptError::new(format!("{}", e)))?;
-    let mut test_results = Vec::new();
-    for i in 0..test_arr.len() {
-        if let Ok(obj) = test_arr.get::<Object>(i) {
-            let passed: bool = obj.get("passed").unwrap_or(false);
+    let test_results = array(&storage, "testResults")?
+        .iter::<Object>()
+        .flatten()
+        .map(|obj| {
             let name: String = obj.get("name").unwrap_or_default();
+            if obj.get("passed").unwrap_or(false) {
+                return TestResult::pass(name);
+            }
             let expected: String = obj.get("expected").unwrap_or_default();
             let actual: String = obj.get("actual").unwrap_or_default();
-            if passed {
-                test_results.push(TestResult::pass(&name));
-            } else {
-                test_results.push(TestResult::fail(&name, &expected, &actual));
-            }
-        }
-    }
-    script_ctx.test_results = test_results.clone();
+            TestResult::fail(name, expected, actual)
+        })
+        .collect();
 
-    let ops: rquickjs::Array = storage
-        .get("envOps")
-        .map_err(|e| ScriptError::new(format!("{}", e)))?;
-    let (env_changes, env_removals) = fold_env_ops(&ops);
-    script_ctx.env_changes = env_changes.clone();
+    let (env_changes, env_removals) = fold_env_ops(&array(&storage, "envOps")?);
 
-    // Request modifications
     let mods: Object = storage
         .get("requestMods")
         .map_err(|e| ScriptError::new(format!("{}", e)))?;
-
-    let url: Option<String> = mods.get("url").ok();
-    script_ctx.modified_request.url = url.clone();
-
-    let headers_arr: rquickjs::Array = mods
-        .get("headersToSet")
-        .unwrap_or_else(|_| rquickjs::Array::new(ctx.clone()).unwrap());
-    let mut headers_to_set = Vec::new();
-    for i in 0..headers_arr.len() {
-        if let Ok(pair) = headers_arr.get::<rquickjs::Array>(i) {
-            let key: String = pair.get(0).unwrap_or_default();
-            let value: String = pair.get(1).unwrap_or_default();
-            headers_to_set.push((key, value));
-        }
-    }
-    script_ctx.modified_request.headers_to_set = headers_to_set;
-
-    let remove_arr: rquickjs::Array = mods
-        .get("headersToRemove")
-        .unwrap_or_else(|_| rquickjs::Array::new(ctx.clone()).unwrap());
-    let mut headers_to_remove = Vec::new();
-    for i in 0..remove_arr.len() {
-        if let Ok(s) = remove_arr.get::<String>(i) {
-            headers_to_remove.push(s);
-        }
-    }
-    script_ctx.modified_request.headers_to_remove = headers_to_remove;
-
-    let body: Option<String> = mods.get("body").ok();
-    script_ctx.modified_request.body = body;
+    let headers_to_set = array(&mods, "headersToSet")?
+        .iter::<rquickjs::Array>()
+        .flatten()
+        .map(|pair| {
+            (
+                pair.get(0).unwrap_or_default(),
+                pair.get(1).unwrap_or_default(),
+            )
+        })
+        .collect();
+    let modified_request = ModifiedRequest {
+        url: mods.get("url").ok(),
+        headers_to_set,
+        headers_to_remove: strings(&array(&mods, "headersToRemove")?),
+        body: mods.get("body").ok(),
+    };
 
     let outcome = ScriptOutcome {
-        success: true,
-        error: None,
         test_results,
-        console_output,
-        modified_request: script_ctx.modified_request.clone(),
+        console_output: strings(&array(&storage, "consoleOutput")?),
+        modified_request,
         env_changes,
         env_removals,
     };

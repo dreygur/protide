@@ -6,9 +6,8 @@ use super::RequestPanel;
 use super::select::GRPC_PROTO;
 use crate::components::ui_kit::{ButtonKind, button};
 use crate::theme::{self, MONO_FONT, sizes, text};
-use protide_core::execution::ws::WebSocketExecutor;
 
-impl<E: WebSocketExecutor> RequestPanel<E> {
+impl RequestPanel {
     pub(super) fn render_grpc_proto_tab(&mut self, cx: &mut Context<Self>) -> gpui::AnyElement {
         let c = theme::current(cx).colors;
         let proto_path = self

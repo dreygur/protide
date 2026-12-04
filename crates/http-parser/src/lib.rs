@@ -48,46 +48,15 @@ mod adversarial_tests;
 pub use ast::*;
 pub use blocks::{RequestBlock, parse_blocks, replace_request};
 pub use error::ParseError;
-pub use lexer::Lexer;
-pub use parser::Parser;
+pub use line_kind::{is_header_name, set_variable};
 pub use sio::SioMeta;
+
+use lexer::Lexer;
+use parser::Parser;
 
 /// Parse a .http file content into a list of requests
 pub fn parse(content: &str) -> Result<Vec<Request>, ParseError> {
     let lexer = Lexer::new(content);
     let mut parser = Parser::new(lexer);
     parser.parse()
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn test_parse_simple_get() {
-        let content = r#"
-### Get users
-GET https://api.example.com/users
-Authorization: Bearer token123
-"#;
-        let requests = parse(content).unwrap();
-        assert_eq!(requests.len(), 1);
-        assert_eq!(requests[0].method, HttpMethod::Get);
-        assert_eq!(requests[0].url, "https://api.example.com/users");
-    }
-
-    #[test]
-    fn test_parse_post_with_body() {
-        let content = r#"
-### Create user
-POST https://api.example.com/users
-Content-Type: application/json
-
-{"name": "John", "email": "john@example.com"}
-"#;
-        let requests = parse(content).unwrap();
-        assert_eq!(requests.len(), 1);
-        assert_eq!(requests[0].method, HttpMethod::Post);
-        assert!(requests[0].body.is_some());
-    }
 }

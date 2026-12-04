@@ -1,10 +1,11 @@
 use super::*;
 use crate::components::read_only_code;
 use crate::components::ui_kit::{ButtonKind, button, icon_btn, tooltip_text};
-use crate::theme::text;
+use crate::theme::{sizes, text};
 use gpui::{
     Context, FontWeight, IntoElement, ParentElement, SharedString, Styled, div, prelude::*, px,
 };
+use protide_core::codegen::Language;
 
 impl MainWindow {
     pub(super) fn render_codegen_panel(&mut self, cx: &mut Context<Self>) -> impl IntoElement {
@@ -13,15 +14,6 @@ impl MainWindow {
         let editor = read_only_code(&panel.codegen_editor);
         let current_lang = panel.codegen_language;
         let width = self.codegen_panel_width;
-
-        use protide_core::codegen::Language as CodegenLanguage;
-        let languages: &[(CodegenLanguage, &str)] = &[
-            (CodegenLanguage::Curl, "cURL"),
-            (CodegenLanguage::Python, "Python"),
-            (CodegenLanguage::JavaScript, "JS"),
-            (CodegenLanguage::Go, "Go"),
-            (CodegenLanguage::Rust, "Rust"),
-        ];
 
         div()
             .id("codegen-panel")
@@ -35,7 +27,7 @@ impl MainWindow {
             .border_color(theme.colors.border)
             .child(
                 div()
-                    .h(theme.sizes.toolbar)
+                    .h(px(sizes::TOOLBAR))
                     .px(px(12.0))
                     .flex()
                     .items_center()
@@ -44,7 +36,8 @@ impl MainWindow {
                     .border_b_1()
                     .border_color(theme.colors.border)
                     .child(div().flex().items_center().gap(px(2.0)).flex_1().children(
-                        languages.iter().map(|&(lang, label)| {
+                        Language::all().iter().map(|&lang| {
+                            let label = lang.name();
                             let is_active = lang == current_lang;
                             div()
                                 .id(SharedString::from(format!("codegen-tab-{}", label)))

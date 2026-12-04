@@ -1,4 +1,4 @@
-import { ArrowList, SectionHeader } from "./shared";
+import { animDelay, ArrowList, SectionHeader } from "./shared";
 import { tint } from "../../lib/theme";
 import MockServerMockup from "./mockups/MockServerMockup";
 
@@ -46,7 +46,7 @@ export default function MockServer() {
             </div>
           </div>
 
-          <div data-animate style={{ "--anim-delay": "150ms" } as React.CSSProperties}>
+          <div data-animate style={animDelay(150)}>
             <MockServerMockup />
           </div>
         </div>

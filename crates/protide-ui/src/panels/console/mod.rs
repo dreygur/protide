@@ -172,7 +172,11 @@ mod tests {
                 assert!(p.entry_count() <= MAX_ENTRIES, "cap exceeded mid-run");
             }
         });
-        panel.read_with(cx, |p, _| assert_eq!(p.entry_count(), MAX_ENTRIES));
+        panel.read_with(cx, |p, _| {
+            assert_eq!(p.entry_count(), MAX_ENTRIES);
+            let front = &p.entries.front().expect("entries").url;
+            assert_eq!(front, &format!("m{MAX_ENTRIES}"), "the oldest are dropped");
+        });
     }
 
     // FIXED: the selection and the row menu named entries by index, so an

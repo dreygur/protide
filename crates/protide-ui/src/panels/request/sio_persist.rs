@@ -42,7 +42,7 @@ fn one_line_json(text: &str) -> String {
         .unwrap_or_else(|_| text.trim().to_string())
 }
 
-impl<E: WebSocketExecutor> RequestPanel<E> {
+impl RequestPanel {
     pub(super) fn reset_sio_settings(&mut self) {
         self.sio_namespace = DEFAULT_NAMESPACE.to_string();
         self.sio_event_name = DEFAULT_EVENT.to_string();

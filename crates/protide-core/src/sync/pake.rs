@@ -1,13 +1,14 @@
 #![cfg(feature = "pake-auth")]
 
-use chacha20poly1305::aead::{Aead, KeyInit, OsRng};
-use chacha20poly1305::{ChaCha20Poly1305, Key, Nonce};
+use chacha20poly1305::aead::{KeyInit, OsRng};
+use chacha20poly1305::{ChaCha20Poly1305, Key};
 use spake2::{Ed25519Group, Identity, Password, Spake2};
 
 use rand::rngs::StdRng;
 use rand::{Rng, RngCore, SeedableRng};
 use zeroize::{Zeroize, ZeroizeOnDrop, Zeroizing};
 
+use super::seal::{open_bytes, seal_bytes};
 use super::types::GroupSecret;
 
 const PAKE_IDENTITY: &[u8] = b"protide-p2p-pairing";
@@ -73,13 +74,13 @@ impl std::fmt::Debug for PakeSession {
 
 /// Initiate a SPAKE2 handshake (side A).
 /// Returns the outbound message to send to the peer.
-pub fn pake_initiate(password: &str) -> Result<(Vec<u8>, Spake2<Ed25519Group>), String> {
+pub fn pake_initiate(password: &str) -> (Vec<u8>, Spake2<Ed25519Group>) {
     let (state, msg) = Spake2::<Ed25519Group>::start_a(
         &Password::new(password.as_bytes()),
         &Identity::new(PAKE_IDENTITY),
         &Identity::new(PAKE_IDENTITY),
     );
-    Ok((msg, state))
+    (msg, state)
 }
 
 /// A fresh random seed for `pake_respond`.
@@ -120,43 +121,6 @@ pub fn pake_finish(state: Spake2<Ed25519Group>, peer_msg: &[u8]) -> Result<PakeS
     shared_key.copy_from_slice(&key_bytes);
 
     Ok(PakeSession { shared_key })
-}
-
-/// Encrypt a message using the PAKE-derived shared key (ChaCha20Poly1305).
-/// Format: nonce (12 bytes) || ciphertext
-pub fn encrypt_message(session: &PakeSession, plaintext: &[u8]) -> Result<Vec<u8>, String> {
-    let key = Key::from_slice(&session.shared_key);
-    let cipher = ChaCha20Poly1305::new(key);
-
-    let mut nonce_bytes = [0u8; 12];
-    OsRng.fill_bytes(&mut nonce_bytes);
-    let nonce = Nonce::from_slice(&nonce_bytes);
-
-    let ciphertext = cipher
-        .encrypt(nonce, plaintext)
-        .map_err(|e| format!("Encryption error: {:?}", e))?;
-
-    let mut result = nonce_bytes.to_vec();
-    result.extend_from_slice(&ciphertext);
-    Ok(result)
-}
-
-/// Decrypt a message using the PAKE-derived shared key.
-/// Expects format: nonce (12 bytes) || ciphertext
-pub fn decrypt_message(session: &PakeSession, encrypted: &[u8]) -> Result<Vec<u8>, String> {
-    if encrypted.len() < 12 {
-        return Err("Message too short".into());
-    }
-
-    let key = Key::from_slice(&session.shared_key);
-    let cipher = ChaCha20Poly1305::new(key);
-
-    let (nonce_bytes, ciphertext) = encrypted.split_at(12);
-    let nonce = Nonce::from_slice(nonce_bytes);
-
-    cipher
-        .decrypt(nonce, ciphertext)
-        .map_err(|_| "Decryption error: wrong key or tampered data".to_string())
 }
 
 /// Which side of the handshake a key confirmation comes from.
@@ -204,23 +168,29 @@ pub fn verify_confirm(session: &PakeSession, role: Role, blob: &[u8]) -> bool {
         .is_ok_and(|bytes| blake3::Hash::from(bytes) == confirm_value(session, role))
 }
 
-/// Key that seals the group secret, derived from the shared key under its
+/// Associated data of a sealed group secret. Empty, as every version so
+/// far has sealed it: the key is already bound to this use by its context.
+const GROUP_SECRET_AAD: &[u8] = b"";
+
+/// Cipher that seals the group secret, keyed from the shared key under its
 /// own context so it is independent of the confirmation values.
-fn group_key(session: &PakeSession) -> PakeSession {
-    PakeSession {
-        shared_key: blake3::derive_key("protide pairing group secret v1", &session.shared_key),
-    }
+fn group_cipher(session: &PakeSession) -> ChaCha20Poly1305 {
+    let key = Zeroizing::new(blake3::derive_key(
+        "protide pairing group secret v1",
+        &session.shared_key,
+    ));
+    ChaCha20Poly1305::new(Key::from_slice(key.as_ref()))
 }
 
 /// Seal `secret` for the peer of `session` (ChaCha20Poly1305, random nonce).
-pub fn seal_group_secret(session: &PakeSession, secret: &GroupSecret) -> Result<Vec<u8>, String> {
-    encrypt_message(&group_key(session), &secret.0)
+pub fn seal_group_secret(session: &PakeSession, secret: &GroupSecret) -> Option<Vec<u8>> {
+    seal_bytes(&group_cipher(session), GROUP_SECRET_AAD, &secret.0)
 }
 
 /// Open a group secret sealed by the peer, or `None` when the peer derived
 /// a different key or the blob was altered.
 pub fn open_group_secret(session: &PakeSession, blob: &[u8]) -> Option<GroupSecret> {
-    let bytes = decrypt_message(&group_key(session), blob).ok()?;
+    let bytes = open_bytes(&group_cipher(session), GROUP_SECRET_AAD, blob)?;
     <[u8; 32]>::try_from(bytes).ok().map(GroupSecret)
 }
 
@@ -314,66 +284,14 @@ mod tests {
         assert!(!format!("{session:?}").contains("7, 7"));
     }
 
-    #[test]
-    fn test_full_handshake() {
-        let password = "apple-banana-123";
-
-        // Alice initiates
-        let (msg_a, state_a) = pake_initiate(password).unwrap();
-        // Bob responds
-        let (msg_b, state_b) = pake_respond(password, &pake_seed());
-
-        // Both sides finish
-        let session_a = pake_finish(state_a, &msg_b).unwrap();
-        let session_b = pake_finish(state_b, &msg_a).unwrap();
-
-        // Keys should match
-        assert_eq!(session_a.shared_key, session_b.shared_key);
-    }
-
-    #[test]
-    fn test_encrypt_decrypt_roundtrip() {
-        let password = "test-pairing-code-123";
-
-        let (_msg_a, state_a) = pake_initiate(password).unwrap();
-        let (msg_b, _state_b) = pake_respond(password, &pake_seed());
-
-        let session = pake_finish(state_a, &msg_b).unwrap();
-
-        let plaintext = b"Hello, Protide P2P! This is a secret message.";
-        let encrypted = encrypt_message(&session, plaintext).unwrap();
-        let decrypted = decrypt_message(&session, &encrypted).unwrap();
-
-        assert_eq!(&decrypted, plaintext);
-    }
-
-    #[test]
-    fn test_different_passwords_dont_match() {
-        let (msg_a, state_a) = pake_initiate("password-a").unwrap();
-        let (msg_b, state_b) = pake_respond("password-b", &pake_seed());
-
-        let session_a = pake_finish(state_a, &msg_b).unwrap();
-        let session_b = pake_finish(state_b, &msg_a).unwrap();
-
-        // Different passwords should produce different keys
-        assert_ne!(session_a.shared_key, session_b.shared_key);
-    }
-
-    /// `engine.rs`'s PAKE handling (`sync/engine.rs::poll`) used to treat
-    /// `pake_finish(..).is_ok()` as proof the peer knew the correct pairing
-    /// code and fired `SyncEvent::HandshakeComplete`. But SPAKE2's `finish()`
-    /// only validates that the peer's message is a well-formed curve point
-    /// of the right length/side byte (see spake2 0.4.0 `finish()`) - it never
-    /// checks the two sides actually agree on the password. `finish()` alone
-    /// still reports `Ok(_)` (with different derived keys) even when two
-    /// peers used completely different pairing codes - this test documents
-    /// that raw-SPAKE2 fact - but the engine no longer gates
-    /// `HandshakeComplete` on `finish()` alone: it now requires an explicit
-    /// `confirm_blob`/`verify_confirm` round-trip (see below), which
-    /// correctly rejects mismatched codes.
+    /// SPAKE2's `finish()` only checks that the peer's message is a well
+    /// formed curve point (spake2 0.4.0), so it reports `Ok` with different
+    /// keys when the two codes differ. The engine once took that `Ok` as a
+    /// completed pairing; it now requires the `confirm_blob` and
+    /// `verify_confirm` round trip, which rejects mismatched codes.
     #[test]
     fn test_key_confirmation_rejects_mismatched_codes() {
-        let (msg_a, state_a) = pake_initiate("correct-horse-battery").unwrap();
+        let (msg_a, state_a) = pake_initiate("correct-horse-battery");
         // Attacker/mismatched peer uses a totally different code, unrelated
         // to the real pairing code.
         let (msg_b, state_b) = pake_respond("totally-different-code", &pake_seed());
@@ -407,11 +325,12 @@ mod tests {
     #[test]
     fn test_key_confirmation_accepts_matching_codes() {
         let password = "apple-banana-123";
-        let (msg_a, state_a) = pake_initiate(password).unwrap();
+        let (msg_a, state_a) = pake_initiate(password);
         let (msg_b, state_b) = pake_respond(password, &pake_seed());
 
         let session_a = pake_finish(state_a, &msg_b).unwrap();
         let session_b = pake_finish(state_b, &msg_a).unwrap();
+        assert_eq!(session_a.shared_key, session_b.shared_key);
 
         let confirm_a = confirm_blob(&session_a, Role::Responder);
         let confirm_b = confirm_blob(&session_b, Role::Initiator);

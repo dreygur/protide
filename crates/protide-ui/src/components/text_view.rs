@@ -16,53 +16,37 @@ fn normalized_selection(text: &str, selection: &std::ops::Range<usize>) -> (usiz
     )
 }
 
-/// Render text with selection highlighting and cursor
-///
-/// Render text with optional max character limit for truncation
-/// When focused, expands to multiple lines if chars_per_line is provided
-/// `scroll_offset_x`: horizontal pixel scroll offset (0.0 = no scroll)
-pub fn render_text_view_with_max(
-    text: &str,
-    selection: &std::ops::Range<usize>,
-    is_focused: bool,
-    font_size: f32,
-    text_color: Hsla,
-    placeholder: Option<&str>,
-    placeholder_color: Hsla,
-    max_chars: Option<usize>,
-    selection_bg: Hsla,
-) -> gpui::AnyElement {
-    render_text_view_with_max_scrolled(
-        text,
-        selection,
-        is_focused,
-        font_size,
-        text_color,
-        placeholder,
-        placeholder_color,
-        max_chars,
-        selection_bg,
-        0.0,
-        &[],
-    )
+/// What a read only or edited text field draws.
+pub struct TextView<'a> {
+    pub text: &'a str,
+    /// Character range selected; the cursor sits at its end.
+    pub selection: &'a std::ops::Range<usize>,
+    /// Focused text shows the cursor and wraps; idle text is cut to fit.
+    pub is_focused: bool,
+    pub font_size: f32,
+    pub text_color: Hsla,
+    /// Shown, in `placeholder_color`, while the idle text is empty.
+    pub placeholder: Option<&'a str>,
+    pub placeholder_color: Hsla,
+    /// Idle text past this many chars ends in an ellipsis; when focused, the
+    /// text wraps at this width instead.
+    pub max_chars: Option<usize>,
+    pub selection_bg: Hsla,
+    /// Horizontal pixel scroll of a single line; 0.0 for none.
+    pub scroll_x: f32,
+    /// Colour runs over the text, such as `{{variables}}`.
+    pub tints: Tints<'a>,
 }
 
-pub fn render_text_view_with_max_scrolled(
-    text: &str,
-    selection: &std::ops::Range<usize>,
-    is_focused: bool,
-    font_size: f32,
-    text_color: Hsla,
-    placeholder: Option<&str>,
-    placeholder_color: Hsla,
-    max_chars: Option<usize>,
-    selection_bg: Hsla,
-    scroll_offset_x: f32,
-    tints: Tints,
-) -> gpui::AnyElement {
-    // Use default chars_per_line based on max_chars for multi-line when focused
-    let chars_per_line = max_chars.map(|m| m.max(10));
-    render_text_view_multiline(
+/// Opacity of the accent behind selected text in an edited field.
+pub const SELECTION_ALPHA: f32 = 0.25;
+
+/// Smallest wrap width a focused field uses.
+const MIN_CHARS_PER_LINE: usize = 10;
+
+/// Draw `view`: the text with its selection highlight and cursor.
+pub fn text_view(view: TextView<'_>) -> gpui::AnyElement {
+    let TextView {
         text,
         selection,
         is_focused,
@@ -71,31 +55,11 @@ pub fn render_text_view_with_max_scrolled(
         placeholder,
         placeholder_color,
         max_chars,
-        chars_per_line,
         selection_bg,
-        scroll_offset_x,
+        scroll_x: scroll_offset_x,
         tints,
-    )
-}
-
-/// Render text with multi-line support when focused
-/// - `max_chars`: truncation limit when unfocused
-/// - `chars_per_line`: characters per line when focused (enables multi-line wrapping)
-/// - `scroll_offset_x`: horizontal pixel offset for single-line scroll (0.0 = no scroll)
-pub fn render_text_view_multiline(
-    text: &str,
-    selection: &std::ops::Range<usize>,
-    is_focused: bool,
-    font_size: f32,
-    text_color: Hsla,
-    placeholder: Option<&str>,
-    placeholder_color: Hsla,
-    max_chars: Option<usize>,
-    chars_per_line: Option<usize>,
-    selection_bg: Hsla,
-    scroll_offset_x: f32,
-    tints: Tints,
-) -> gpui::AnyElement {
+    } = view;
+    let chars_per_line = max_chars.map(|m| m.max(MIN_CHARS_PER_LINE));
     use gpui::IntoElement;
 
     if text.is_empty() {
@@ -316,27 +280,34 @@ mod tests {
         a..b
     }
 
-    // ── render_text_view_multiline: must survive any selection ───────────────
+    /// A view of `text` with every field the tests do not vary filled in.
+    fn view<'a>(
+        text: &'a str,
+        selection: &'a std::ops::Range<usize>,
+        is_focused: bool,
+        max_chars: Option<usize>,
+        tints: Tints<'a>,
+    ) -> TextView<'a> {
+        TextView {
+            text,
+            selection,
+            is_focused,
+            font_size: 12.0,
+            text_color: gpui::black(),
+            placeholder: Some("placeholder"),
+            placeholder_color: gpui::white(),
+            max_chars,
+            selection_bg: gpui::white(),
+            scroll_x: 0.0,
+            tints,
+        }
+    }
 
     fn render_all_shapes(text: &str, sel: std::ops::Range<usize>) {
+        let tints = [(0..text.len(), gpui::red())];
         for is_focused in [true, false] {
             for max_chars in [None, Some(0), Some(1), Some(5), Some(1000)] {
-                for chars_per_line in [None, Some(0), Some(1), Some(4), Some(1000)] {
-                    let _ = render_text_view_multiline(
-                        text,
-                        &sel,
-                        is_focused,
-                        12.0,
-                        gpui::black(),
-                        Some("placeholder"),
-                        gpui::white(),
-                        max_chars,
-                        chars_per_line,
-                        gpui::white(),
-                        0.0,
-                        &[(0..text.len(), gpui::red())],
-                    );
-                }
+                let _ = text_view(view(text, &sel, is_focused, max_chars, &tints));
             }
         }
     }
@@ -394,37 +365,10 @@ mod tests {
     }
 
     #[test]
-    fn an_unfocused_empty_field_renders_its_placeholder() {
-        // Smoke-only: element trees cannot be inspected here, so this just pins
-        // that the empty/placeholder path is reachable without panicking.
-        let _ = render_text_view_with_max(
-            "",
-            &(0..0),
-            false,
-            12.0,
-            gpui::black(),
-            Some("https://"),
-            gpui::white(),
-            Some(40),
-            gpui::white(),
-        );
-    }
-
-    #[test]
     fn truncation_of_multibyte_text_does_not_split_a_character() {
         // Exercises the `max_chars` ellipsis path, which slices by chars().take.
         for max in [0, 1, 2, 3, 10] {
-            let _ = render_text_view_with_max(
-                "日本語のテキスト",
-                &(0..0),
-                false,
-                12.0,
-                gpui::black(),
-                None,
-                gpui::white(),
-                Some(max),
-                gpui::white(),
-            );
+            let _ = text_view(view("日本語のテキスト", &(0..0), false, Some(max), &[]));
         }
     }
 }

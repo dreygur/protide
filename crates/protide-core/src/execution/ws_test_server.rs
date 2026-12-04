@@ -29,10 +29,7 @@ pub(crate) struct WsRecording {
 impl WsRecording {
     /// First upgrade header value for `name` (case insensitive).
     pub(crate) fn header(&self, name: &str) -> Option<&str> {
-        self.headers
-            .iter()
-            .find(|(k, _)| k.eq_ignore_ascii_case(name))
-            .map(|(_, v)| v.as_str())
+        super::test_server::find_header(&self.headers, name)
     }
 }
 

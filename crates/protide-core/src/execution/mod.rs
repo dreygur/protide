@@ -27,7 +27,7 @@ use crate::scripting::context::{RequestData, ResponseData as ScriptResponseData}
 use crate::scripting::results::TestResult;
 
 pub use cancel::{CANCELLED, CancelToken, run_cancellable};
-pub use http::run_http;
+pub use http::{run_http, status_text};
 
 /// Body of an HTTP request
 #[derive(Debug, Clone)]
@@ -160,33 +160,20 @@ impl EnvDelta {
     }
 }
 
-/// Console note for a post-response script that ran but reported failure.
-///
-/// A script that fails *after* the response is in hand must not fail the
-/// request - the user still wants the response - but the error has to reach
-/// the console instead of vanishing, or a typo'd script looks like a script
-/// that simply did nothing.
-fn failure_note(kind: &str, outcome: &crate::scripting::ScriptOutcome) -> Option<String> {
-    match &outcome.error {
-        Some(err) if !outcome.success => Some(format!("{} error: {}", kind, err.message)),
-        _ => None,
-    }
-}
-
 /// Execute an HTTP/GraphQL request including pre/post scripts and variable extraction.
 /// Blocking - must be called from a background thread (e.g., std::thread::spawn).
 /// A `cancel` before the response arrives ends it with `Err(CANCELLED)`.
 pub fn execute(req: ExecutionRequest, cancel: &CancelToken) -> Result<ExecutionResult, String> {
-    let mut url = req.url.clone();
-    let mut headers = req.headers.clone();
-    let mut body = req.body.clone();
+    let mut url = req.url;
+    let mut headers = req.headers;
+    let mut body = req.body;
     let mut console_output: Vec<String> = Vec::new();
-    let mut env = req.env_vars.clone();
+    let mut env = req.env_vars;
     let mut delta = EnvDelta::default();
 
     // 1. Pre-script: may modify url / headers / body
     if !req.pre_script.trim().is_empty() {
-        let engine = ScriptEngine::new().map_err(|e| format!("Script engine error: {}", e))?;
+        let engine = ScriptEngine::new();
 
         let script_req = RequestData::new(&req.method, &url)
             .with_headers(headers.clone())
@@ -198,12 +185,6 @@ pub fn execute(req: ExecutionRequest, cancel: &CancelToken) -> Result<ExecutionR
         let outcome = engine
             .run_pre_script(&req.pre_script, &mut ctx)
             .map_err(|e| format!("Pre-script error: {}", e))?;
-
-        if !outcome.success
-            && let Some(err) = &outcome.error
-        {
-            return Err(format!("Pre-script error: {}", err.message));
-        }
 
         delta.absorb(&outcome, &mut env);
         console_output.extend(outcome.console_output);
@@ -241,44 +222,33 @@ pub fn execute(req: ExecutionRequest, cancel: &CancelToken) -> Result<ExecutionR
     // 3. Post-script + tests
     let mut test_results: Vec<TestResult> = Vec::new();
     if !req.post_script.trim().is_empty() || !req.tests.trim().is_empty() {
-        match ScriptEngine::new() {
-            Err(e) => console_output.push(format!("Script engine error: {}", e)),
-            Ok(engine) => {
-                let script_resp =
-                    ScriptResponseData::new(raw.status, &raw.status_text, raw.body.clone())
-                        .with_headers(raw.headers.clone())
-                        .with_time(raw.time.as_millis() as u64)
-                        .with_size(raw.size);
+        let engine = ScriptEngine::new();
+        let script_resp = ScriptResponseData::new(raw.status, &raw.status_text, raw.body.clone())
+            .with_headers(raw.headers.clone())
+            .with_time(raw.time.as_millis() as u64)
+            .with_size(raw.size);
+        let mut ctx = crate::scripting::ScriptContext::new().with_env(env.clone());
+        ctx.set_response(script_resp);
 
-                let mut ctx = crate::scripting::ScriptContext::new().with_env(env.clone());
-                ctx.set_response(script_resp);
-
-                if !req.post_script.trim().is_empty() {
-                    match engine.run_post_script(&req.post_script, &mut ctx) {
-                        Ok(outcome) => {
-                            let note = failure_note("Post-script", &outcome);
-                            delta.absorb(&outcome, &mut env);
-                            console_output.extend(outcome.console_output);
-                            if let Some(note) = note {
-                                console_output.push(note);
-                            }
-                        }
-                        Err(e) => console_output.push(format!("Post-script error: {}", e)),
-                    }
+        // A script failing after the response is in hand must not fail the
+        // request: the user still wants the response, so the error goes to
+        // the console instead.
+        if !req.post_script.trim().is_empty() {
+            match engine.run_post_script(&req.post_script, &mut ctx) {
+                Ok(outcome) => {
+                    delta.absorb(&outcome, &mut env);
+                    console_output.extend(outcome.console_output);
                 }
-                if !req.tests.trim().is_empty() {
-                    match engine.run_tests(&req.tests, &mut ctx) {
-                        Ok(outcome) => {
-                            let note = failure_note("Tests", &outcome);
-                            console_output.extend(outcome.console_output);
-                            if let Some(note) = note {
-                                console_output.push(note);
-                            }
-                            test_results = outcome.test_results;
-                        }
-                        Err(e) => console_output.push(format!("Tests error: {}", e)),
-                    }
+                Err(e) => console_output.push(format!("Post-script error: {}", e)),
+            }
+        }
+        if !req.tests.trim().is_empty() {
+            match engine.run_tests(&req.tests, &mut ctx) {
+                Ok(outcome) => {
+                    console_output.extend(outcome.console_output);
+                    test_results = outcome.test_results;
                 }
+                Err(e) => console_output.push(format!("Tests error: {}", e)),
             }
         }
     }
@@ -286,6 +256,7 @@ pub fn execute(req: ExecutionRequest, cancel: &CancelToken) -> Result<ExecutionR
     // 4. Variable extraction via @set JSONPath annotations
     let mut extracted_vars: Vec<(String, String)> = Vec::new();
     let mut extraction_errors: Vec<String> = Vec::new();
+    // Skipped when empty: extraction parses the whole body as JSON.
     if !req.variable_extractions.is_empty() {
         for r in chaining::extract_variables(&raw.body, &req.variable_extractions) {
             if r.success {

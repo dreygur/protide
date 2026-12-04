@@ -65,7 +65,7 @@ impl ResponsePanel {
             .child(mono(format!("{} ms", response.time.as_millis())))
             .child(mono(format_size(response.size)))
             .child(div().flex_1())
-            .when(self.active_tab == 0 && has_body, |el| {
+            .when(self.active_tab == Tab::Body && has_body, |el| {
                 el.children(self.body_tools(window, cx))
             })
             .into_any_element(),

@@ -12,10 +12,21 @@ use gpui_component::input::InputState;
 use protide_core::mock_server::{HttpMethod, MockResponse, MockRoute, MockServer};
 
 const DEFAULT_PORT: u16 = 8080;
+const DEFAULT_STATUS: u16 = 200;
+const DEFAULT_MOCK_PATH: &str = "/api/mock";
+const DEFAULT_PROXY_PATH: &str = "/api/*";
+const EXAMPLE_TARGET: &str = "https://api.example.com";
 const DEFAULT_BODY: &str = r#"{"message":"mock response"}"#;
 const CONTENT_TYPE: &str = "Content-Type";
 const JSON_TYPE: &str = "application/json";
 const HEADERS_HINT: &str = "X-Request-Id: 42";
+
+/// What `input` holds, trimmed, or `None` when it is blank so the caller
+/// falls back to the placeholder the field shows.
+fn typed(input: &Entity<InputState>, cx: &gpui::App) -> Option<String> {
+    let text = input.read(cx).value().trim().to_string();
+    (!text.is_empty()).then_some(text)
+}
 
 /// `Name: Value` per line, blank lines skipped. A line without a colon is
 /// an error naming it, not a header silently dropped.
@@ -93,10 +104,11 @@ impl MockServerPanel {
         });
         let status_input = cx.new(|cx| {
             InputState::new(window, cx)
-                .default_value("200")
-                .placeholder("200")
+                .default_value(DEFAULT_STATUS.to_string())
+                .placeholder(DEFAULT_STATUS.to_string())
         });
-        let mock_path_input = cx.new(|cx| InputState::new(window, cx).placeholder("/api/mock"));
+        let mock_path_input =
+            cx.new(|cx| InputState::new(window, cx).placeholder(DEFAULT_MOCK_PATH));
         let delay_input = cx.new(|cx| InputState::new(window, cx).placeholder("0"));
         let headers_input = cx.new(|cx| {
             InputState::new(window, cx)
@@ -108,11 +120,12 @@ impl MockServerPanel {
                 .multi_line(true)
                 .placeholder(DEFAULT_BODY)
         });
-        let proxy_path_input = cx.new(|cx| InputState::new(window, cx).placeholder("/api/*"));
+        let proxy_path_input =
+            cx.new(|cx| InputState::new(window, cx).placeholder(DEFAULT_PROXY_PATH));
         let proxy_target_input =
-            cx.new(|cx| InputState::new(window, cx).placeholder("https://api.example.com"));
+            cx.new(|cx| InputState::new(window, cx).placeholder(EXAMPLE_TARGET));
         let record_target_input =
-            cx.new(|cx| InputState::new(window, cx).placeholder("https://api.example.com"));
+            cx.new(|cx| InputState::new(window, cx).placeholder(EXAMPLE_TARGET));
         Self {
             server: MockServer::new(DEFAULT_PORT),
             new_route_method: HttpMethod::Get,
@@ -139,12 +152,11 @@ impl MockServerPanel {
     }
 
     fn start_server(&mut self, cx: &mut Context<Self>) {
-        let raw = self.port_input.read(cx).value().trim().to_string();
-        let port = if raw.is_empty() {
-            Ok(DEFAULT_PORT)
-        } else {
-            raw.parse::<u16>()
-                .map_err(|_| format!("Invalid port: {raw}"))
+        let port = match typed(&self.port_input, cx) {
+            None => Ok(DEFAULT_PORT),
+            Some(raw) => raw
+                .parse::<u16>()
+                .map_err(|_| format!("Invalid port: {raw}")),
         };
         self.start_error = port
             .and_then(|port| {
@@ -164,20 +176,11 @@ impl MockServerPanel {
     }
 
     pub(super) fn add_route(&mut self, cx: &mut Context<Self>) {
-        let status = self
-            .status_input
-            .read(cx)
-            .value()
-            .to_string()
-            .trim()
-            .parse::<u16>()
-            .unwrap_or(200);
-        let raw_path = self.mock_path_input.read(cx).value().to_string();
-        let path = if raw_path.trim().is_empty() {
-            "/api/mock".to_string()
-        } else {
-            raw_path.trim().to_string()
-        };
+        let status = typed(&self.status_input, cx)
+            .and_then(|s| s.parse::<u16>().ok())
+            .unwrap_or(DEFAULT_STATUS);
+        let path = typed(&self.mock_path_input, cx).unwrap_or_else(|| DEFAULT_MOCK_PATH.into());
+        // The body keeps its own whitespace; only a blank one falls back.
         let raw_body = self.body_input.read(cx).value().to_string();
         let body = if raw_body.trim().is_empty() {
             DEFAULT_BODY.to_string()
@@ -221,22 +224,12 @@ impl MockServerPanel {
     }
 
     pub(super) fn add_proxy_route(&mut self, cx: &mut Context<Self>) {
-        let raw_path = self.proxy_path_input.read(cx).value().to_string();
-        let raw_target = self.proxy_target_input.read(cx).value().to_string();
-        let path = if raw_path.trim().is_empty() {
-            "/api/*".to_string()
-        } else {
-            raw_path.trim().to_string()
-        };
-        let target = if raw_target.trim().is_empty() {
-            "https://api.example.com".to_string()
-        } else {
-            raw_target.trim().to_string()
-        };
+        let path = typed(&self.proxy_path_input, cx).unwrap_or_else(|| DEFAULT_PROXY_PATH.into());
+        let target = typed(&self.proxy_target_input, cx).unwrap_or_else(|| EXAMPLE_TARGET.into());
         let route = MockRoute::proxy(self.new_route_method, &path, &target);
         self.server.add_route(route);
         let msg = format!(
-            "Proxy route added: {} {} → {}",
+            "Proxy route added: {} {} to {}",
             self.new_route_method.as_str(),
             path,
             target
@@ -261,18 +254,7 @@ impl MockServerPanel {
             self.server.set_record_mode(false, None);
             self.recording_unimported = true;
         } else {
-            let target = self
-                .record_target_input
-                .read(cx)
-                .value()
-                .to_string()
-                .trim()
-                .to_string();
-            let target = if target.is_empty() {
-                None
-            } else {
-                Some(target)
-            };
+            let target = typed(&self.record_target_input, cx);
             self.server.set_record_mode(true, target);
             if !self.server.is_running() {
                 self.start_server(cx);
@@ -365,7 +347,7 @@ mod tests {
             assert_eq!(routes.len(), 3);
             for r in &routes {
                 assert_eq!(
-                    r.path, "/api/mock",
+                    r.path, DEFAULT_MOCK_PATH,
                     "a blank path must not create an empty route"
                 );
             }
@@ -439,7 +421,7 @@ mod tests {
         p.read_with(cx, |p, _| {
             let r = &p.server.routes()[0];
             assert!(r.is_proxy());
-            assert_eq!(r.path, "/api/*");
+            assert_eq!(r.path, DEFAULT_PROXY_PATH);
         });
     }
 

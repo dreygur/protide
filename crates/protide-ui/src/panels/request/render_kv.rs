@@ -11,9 +11,8 @@ use crate::components::ui_kit::{
     tooltip_text,
 };
 use crate::theme::{self, sizes, text};
-use protide_core::execution::ws::WebSocketExecutor;
 
-impl<E: WebSocketExecutor> RequestPanel<E> {
+impl RequestPanel {
     /// Drag handle between KEY and VALUE column headers in KV tables
     pub(super) fn render_kv_col_drag_handle(&self, cx: &Context<Self>) -> Stateful<gpui::Div> {
         let c = theme::current(cx).colors;

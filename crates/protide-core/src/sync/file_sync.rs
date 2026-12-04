@@ -10,7 +10,7 @@ use uuid::Uuid;
 
 use super::folder_io::{read_regular, write_new};
 use super::seal::{MAX_SEALED_LEN, open_entry, seal_entry};
-use super::types::{CrdtEntry, GroupSecret, NodeId};
+use super::types::{CrdtEntry, GroupSecret};
 
 /// Context of every entry sealed for a sync folder. It differs from every
 /// gossip topic, so a folder seal never opens as a P2P message or the
@@ -33,33 +33,13 @@ fn folder_aad(id: &Uuid) -> String {
 pub struct FileSync {
     /// Root of the .protide sync folder
     root: PathBuf,
-    _node_id: NodeId,
-    /// Receiver for file system changes seen by the watcher
-    watch_rx: Receiver<Watched>,
-    /// File watcher
-    _watcher: Option<RecommendedWatcher>,
-    /// Known entry filenames (to detect deletes)
-    known_entries: HashSet<Uuid>,
+    /// Entry files the watcher saw created or changed, opened on poll under
+    /// the group key current at that time
+    watch_rx: Receiver<PathBuf>,
+    /// Kept alive so the watcher keeps reporting
+    _watcher: RecommendedWatcher,
     /// Whether the warning that folder sync needs a group was logged
     warned_no_group: Cell<bool>,
-}
-
-/// A change the watcher saw in the entries folder, opened on poll under
-/// the group key current at that time.
-enum Watched {
-    Changed(PathBuf),
-    Removed(Uuid),
-}
-
-/// Events from the file sync backend
-#[derive(Debug, Clone)]
-pub enum FileSyncEvent {
-    /// A new or updated CRDT entry was found on disk
-    EntryReceived(CrdtEntry),
-    /// A CRDT entry was deleted on disk
-    EntryDeleted(Uuid),
-    /// An error occurred
-    Error(String),
 }
 
 impl FileSync {
@@ -67,42 +47,25 @@ impl FileSync {
     ///
     /// The `root` should be an existing directory that is synced by
     /// Dropbox, Google Drive, OneDrive, or a git repository.
-    pub fn open(root: &Path, node_id: NodeId) -> Result<Self, String> {
+    pub fn open(root: &Path) -> Result<Self, String> {
         let protide_dir = root.join(".protide");
         let entries_dir = protide_dir.join("entries");
         fs::create_dir_all(&entries_dir)
             .map_err(|e| format!("Failed to create .protide directory: {}", e))?;
 
-        // Write our node ID to the folder
-        let node_id_path = protide_dir.join("node_id");
-        if !node_id_path.exists() {
-            fs::write(&node_id_path, &node_id.0)
-                .map_err(|e| format!("Failed to write node_id: {}", e))?;
-        }
+        let (watch_tx, watch_rx) = mpsc::channel::<PathBuf>();
 
-        let (watch_tx, watch_rx) = mpsc::channel::<Watched>();
-
-        // Scan existing entries
-        let known_entries = Self::scan_existing(&entries_dir);
-
-        // Set up file watcher
+        // A delete reaches peers as a tombstone file, so only created and
+        // changed files matter.
         let mut watcher =
             notify::recommended_watcher(move |result: Result<Event, notify::Error>| {
                 if let Ok(event) = result
                     && Self::is_crdt_event(&event)
+                    && matches!(event.kind, EventKind::Create(_) | EventKind::Modify(_))
                 {
-                    for path in &event.paths {
-                        match event.kind {
-                            EventKind::Create(_) | EventKind::Modify(_) => {
-                                let _ = watch_tx.send(Watched::Changed(path.clone()));
-                            }
-                            EventKind::Remove(_) => {
-                                if let Some(uuid) = Self::path_to_uuid(path) {
-                                    let _ = watch_tx.send(Watched::Removed(uuid));
-                                }
-                            }
-                            _ => {}
-                        }
+                    for path in event.paths {
+                        // Fails only once FileSync, the receiver, is gone.
+                        let _ = watch_tx.send(path);
                     }
                 }
             })
@@ -114,10 +77,8 @@ impl FileSync {
 
         Ok(Self {
             root: protide_dir,
-            _node_id: node_id,
             watch_rx,
-            _watcher: Some(watcher),
-            known_entries,
+            _watcher: watcher,
             warned_no_group: Cell::new(false),
         })
     }
@@ -170,25 +131,13 @@ impl FileSync {
         }
     }
 
-    /// Poll for file system events (non-blocking), opening changed files
-    /// under the key of `secret`
-    pub fn poll_events(&mut self, secret: Option<&GroupSecret>) -> Vec<FileSyncEvent> {
-        let mut events = Vec::new();
-        while let Ok(seen) = self.watch_rx.try_recv() {
-            match seen {
-                Watched::Changed(path) => {
-                    if let Some(entry) = Self::open_file(&path, secret) {
-                        self.known_entries.insert(entry.id);
-                        events.push(FileSyncEvent::EntryReceived(entry));
-                    }
-                }
-                Watched::Removed(id) => {
-                    self.known_entries.remove(&id);
-                    events.push(FileSyncEvent::EntryDeleted(id));
-                }
-            }
-        }
-        events
+    /// Entries in the files that changed since the last poll and open
+    /// under the key of `secret`. Never blocks.
+    pub fn poll_changed(&self, secret: Option<&GroupSecret>) -> Vec<CrdtEntry> {
+        self.watch_rx
+            .try_iter()
+            .filter_map(|path| Self::open_file(&path, secret))
+            .collect()
     }
 
     /// Read all entries currently on disk that open under the key of
@@ -205,8 +154,6 @@ impl FileSync {
     pub fn root(&self) -> &Path {
         &self.root
     }
-
-    // --- Private helpers ---
 
     fn entry_path(&self, id: &Uuid) -> PathBuf {
         self.root.join("entries").join(format!("{}.crdt", id))
@@ -266,36 +213,12 @@ impl FileSync {
     }
 }
 
-/// Determine the default sync folder path.
-/// Checks common cloud storage locations.
-pub fn default_sync_folder() -> Option<PathBuf> {
-    let home = dirs::home_dir()?;
-
-    // Check common cloud sync folders
-    let candidates = [
-        home.join("Dropbox"),
-        home.join("Library").join("CloudStorage").join("OneDrive"),
-        home.join("OneDrive"),
-        home.join("Google Drive"),
-        home.join("GoogleDrive"),
-    ];
-
-    for candidate in &candidates {
-        if candidate.exists() {
-            return Some(candidate.clone());
-        }
-    }
-
-    // Fall back to home directory
-    Some(home)
-}
-
 #[cfg(test)]
 mod tests {
     use super::super::seal::NONCE_LEN;
     use super::*;
     use crate::sync::crdt::CrdtStore;
-    use crate::sync::{DataType, SyncConfig, SyncEngine, SyncEvent};
+    use crate::sync::{DataType, NodeId, SyncConfig, SyncEngine, SyncEvent};
     use crate::test_support::TempDir;
 
     const FIELD_VALUE: &str = "https://internal.example/token-4f2a";
@@ -307,7 +230,7 @@ mod tests {
     }
 
     fn node(tmp: &TempDir) -> FileSync {
-        FileSync::open(tmp.path(), NodeId::new()).unwrap()
+        FileSync::open(tmp.path()).unwrap()
     }
 
     fn request_entry() -> CrdtEntry {
@@ -373,7 +296,7 @@ mod tests {
         assert!(outsider.read_all_entries(None).is_empty());
         let mut loner = engine(&tmp, None);
         assert!(loner.store.is_empty());
-        assert!(loner.poll().is_empty());
+        assert!(loner.tick().is_empty());
     }
 
     #[test]

@@ -81,19 +81,19 @@ impl ExplorerPanel {
                 .left_0()
                 .size_full()
             })
-            .child(render_text_view_with_max_scrolled(
+            .child(text_view(TextView {
                 text,
-                &selection,
-                is_editing,
-                FIELD_TEXT,
-                theme.colors.text_primary,
-                Some(placeholder),
-                theme.colors.text_muted,
+                selection: &selection,
+                is_focused: is_editing,
+                font_size: FIELD_TEXT,
+                text_color: theme.colors.text_primary,
+                placeholder: Some(placeholder),
+                placeholder_color: theme.colors.text_muted,
                 max_chars,
-                theme.colors.accent.opacity(0.25),
-                scroll,
-                &[],
-            ))
+                selection_bg: theme.colors.accent.opacity(SELECTION_ALPHA),
+                scroll_x: scroll,
+                tints: &[],
+            }))
     }
 
     /// The rename field over a tree row's name: accent border, whole name
@@ -150,18 +150,18 @@ impl ExplorerPanel {
                 .left_0()
                 .size_full()
             })
-            .child(render_text_view_with_max_scrolled(
-                &self.rename_text,
-                &self.rename_selection,
-                true,
-                FIELD_TEXT,
-                theme.colors.text_primary,
-                None,
-                theme.colors.text_muted,
-                None,
-                theme.colors.accent.opacity(0.25),
-                0.0,
-                &[],
-            ))
+            .child(text_view(TextView {
+                text: &self.rename_text,
+                selection: &self.rename_selection,
+                is_focused: true,
+                font_size: FIELD_TEXT,
+                text_color: theme.colors.text_primary,
+                placeholder: None,
+                placeholder_color: theme.colors.text_muted,
+                max_chars: None,
+                selection_bg: theme.colors.accent.opacity(SELECTION_ALPHA),
+                scroll_x: 0.0,
+                tints: &[],
+            }))
     }
 }

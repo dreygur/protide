@@ -308,15 +308,7 @@ impl PresenceManager {
                                         .text_color(theme.colors.text_primary)
                                         .child(peer.name.clone()),
                                 )
-                                .child(status_dot(
-                                    5.0,
-                                    if peer.is_active {
-                                        theme.colors.status_success
-                                    } else {
-                                        theme.colors.text_muted
-                                    },
-                                    true,
-                                ))
+                                .child(status_dot(5.0, theme.colors.status_success, true))
                         })),
                 )
             })

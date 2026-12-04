@@ -18,9 +18,8 @@ mod tests {
     use crate::test_support::init_theme;
     use gpui::{AppContext, Modifiers, TestAppContext, WeakEntity};
     use protide_core::codegen::Language as CodegenLanguage;
-    use protide_core::execution::ws::TungsteniteExecutor;
 
-    type TestPanel = RequestPanel<TungsteniteExecutor>;
+    type TestPanel = RequestPanel;
 
     #[gpui::test]
     async fn test_mode_dropdown_click_opens_and_selects(cx: &mut TestAppContext) {
@@ -321,18 +320,8 @@ mod mode_and_tab_tests {
     use crate::session::RequestDraft;
     use crate::test_support::init_theme;
     use gpui::{AppContext as _, Entity, TestAppContext, VisualTestContext};
-    use protide_core::execution::ws::TungsteniteExecutor;
 
-    type TestPanel = RequestPanel<TungsteniteExecutor>;
-
-    const ALL_MODES: [RequestMode; 6] = [
-        RequestMode::Http,
-        RequestMode::GraphQL,
-        RequestMode::WebSocket,
-        RequestMode::SocketIo,
-        RequestMode::Grpc,
-        RequestMode::Trpc,
-    ];
+    type TestPanel = RequestPanel;
 
     fn panel(cx: &mut TestAppContext) -> (Entity<TestPanel>, &mut VisualTestContext) {
         init_theme(cx);
@@ -344,7 +333,7 @@ mod mode_and_tab_tests {
 
     #[test]
     fn every_mode_declares_at_least_one_tab() {
-        for mode in ALL_MODES {
+        for mode in RequestMode::ALL {
             assert!(
                 !mode.tab_labels().is_empty(),
                 "{mode:?} has no tabs, so no tab content could ever render"
@@ -357,7 +346,7 @@ mod mode_and_tab_tests {
         // HTTP has the most tabs; every other mode has fewer, so a stale index
         // would point past the end of the new tab bar and blank the editor.
         let (p, cx) = panel(cx);
-        for mode in ALL_MODES {
+        for mode in RequestMode::ALL {
             p.update(cx, |p, cx| {
                 p.set_request_mode(RequestMode::Http, cx);
                 p.active_tab = RequestMode::Http.tab_labels().len() - 1;
@@ -381,7 +370,7 @@ mod mode_and_tab_tests {
         let url = "https://api.example.com/things";
         p.update(cx, |p, cx| {
             p.url = url.to_string();
-            for mode in ALL_MODES {
+            for mode in RequestMode::ALL {
                 p.set_request_mode(mode, cx);
                 assert_eq!(p.url, url, "{mode:?} replaced the user's URL");
             }
@@ -518,7 +507,7 @@ mod mode_and_tab_tests {
         // beyond the new text would index past it on the next keystroke.
         let (p, cx) = panel(cx);
         p.update(cx, |p, cx| {
-            for mode in ALL_MODES {
+            for mode in RequestMode::ALL {
                 p.set_request_mode(mode, cx);
                 let n = p.url.chars().count();
                 assert!(
@@ -705,10 +694,9 @@ mod url_double_click_tests {
     use gpui::{
         AppContext as _, Modifiers, MouseButton, MouseDownEvent, TestAppContext, point, px,
     };
-    use protide_core::execution::ws::TungsteniteExecutor;
     use std::ops::Range;
 
-    type TestPanel = RequestPanel<TungsteniteExecutor>;
+    type TestPanel = RequestPanel;
 
     /// Double-click the URL bar at `char_index` and return the resulting
     /// selection, driving the real `render()`-registered `on_mouse_down` rather

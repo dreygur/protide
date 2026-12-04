@@ -6,6 +6,8 @@ use std::sync::{Arc, Mutex, RwLock};
 const PROXY_HOP_HEADER: &str = "x-protide-proxy-hops";
 /// Maximum number of proxy hops before a request is rejected as a likely loop.
 const MAX_PROXY_HOPS: u32 = 5;
+/// Largest request or upstream body the server reads.
+const MAX_BODY_BYTES: usize = 16 * 1024 * 1024;
 /// Connection scoped headers a proxy must not pass on (RFC 9110 7.6.1).
 const HOP_BY_HOP: [&str; 4] = ["connection", "keep-alive", "transfer-encoding", "upgrade"];
 
@@ -23,16 +25,6 @@ fn recorded_route(
     head: &axum::http::response::Parts,
     body: &[u8],
 ) -> MockRoute {
-    let method_enum = match method.to_uppercase().as_str() {
-        "GET" => HttpMethod::Get,
-        "POST" => HttpMethod::Post,
-        "PUT" => HttpMethod::Put,
-        "PATCH" => HttpMethod::Patch,
-        "DELETE" => HttpMethod::Delete,
-        "HEAD" => HttpMethod::Head,
-        "OPTIONS" => HttpMethod::Options,
-        _ => HttpMethod::Any,
-    };
     let mut response = MockResponse::from_bytes(head.status.as_u16(), body.to_vec());
     for (name, value) in &head.headers {
         if name == axum::http::header::CONTENT_LENGTH {
@@ -42,7 +34,7 @@ fn recorded_route(
             response = response.with_header(name.as_str(), value);
         }
     }
-    MockRoute::new(method_enum, path, response)
+    MockRoute::new(HttpMethod::from_name(method), path, response)
 }
 
 /// Build the forwarded URL, correctly re-attaching the `?` separator that
@@ -54,6 +46,36 @@ fn build_proxy_url(target: &str, path: &str, query: &str) -> String {
     } else {
         format!("{}{}?{}", target, path, query)
     }
+}
+
+/// One request as the handler received it, ready to forward upstream.
+struct Incoming {
+    method: String,
+    path: String,
+    query: String,
+    hop_count: u32,
+    headers: Vec<(String, String)>,
+    body: Vec<u8>,
+}
+
+/// Forward `req` to `target`, counting the hop, or refuse with 508 once
+/// the hop limit says the target points back at this server.
+async fn forward(req: Incoming, target: &str) -> axum::response::Response {
+    use axum::response::IntoResponse;
+    if req.hop_count >= MAX_PROXY_HOPS {
+        return (
+            axum::http::StatusCode::LOOP_DETECTED,
+            "Proxy hop limit exceeded, possible proxy loop",
+        )
+            .into_response();
+    }
+    let url = build_proxy_url(target, &req.path, &req.query);
+    let mut headers = req.headers;
+    headers.push((
+        PROXY_HOP_HEADER.to_string(),
+        (req.hop_count + 1).to_string(),
+    ));
+    proxy_request(&req.method, &url, headers, req.body).await
 }
 
 pub(super) struct RouterState {
@@ -93,7 +115,7 @@ pub(super) fn create_router(
             .and_then(|s| s.parse().ok())
             .unwrap_or(0);
 
-        let mut req_headers: Vec<(String, String)> = req
+        let req_headers: Vec<(String, String)> = req
             .headers()
             .iter()
             .filter_map(|(k, v)| {
@@ -108,11 +130,11 @@ pub(super) fn create_router(
             })
             .collect();
 
-        let body_bytes = match axum::body::to_bytes(req.into_body(), 16 * 1024 * 1024).await {
+        let body_bytes = match axum::body::to_bytes(req.into_body(), MAX_BODY_BYTES).await {
             Ok(b) => b,
             Err(e) => {
                 log::warn!(
-                    "Mock server: rejecting request - failed to read request body (body may exceed 16 MB limit): {}",
+                    "Mock server: rejecting request, failed to read request body (body may exceed 16 MB limit): {}",
                     e
                 );
                 return (
@@ -121,6 +143,14 @@ pub(super) fn create_router(
                 )
                     .into_response();
             }
+        };
+        let incoming = Incoming {
+            method: method.clone(),
+            path: path.clone(),
+            query,
+            hop_count,
+            headers: req_headers,
+            body: body_bytes.to_vec(),
         };
 
         let matched = {
@@ -134,18 +164,8 @@ pub(super) fn create_router(
         let recording = state.record_mode.load(Ordering::Relaxed);
         let live_target = state.record_target.read().ok().and_then(|t| t.clone());
         if recording && let Some(ref target) = live_target {
-            if hop_count >= MAX_PROXY_HOPS {
-                return (
-                    StatusCode::LOOP_DETECTED,
-                    "Proxy hop limit exceeded - possible proxy loop",
-                )
-                    .into_response();
-            }
-            let full_url = build_proxy_url(target, &path, &query);
-            req_headers.push((PROXY_HOP_HEADER.to_string(), (hop_count + 1).to_string()));
-            let resp = proxy_request(&method, &full_url, req_headers, body_bytes.to_vec()).await;
-            let (head, body) = resp.into_parts();
-            let body = match axum::body::to_bytes(body, 16 * 1024 * 1024).await {
+            let (head, body) = forward(incoming, target).await.into_parts();
+            let body = match axum::body::to_bytes(body, MAX_BODY_BYTES).await {
                 Ok(body) => body,
                 Err(e) => {
                     return (
@@ -155,7 +175,10 @@ pub(super) fn create_router(
                         .into_response();
                 }
             };
-            if let Ok(mut recorded) = state.recorded_routes.lock() {
+            // A refused loop is not an upstream reply worth replaying.
+            if head.status != StatusCode::LOOP_DETECTED
+                && let Ok(mut recorded) = state.recorded_routes.lock()
+            {
                 recorded.push(recorded_route(&method, &path, &head, &body));
             }
             return axum::http::Response::from_parts(head, Body::from(body));
@@ -163,18 +186,7 @@ pub(super) fn create_router(
 
         if let Some(route) = matched {
             if let Some(ref target) = route.proxy_target {
-                if hop_count >= MAX_PROXY_HOPS {
-                    return (
-                        StatusCode::LOOP_DETECTED,
-                        "Proxy hop limit exceeded - possible proxy loop",
-                    )
-                        .into_response();
-                }
-                let full_url = build_proxy_url(target, &path, &query);
-                req_headers.push((PROXY_HOP_HEADER.to_string(), (hop_count + 1).to_string()));
-                return proxy_request(&method, &full_url, req_headers, body_bytes.to_vec())
-                    .await
-                    .into_response();
+                return forward(incoming, target).await;
             }
 
             if route.response.delay_ms > 0 {

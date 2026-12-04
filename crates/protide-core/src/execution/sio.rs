@@ -78,7 +78,7 @@ impl SioCommand {
     }
 }
 
-/// Thin session handle returned by `SocketIoExecutor::connect`.
+/// Thin session handle returned by `TungsteniteSocketIoExecutor::connect`.
 pub struct SioHandle {
     pub cmd_tx: mpsc::Sender<SioCommand>,
     pub event_rx: mpsc::Receiver<SioUiEvent>,
@@ -94,47 +94,29 @@ pub struct SioConnectionParams {
     pub auth: Option<String>,
 }
 
-// ── Executor trait ────────────────────────────────────────────────────────────
-
-pub trait SocketIoExecutor: 'static {
-    fn connect(params: SioConnectionParams) -> SioHandle
-    where
-        Self: Sized;
-}
-
-// ── Production executor ───────────────────────────────────────────────────────
-
+/// Socket.IO executor backed by `tokio-tungstenite`.
 pub struct TungsteniteSocketIoExecutor;
 
-impl SocketIoExecutor for TungsteniteSocketIoExecutor {
-    fn connect(params: SioConnectionParams) -> SioHandle {
+impl TungsteniteSocketIoExecutor {
+    /// Open a connection. Returns at once; the session runs on its own thread.
+    pub fn connect(params: SioConnectionParams) -> SioHandle {
         let (cmd_tx, cmd_rx) = mpsc::channel::<SioCommand>();
         let (event_tx, event_rx) = mpsc::channel::<SioUiEvent>();
 
-        std::thread::spawn(move || {
-            let rt = match tokio::runtime::Runtime::new() {
-                Ok(rt) => rt,
-                Err(e) => {
-                    let _ = event_tx.send(SioUiEvent::Error(format!(
-                        "Failed to start Socket.IO runtime: {}",
-                        e
-                    )));
-                    return;
-                }
-            };
-            rt.block_on(run_connection(params, cmd_rx, event_tx));
-        });
-
+        let fail_tx = event_tx.clone();
+        super::ws::spawn_session(
+            move || run_connection(params, cmd_rx, event_tx),
+            move |e| {
+                let msg = format!("Failed to start Socket.IO runtime: {e}");
+                let _ = fail_tx.send(SioUiEvent::Error(msg));
+            },
+        );
         SioHandle { cmd_tx, event_rx }
     }
 }
 
-// ── Tests ─────────────────────────────────────────────────────────────────────
-
 #[cfg(test)]
 mod tests {
-    use super::super::ring_buffer::RingBuffer;
-    use super::super::sio_codec::*;
     use super::*;
 
     fn event(namespace: &str, event_name: &str) -> SioEvent {
@@ -158,90 +140,5 @@ mod tests {
         for hidden in ["kick", "/other", "payload"] {
             assert!(!e.matches(hidden), "{hidden:?} should not match");
         }
-    }
-
-    #[test]
-    fn ring_buffer_yields_stable_seqs() {
-        let mut rb = RingBuffer::new(2);
-        for name in ["a", "b", "c"] {
-            rb.push(event("/", name));
-        }
-        let seqs: Vec<(usize, &str)> = rb
-            .iter_seq()
-            .map(|(s, e)| (s, e.event_name.as_str()))
-            .collect();
-        assert_eq!(seqs, [(1, "b"), (2, "c")]);
-    }
-
-    #[test]
-    fn build_ws_url_http() {
-        assert_eq!(
-            build_ws_url("http://localhost:3000"),
-            "ws://localhost:3000/socket.io/?EIO=4&transport=websocket"
-        );
-    }
-
-    #[test]
-    fn build_ws_url_https() {
-        assert_eq!(
-            build_ws_url("https://example.com"),
-            "wss://example.com/socket.io/?EIO=4&transport=websocket"
-        );
-    }
-
-    #[test]
-    fn build_ws_url_trailing_slash() {
-        assert_eq!(
-            build_ws_url("http://localhost:3000/"),
-            "ws://localhost:3000/socket.io/?EIO=4&transport=websocket"
-        );
-    }
-
-    #[test]
-    fn encode_event_default_ns_no_ack() {
-        assert_eq!(
-            encode_sio_event("/", "chat", r#"{"msg":"hi"}"#, None),
-            r#"2["chat",{"msg":"hi"}]"#
-        );
-    }
-
-    #[test]
-    fn encode_event_custom_ns_with_ack() {
-        assert_eq!(
-            encode_sio_event("/admin", "kick", r#""user1""#, Some(5)),
-            r#"2/admin,5["kick","user1"]"#
-        );
-    }
-
-    #[test]
-    fn parse_event_array_with_payload() {
-        let (name, payload) = parse_event_array(r#"["chat",{"msg":"hi"}]"#).unwrap();
-        assert_eq!(name, "chat");
-        assert_eq!(payload, r#"{"msg":"hi"}"#);
-    }
-
-    #[test]
-    fn parse_event_array_no_payload() {
-        let (name, payload) = parse_event_array(r#"["ping"]"#).unwrap();
-        assert_eq!(name, "ping");
-        assert_eq!(payload, "null");
-    }
-
-    #[test]
-    fn parse_sio_header_default_ns_event() {
-        let (ptype, ns, ack_id, data) = parse_sio_header(r#"2["chat","hi"]"#).unwrap();
-        assert_eq!(ptype, 2);
-        assert_eq!(ns, "/");
-        assert_eq!(ack_id, None);
-        assert_eq!(data, r#"["chat","hi"]"#);
-    }
-
-    #[test]
-    fn parse_sio_header_custom_ns_with_ack() {
-        let (ptype, ns, ack_id, data) = parse_sio_header(r#"2/admin,5["kick","user1"]"#).unwrap();
-        assert_eq!(ptype, 2);
-        assert_eq!(ns, "/admin");
-        assert_eq!(ack_id, Some(5));
-        assert_eq!(data, r#"["kick","user1"]"#);
     }
 }

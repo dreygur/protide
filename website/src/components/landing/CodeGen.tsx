@@ -1,4 +1,4 @@
-import { SectionHeader } from "./shared";
+import { animDelay, SectionHeader } from "./shared";
 import { tint } from "../../lib/theme";
 import CodegenMockup from "./mockups/CodegenMockup";
 import { C, Line, type Tok } from "./mockups/code";
@@ -27,7 +27,7 @@ export default function CodeGen() {
             <CodegenMockup />
           </div>
 
-          <div data-animate style={{ "--anim-delay": "150ms" } as React.CSSProperties}>
+          <div data-animate style={animDelay(150)}>
             <SectionHeader
               title="Export to any language"
               subtitle="Convert any request to ready-to-paste code with one click."

@@ -112,6 +112,7 @@ fn parse_csv(content: &str) -> Result<Vec<HashMap<String, String>>, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::execution::test_server::{TestServer, json_response};
 
     #[test]
     fn test_parse_csv_basic() {
@@ -125,9 +126,9 @@ mod tests {
 
     #[test]
     fn test_parse_csv_empty_body() {
-        let csv = "name,value\n";
-        let rows = parse_csv(csv).unwrap();
-        assert_eq!(rows.len(), 0);
+        assert_eq!(parse_csv("name,value\n").unwrap().len(), 0);
+        let err = parse_csv("").expect_err("no header row is an error");
+        assert!(err.contains("header"), "{err}");
     }
 
     #[test]
@@ -160,9 +161,24 @@ mod tests {
     }
 
     #[test]
-    fn test_parse_csv_empty_string_returns_ok() {
-        // Empty CSV string: csv crate treats it as zero data rows, not an error
-        let result = parse_csv("");
-        assert!(result.is_ok() || result.is_err()); // graceful either way
+    fn each_row_sends_the_request_with_its_values() {
+        let server = TestServer::spawn(vec![json_response("{}"), json_response("{}")]);
+        let request = &http_parser::parse("GET {{base}}/u/{{name}}\n").expect("parse")[0];
+        let base_env = HashMap::from([("base".to_string(), server.url(""))]);
+        let (tx, rx) = async_channel::unbounded();
+        run_data_driven(
+            request,
+            "name\nalice\nbob\n",
+            base_env,
+            &RunSettings::default(),
+            tx,
+        )
+        .expect("run");
+        let targets: Vec<String> = server.requests().into_iter().map(|r| r.target).collect();
+        assert_eq!(targets, ["/u/alice", "/u/bob"]);
+        let completed = std::iter::from_fn(|| rx.try_recv().ok())
+            .filter(|e| matches!(e, DataDrivenProgress::Completed { result, .. } if result.result.is_ok()))
+            .count();
+        assert_eq!(completed, 2);
     }
 }

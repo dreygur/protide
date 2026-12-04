@@ -7,7 +7,7 @@ use super::{
     ToggleMockServer, ToggleSidebar,
 };
 use crate::components::FormatCode;
-use crate::components::ui_kit::close_popups_on_escape;
+use crate::components::ui_kit::{close_popups_on_escape, key_glyphs};
 use gpui::KeyBinding;
 use gpui_component::dialog::CancelDialog;
 
@@ -23,28 +23,11 @@ pub(super) const DISMISS_KEYS: &str = "escape";
 pub(super) const QUIT_KEYS: &str = "secondary-q";
 pub(super) const FORMAT_KEYS: &str = "shift-alt-f";
 
-const SECONDARY_LABEL: &str = if cfg!(target_os = "macos") {
-    "Cmd"
-} else {
-    "Ctrl"
-};
-
-/// Turns a binding such as `secondary-shift-m` into `Cmd+Shift+M` on macOS
-/// and `Ctrl+Shift+M` elsewhere.
+/// A binding such as `secondary-shift-m` as one line of text, in the same
+/// glyphs and order as its kbd chips: `⇧ ⌘ M` on macOS, `Ctrl Shift M`
+/// elsewhere.
 pub(crate) fn shortcut_label(keys: &str) -> String {
-    keys.split('-')
-        .map(|part| {
-            if part == "secondary" {
-                return SECONDARY_LABEL.to_string();
-            }
-            let mut chars = part.chars();
-            chars
-                .next()
-                .map(|first| first.to_uppercase().chain(chars).collect())
-                .unwrap_or_default()
-        })
-        .collect::<Vec<String>>()
-        .join("+")
+    key_glyphs(keys).join(" ")
 }
 
 pub fn register_keybindings(cx: &mut gpui::App) {
@@ -69,27 +52,6 @@ pub fn register_keybindings(cx: &mut gpui::App) {
 
 #[cfg(test)]
 mod tests {
-    use super::shortcut_label;
-
-    #[test]
-    fn the_secondary_modifier_is_labelled_for_the_platform() {
-        let expected = if cfg!(target_os = "macos") {
-            "Cmd"
-        } else {
-            "Ctrl"
-        };
-        assert_eq!(
-            shortcut_label("secondary-shift-m"),
-            format!("{expected}+Shift+M")
-        );
-    }
-
-    #[test]
-    fn plain_keys_are_capitalised() {
-        assert_eq!(shortcut_label("f1"), "F1");
-        assert_eq!(shortcut_label("escape"), "Escape");
-    }
-
     // FIXED: the global Escape (no context) tied with an alert's own Escape
     // at the focused alert's depth and, bound later, won: Escape never
     // closed an alert such as Confirm Delete or Unsaved changes.
@@ -123,6 +85,7 @@ mod tests {
             super::ABOUT_KEYS,
             super::DISMISS_KEYS,
             super::QUIT_KEYS,
+            super::FORMAT_KEYS,
         ] {
             assert!(gpui::Keystroke::parse(keys).is_ok(), "{keys} must parse");
         }

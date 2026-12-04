@@ -1,6 +1,6 @@
 use super::*;
 
-impl<E: WebSocketExecutor> RequestPanel<E> {
+impl RequestPanel {
     /// Capture a serialisable snapshot of the current editor state.
     pub fn capture_draft(&self, cx: &gpui::App) -> crate::session::RequestDraft {
         use crate::session::{HeaderEntry, RequestDraft};
@@ -8,15 +8,7 @@ impl<E: WebSocketExecutor> RequestPanel<E> {
         use AuthType::*;
 
         RequestDraft {
-            protocol: match self.request_mode {
-                RequestMode::Http => "http",
-                RequestMode::GraphQL => "graphql",
-                RequestMode::WebSocket => "websocket",
-                RequestMode::Grpc => "grpc",
-                RequestMode::Trpc => "trpc",
-                RequestMode::SocketIo => "socketio",
-            }
-            .to_string(),
+            protocol: self.request_mode.session_key().to_string(),
             active_tab: self.active_tab,
             url: self.url.clone(),
             method: self.method.as_str().to_string(),
@@ -85,14 +77,7 @@ impl<E: WebSocketExecutor> RequestPanel<E> {
         cx: &mut Context<Self>,
     ) {
         // Switch protocol mode
-        self.request_mode = match draft.protocol.as_str() {
-            "graphql" => RequestMode::GraphQL,
-            "websocket" => RequestMode::WebSocket,
-            "grpc" => RequestMode::Grpc,
-            "trpc" => RequestMode::Trpc,
-            "socketio" => RequestMode::SocketIo,
-            _ => RequestMode::Http,
-        };
+        self.request_mode = RequestMode::from_session_key(&draft.protocol);
         // Clamp: a session file can carry a tab index that does not exist in the
         // restored protocol (hand-edited, truncated, or written by a build with a
         // different tab set). An out-of-range index leaves the editor showing an
@@ -108,9 +93,7 @@ impl<E: WebSocketExecutor> RequestPanel<E> {
         if let Some(m) = HttpMethod::from_str(&draft.method) {
             self.method = m;
         }
-        self.url = draft.url.clone();
-        let len = self.url.chars().count();
-        self.url_selection = len..len;
+        self.set_url(draft.url.clone());
 
         // Headers
         self.headers = draft

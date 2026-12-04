@@ -1,6 +1,6 @@
 //! Rust code generation (using reqwest)
 
-use super::CodegenRequest;
+use super::{CodegenRequest, escape_literal};
 
 /// Generate Rust code using reqwest
 pub fn generate_rust(request: &CodegenRequest) -> String {
@@ -10,16 +10,6 @@ pub fn generate_rust(request: &CodegenRequest) -> String {
         "#[tokio::main]".to_string(),
         "async fn main() -> Result<(), reqwest::Error> {".to_string(),
     ];
-
-    let has_body = request
-        .body
-        .as_ref()
-        .map(|b| !b.trim().is_empty())
-        .unwrap_or(false);
-    let is_json = request
-        .headers
-        .iter()
-        .any(|(k, v)| k.eq_ignore_ascii_case("content-type") && v.contains("application/json"));
 
     // Build the request
     lines.push("    let client = reqwest::Client::new();".to_string());
@@ -34,12 +24,12 @@ pub fn generate_rust(request: &CodegenRequest) -> String {
         Some(builder) => format!(
             "    let response = client.{}(\"{}\")",
             builder,
-            escape_rust_string(&request.url)
+            escape_literal(&request.url, '"')
         ),
         None => format!(
             "    let response = client.request(reqwest::Method::from_bytes(\"{}\".as_bytes()).unwrap(), \"{}\")",
-            escape_rust_string(&request.method),
-            escape_rust_string(&request.url)
+            escape_literal(&request.method, '"'),
+            escape_literal(&request.url, '"')
         ),
     });
 
@@ -47,19 +37,13 @@ pub fn generate_rust(request: &CodegenRequest) -> String {
     for (key, value) in &request.headers {
         lines.push(format!(
             "        .header(\"{}\", \"{}\")",
-            escape_rust_string(key),
-            escape_rust_string(value)
+            escape_literal(key, '"'),
+            escape_literal(value, '"')
         ));
     }
 
-    // Add body
-    if has_body && let Some(body) = &request.body {
-        if is_json {
-            // Try to format as serde_json
-            lines.push(format!("        .body(\"{}\")", escape_rust_string(body)));
-        } else {
-            lines.push(format!("        .body(\"{}\")", escape_rust_string(body)));
-        }
+    if let Some(body) = &request.body {
+        lines.push(format!("        .body(\"{}\")", escape_literal(body, '"')));
     }
 
     lines.push("        .send()".to_string());
@@ -86,14 +70,6 @@ fn reqwest_builder(method: &str) -> Option<&'static str> {
         "HEAD" => Some("head"),
         _ => None,
     }
-}
-
-fn escape_rust_string(s: &str) -> String {
-    s.replace('\\', "\\\\")
-        .replace('"', "\\\"")
-        .replace('\n', "\\n")
-        .replace('\r', "\\r")
-        .replace('\t', "\\t")
 }
 
 #[cfg(test)]

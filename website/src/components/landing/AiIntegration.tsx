@@ -1,4 +1,4 @@
-import { SectionHeader } from "./shared";
+import { animDelay, SectionHeader } from "./shared";
 import { tint } from "../../lib/theme";
 import { Bot, Terminal } from "./icons";
 import { C, Line, type Tok } from "./mockups/code";
@@ -38,13 +38,11 @@ function Card({
     <div
       data-animate
       className="border p-8"
-      style={
-        {
-          "--anim-delay": `${delay}ms`,
-          borderColor: "var(--color-border)",
-          background: "var(--color-bg-primary)",
-        } as React.CSSProperties
-      }
+      style={{
+        ...animDelay(delay),
+        borderColor: "var(--color-border)",
+        background: "var(--color-bg-primary)",
+      }}
     >
       <div className="mb-4 flex items-center gap-3">
         <div

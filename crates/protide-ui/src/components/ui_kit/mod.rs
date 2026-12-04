@@ -51,7 +51,7 @@
 //!   close, cx)` + body + `dialog_footer(cx)`: framed dialogs.
 //!
 //! Tables (`table`):
-//! - `kv_header(cx)`, `column_label(text, cx)`, `kv_row(cx)`: key/value editors.
+//! - `kv_header(cx)`, `column_label(text, cx)`, `kv_row()`: key/value editors.
 //! - `grip_handle(id, dragging, cx)`, `remove_btn(id, cx)`,
 //!   `danger_remove_btn(id, cx)` (red at rest), `add_row(id, label, cx)`.
 //! - `resize_handle(id, axis, active, cx)`: every 4px drag handle.
@@ -90,7 +90,7 @@ pub use super::ui_helpers::{
 };
 pub use alert::{alert_layer, close_alert, open_alert};
 pub use button::{ButtonKind, button, checkbox};
-pub use chip::{KbdStyle, count_chip, kbd, status_dot};
+pub use chip::{KbdStyle, count_chip, kbd, key_glyphs, status_dot};
 pub use context_menu::{MenuAction, copy_action, menu_action, with_context_menu, with_copy_menu};
 pub use dialog::{
     AlertButtons, alert_button, alert_shell, dialog_footer, dialog_header, dialog_surface,
@@ -102,7 +102,8 @@ pub use menu::{
     menu_separator, menu_surface,
 };
 pub use strip::{dock_toolbar, empty_description, empty_head, empty_state, sub_strip, tab_strip};
-pub use surface::{bottom_bar, focus_ring, left_bar, popover_shadow, tooltip_shadow, top_bar};
+pub(in crate::components) use surface::{bottom_bar, tooltip_shadow};
+pub use surface::{focus_ring, left_bar, popover_shadow, top_bar};
 pub use table::{
     add_row, column_label, danger_remove_btn, data_head, data_table, grip_handle, kv_header,
     kv_row, remove_btn, resize_handle,

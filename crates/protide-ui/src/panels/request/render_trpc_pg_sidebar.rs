@@ -8,9 +8,8 @@ use crate::components::ui_kit::{icon_btn, tooltip_text};
 use crate::theme::{self, MONO_FONT, text};
 use gpui::{Context, IntoElement, ParentElement, Styled, div, prelude::*, px};
 use gpui_component::{Sizable, input::Input};
-use protide_core::execution::ws::WebSocketExecutor;
 
-impl<E: WebSocketExecutor> RequestPanel<E> {
+impl RequestPanel {
     pub(super) fn render_pg_proc_list(&mut self, cx: &mut Context<Self>) -> gpui::AnyElement {
         let search = self.trpc_pg_search_input.read(cx).value().to_string();
         let q = search.to_lowercase();

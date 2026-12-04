@@ -1,6 +1,5 @@
 //! Script execution context with request/response data
 
-use super::results::{ModifiedRequest, TestResult};
 use std::collections::HashMap;
 
 /// Request data accessible in scripts
@@ -30,16 +29,8 @@ pub struct ScriptContext {
     pub request: RequestData,
     /// Response data (available in post-script/tests)
     pub response: Option<ResponseData>,
-    /// Environment variables
+    /// Environment variables, updated by each script run on this context
     pub env: HashMap<String, String>,
-    /// Test results collector
-    pub test_results: Vec<TestResult>,
-    /// Console output collector
-    pub console_output: Vec<String>,
-    /// Environment changes to persist
-    pub env_changes: Vec<(String, String)>,
-    /// Request modifications (from pre-script)
-    pub modified_request: ModifiedRequest,
 }
 
 impl ScriptContext {
@@ -59,58 +50,6 @@ impl ScriptContext {
 
     pub fn set_response(&mut self, response: ResponseData) {
         self.response = Some(response);
-    }
-
-    /// Get environment variable
-    pub fn get_env(&self, name: &str) -> Option<&String> {
-        self.env.get(name)
-    }
-
-    /// Set environment variable (persists after script)
-    pub fn set_env(&mut self, name: String, value: String) {
-        self.env.insert(name.clone(), value.clone());
-        self.env_changes.push((name, value));
-    }
-
-    /// Check if environment variable exists
-    pub fn has_env(&self, name: &str) -> bool {
-        self.env.contains_key(name)
-    }
-
-    /// Add console output
-    pub fn log(&mut self, message: String) {
-        self.console_output.push(message);
-    }
-
-    /// Add test result
-    pub fn add_test_result(&mut self, result: TestResult) {
-        self.test_results.push(result);
-    }
-
-    /// Modify request URL (pre-script only)
-    pub fn set_url(&mut self, url: String) {
-        self.request.url = url.clone();
-        self.modified_request.url = Some(url);
-    }
-
-    /// Set request header (pre-script only)
-    pub fn set_header(&mut self, name: String, value: String) {
-        self.request.headers.insert(name.clone(), value.clone());
-        self.modified_request.headers_to_set.push((name, value));
-    }
-
-    /// Remove request header (pre-script only)
-    pub fn remove_header(&mut self, name: &str) {
-        self.request.headers.remove(name);
-        self.modified_request
-            .headers_to_remove
-            .push(name.to_string());
-    }
-
-    /// Set request body (pre-script only)
-    pub fn set_body(&mut self, body: String) {
-        self.request.body = Some(body.clone());
-        self.modified_request.body = Some(body);
     }
 }
 
@@ -164,15 +103,5 @@ impl ResponseData {
     pub fn with_size(mut self, size: usize) -> Self {
         self.size = size;
         self
-    }
-
-    /// Get header value (case-insensitive)
-    pub fn get_header(&self, name: &str) -> Option<&String> {
-        self.headers.get(&name.to_lowercase())
-    }
-
-    /// Parse body as JSON
-    pub fn json(&self) -> Result<serde_json::Value, serde_json::Error> {
-        serde_json::from_str(&self.body)
     }
 }

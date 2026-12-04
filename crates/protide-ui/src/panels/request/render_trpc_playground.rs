@@ -12,9 +12,8 @@ use gpui::{
     deferred, div, prelude::*, px,
 };
 use gpui_component::{Sizable, input::Input};
-use protide_core::execution::ws::WebSocketExecutor;
 
-impl<E: WebSocketExecutor> RequestPanel<E> {
+impl RequestPanel {
     pub(super) fn render_trpc_playground_tab(
         &mut self,
         cx: &mut Context<Self>,

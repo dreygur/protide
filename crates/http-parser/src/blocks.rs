@@ -26,7 +26,7 @@ impl RequestBlock {
             .name
             .clone()
             .or_else(|| self.title.clone())
-            .unwrap_or_else(|| format!("{} {}", req.method.as_str(), req.url))
+            .unwrap_or_else(|| req.summary())
     }
 }
 

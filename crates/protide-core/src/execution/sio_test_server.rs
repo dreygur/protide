@@ -37,10 +37,7 @@ pub(crate) struct SioRecording {
 impl SioRecording {
     /// First upgrade header value for `name` (case insensitive).
     pub(crate) fn header(&self, name: &str) -> Option<&str> {
-        self.headers
-            .iter()
-            .find(|(k, _)| k.eq_ignore_ascii_case(name))
-            .map(|(_, v)| v.as_str())
+        super::test_server::find_header(&self.headers, name)
     }
 }
 
@@ -154,6 +151,15 @@ impl SioTestServer {
     pub(crate) fn spawn_pinging() -> Self {
         Self::start(Script {
             before_ack: vec![Message::Text("2".into())],
+            ..Script::default()
+        })
+    }
+
+    /// A server that refuses the CONNECT with a CONNECT_ERROR naming `reason`.
+    pub(crate) fn spawn_refusing(reason: &str) -> Self {
+        let refusal = serde_json::json!({ "message": reason });
+        Self::start(Script {
+            before_ack: vec![Message::Text(format!("44{refusal}").into())],
             ..Script::default()
         })
     }

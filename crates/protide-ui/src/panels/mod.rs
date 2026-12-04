@@ -7,7 +7,6 @@
 //! - `RequestHistory` - Request history tracking
 //! - `MockServerPanel` - Mock server configuration
 
-#[path = "console/mod.rs"]
 mod console;
 mod docs;
 mod explorer;
@@ -18,6 +17,7 @@ pub mod presence;
 mod presence_render;
 mod presence_render_flyout;
 mod request;
+mod request_mode;
 mod request_types;
 mod request_utils;
 mod response;

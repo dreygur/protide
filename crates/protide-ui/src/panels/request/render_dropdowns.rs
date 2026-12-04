@@ -7,27 +7,17 @@ use gpui::{
 
 use super::super::request_types::{HttpMethod, RequestMode};
 use super::RequestPanel;
-use super::render_url_bar::{MENU_GAP, mode_label};
+use super::render_url_bar::MENU_GAP;
 use crate::components::icons::{ICON_ARROW_DOWN, ICON_CODE, ICON_MD, icon};
 use crate::components::ui_kit::{
     listbox_option, menu_item, menu_popup, menu_separator, menu_surface,
 };
 use crate::theme::{self, MONO_FONT, sizes, text};
-use protide_core::execution::ws::WebSocketExecutor;
 
 /// Top of a menu opened under a 32px URL row control.
 const MENU_TOP: f32 = sizes::INPUT_MD + MENU_GAP;
 
-const MODES: [RequestMode; 6] = [
-    RequestMode::Http,
-    RequestMode::GraphQL,
-    RequestMode::WebSocket,
-    RequestMode::SocketIo,
-    RequestMode::Grpc,
-    RequestMode::Trpc,
-];
-
-impl<E: WebSocketExecutor> RequestPanel<E> {
+impl RequestPanel {
     /// `menu` opened under its URL row control; any outside mouse down closes it.
     fn url_menu(
         &self,
@@ -56,7 +46,7 @@ impl<E: WebSocketExecutor> RequestPanel<E> {
             .top(px(MENU_TOP))
             .left_0()
             .w(px(140.0))
-            .children(MODES.iter().map(|&mode| {
+            .children(RequestMode::ALL.iter().map(|&mode| {
                 listbox_option(
                     SharedString::from(format!("mode-{:?}", mode)),
                     mode == self.request_mode,
@@ -65,7 +55,7 @@ impl<E: WebSocketExecutor> RequestPanel<E> {
                 )
                 .debug_selector(move || format!("mode-{:?}", mode))
                 .text_size(px(text::EMPHASIS))
-                .child(mode_label(mode))
+                .child(mode.label())
                 .on_click(cx.listener(move |this, _, _, cx| {
                     this.set_request_mode(mode, cx);
                     this.mode_dropdown_open = false;

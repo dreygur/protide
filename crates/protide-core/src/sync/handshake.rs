@@ -176,7 +176,7 @@ impl SyncEngine {
                     return None;
                 }
                 let code = self.config.pairing_code.clone()?;
-                let (msg_a, state_a) = pake::pake_initiate(&code).ok()?;
+                let (msg_a, state_a) = pake::pake_initiate(&code);
                 // Only a malformed message fails here, never an honest wrong
                 // code, so it is logged rather than shown to the user.
                 let session_a = match pake::pake_finish(state_a, pake_bytes) {
@@ -279,7 +279,7 @@ impl SyncEngine {
                         self.join_group(secret);
                         secret
                     });
-                    let sealed = pake::seal_group_secret(&pending.session, &secret).ok();
+                    let sealed = pake::seal_group_secret(&pending.session, &secret);
                     return self.reply(topic, "group", Vec::new(), None, sealed);
                 }
                 info!("[PAKE] Handshake mismatch on 'confirm' from peer {}", from);
@@ -315,7 +315,6 @@ impl SyncEngine {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::sync::p2p_topic::pake_topic;
 
     const CODE: &str = "amber-otter-river-tiger-482";
     const OTHER: &str = "amber-otter-river-tiger-483";
@@ -327,6 +326,13 @@ mod tests {
             group_secret: Some(pake::generate_group_secret()),
             ..Default::default()
         })
+    }
+
+    /// Stand in for the PAKE topic of `code`. The engine only compares the
+    /// topic the swarm reported with the one a message came on, so the
+    /// slow Argon2 derivation (tested in `p2p_topic`) is skipped here.
+    fn pake_topic(code: &str) -> String {
+        format!("test-pake-{code}")
     }
 
     /// Alice showing `code` in an open pairing window, with its topic
@@ -628,7 +634,7 @@ mod tests {
         );
         let (topic, resp) = deliver(&mut alice, "bob", init, &mut events).unwrap();
         let mut forged: p2p::PakeMsgPayload = serde_json::from_slice(&resp).unwrap();
-        forged.pake_bytes = pake::pake_initiate(OTHER).unwrap().0;
+        forged.pake_bytes = pake::pake_initiate(OTHER).0;
         let forged = (topic.clone(), serde_json::to_vec(&forged).unwrap());
         let mut events_b = Vec::new();
         assert!(deliver(&mut bob, "mallory", forged, &mut events_b).is_none());

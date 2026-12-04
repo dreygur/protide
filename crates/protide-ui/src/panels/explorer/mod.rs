@@ -22,39 +22,39 @@ use crate::components::icons::{
     ICON_SETTINGS, ICON_SM, ICON_TIMER, ICON_TRASH, icon,
 };
 use crate::components::tooltip_text;
-use crate::components::{ActionRow, icon_btn, render_text_view_with_max_scrolled};
+use crate::components::{ActionRow, SELECTION_ALPHA, TextView, icon_btn, text_view};
 use crate::last_paths;
 use crate::theme;
 use http_parser::Protocol;
 use protide_core::models::{Environment, EnvironmentState};
 
-pub mod env;
-pub mod env_input;
+mod env;
+mod env_input;
 mod file_create;
-pub mod history;
+mod history;
 mod import_write;
-pub mod init;
+mod init;
 mod input_mouse;
-pub mod render;
+mod render;
 mod render_context_menu;
-pub mod render_env;
-pub mod render_env_editor;
+mod render_env;
+mod render_env_editor;
 mod render_env_hints;
 mod render_env_picker;
 mod render_header;
-pub mod render_history;
-pub mod render_inputs;
+mod render_history;
+mod render_inputs;
 mod render_new_env;
-pub mod render_tree;
-pub mod render_tree_row;
+mod render_tree;
+mod render_tree_row;
 #[cfg(test)]
 mod tests_gpui;
-pub mod tree_nav;
-pub mod tree_ops;
-pub mod tree_scan;
-pub mod util;
-pub mod workspace;
-pub mod workspace_io;
+mod tree_nav;
+mod tree_ops;
+mod tree_scan;
+mod util;
+mod workspace;
+mod workspace_io;
 
 /// Represents an item in the collection tree (either a folder or a .http file)
 #[derive(Clone, Debug)]
@@ -79,6 +79,23 @@ pub struct CollectionItem {
 impl CollectionItem {
     pub fn is_expandable(&self) -> bool {
         self.is_folder || !self.children.is_empty()
+    }
+
+    /// `items` and the children of every item `opens` accepts, depth first,
+    /// each with its depth. The tree opens expanded rows, the docs list all.
+    pub fn flatten(
+        items: &[CollectionItem],
+        depth: usize,
+        opens: fn(&CollectionItem) -> bool,
+    ) -> Vec<(CollectionItem, usize)> {
+        let mut rows = Vec::new();
+        for item in items {
+            rows.push((item.clone(), depth));
+            if opens(item) {
+                rows.extend(Self::flatten(&item.children, depth + 1, opens));
+            }
+        }
+        rows
     }
 }
 
@@ -221,41 +238,5 @@ impl ExplorerPanel {
             self.persist_envs();
             cx.notify();
         }
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn test_env_edit_target_var_key() {
-        let target = EnvEditTarget::VarKey(0);
-        assert_eq!(target, EnvEditTarget::VarKey(0));
-        assert_ne!(target, EnvEditTarget::VarKey(1));
-        assert_ne!(target, EnvEditTarget::VarValue(0));
-    }
-
-    #[test]
-    fn test_env_edit_target_var_value() {
-        let target = EnvEditTarget::VarValue(5);
-        assert_eq!(target, EnvEditTarget::VarValue(5));
-        assert_ne!(target, EnvEditTarget::VarValue(0));
-        assert_ne!(target, EnvEditTarget::VarKey(5));
-    }
-
-    #[test]
-    fn test_env_edit_target_new_env_name() {
-        let target = EnvEditTarget::NewEnvName;
-        assert_eq!(target, EnvEditTarget::NewEnvName);
-        assert_ne!(target, EnvEditTarget::VarKey(0));
-        assert_ne!(target, EnvEditTarget::VarValue(0));
-    }
-
-    #[test]
-    fn test_env_edit_target_clone() {
-        let target = EnvEditTarget::VarKey(3);
-        let cloned = target;
-        assert_eq!(target, cloned);
     }
 }

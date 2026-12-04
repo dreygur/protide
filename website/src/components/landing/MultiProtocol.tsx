@@ -1,4 +1,4 @@
-import { Badge, SectionHeader } from "./shared";
+import { animDelay, Badge, SectionHeader } from "./shared";
 import RequestMockup from "./mockups/RequestMockup";
 
 const PROTOCOLS = [
@@ -51,7 +51,7 @@ export default function MultiProtocol() {
             </div>
           </div>
 
-          <div data-animate style={{ "--anim-delay": "150ms" } as React.CSSProperties}>
+          <div data-animate style={animDelay(150)}>
             <RequestMockup />
           </div>
         </div>

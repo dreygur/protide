@@ -2,7 +2,7 @@ use super::*;
 use crate::components::{find_word_end, find_word_start};
 use gpui::{Context, MouseDownEvent, MouseMoveEvent, MouseUpEvent};
 
-impl<E: WebSocketExecutor> RequestPanel<E> {
+impl RequestPanel {
     pub(super) fn edit_index_for_x(&self, x: f32, char_width: f32) -> usize {
         if let Some(target) = self.active_edit {
             let char_count = self.get_edit_text(target).chars().count();

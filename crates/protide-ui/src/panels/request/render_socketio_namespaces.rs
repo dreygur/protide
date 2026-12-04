@@ -8,12 +8,11 @@ use super::RequestPanel;
 use super::render_compose::{action_button, section_title};
 use super::render_socketio_helpers::{sio_chip, sio_chip_remove};
 use crate::theme::{self, space};
-use protide_core::execution::ws::WebSocketExecutor;
 
 /// Between a section's title, fields and chips.
 pub(super) const SECTION_GAP: f32 = 10.0;
 
-impl<E: WebSocketExecutor> RequestPanel<E> {
+impl RequestPanel {
     pub(super) fn render_socketio_namespaces(
         &mut self,
         is_connected: bool,

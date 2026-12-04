@@ -13,7 +13,6 @@ use crate::components::icons::{
 };
 use crate::components::ui_kit::{resize_handle, tooltip_text};
 use crate::theme::{self, text};
-use protide_core::execution::ws::WebSocketExecutor;
 
 /// Smallest editor height that still shows a few lines when every section is open.
 const SCRIPT_MIN_H: f32 = 120.0;
@@ -117,10 +116,7 @@ impl Resizable {
     }
 
     /// The drag in progress (start y, start height) and the section height.
-    fn state<E: WebSocketExecutor>(
-        self,
-        p: &mut RequestPanel<E>,
-    ) -> (&mut Option<(f32, f32)>, &mut f32) {
+    fn state(self, p: &mut RequestPanel) -> (&mut Option<(f32, f32)>, &mut f32) {
         match self {
             Self::Pre => (&mut p.drag_script_pre, &mut p.script_pre_h),
             Self::Post => (&mut p.drag_script_post, &mut p.script_post_h),
@@ -128,7 +124,7 @@ impl Resizable {
     }
 }
 
-impl<E: WebSocketExecutor> RequestPanel<E> {
+impl RequestPanel {
     pub(super) fn render_scripts_tab(&mut self, cx: &mut Context<Self>) -> gpui::AnyElement {
         let c = theme::current(cx).colors;
         let open_count = self.script_pre_open as usize

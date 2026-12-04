@@ -528,76 +528,6 @@ mod tests {
         );
     }
 
-    #[test]
-    fn creates_missing_parent_directories() {
-        let tmp = TempDir::new("session-mkdir");
-        let file = tmp.join("a").join("b").join("session.json");
-        json_store::save(&file, &SessionState::default());
-        assert!(file.exists(), "save_to must create intermediate dirs");
-    }
-
-    #[test]
-    fn missing_file_loads_the_default_session() {
-        let tmp = TempDir::new("session-missing");
-        let back = json_store::load::<SessionState>(&tmp.join("nope.json"));
-        assert!(back.current_workspace.is_none());
-        assert!(back.workspaces.is_empty());
-    }
-
-    #[test]
-    fn a_directory_in_place_of_the_file_loads_the_default_session() {
-        let tmp = TempDir::new("session-isdir");
-        assert!(
-            json_store::load::<SessionState>(tmp.path())
-                .workspaces
-                .is_empty()
-        );
-    }
-
-    #[test]
-    fn corrupt_files_load_the_default_session_without_panicking() {
-        let tmp = TempDir::new("session-corrupt");
-        for (name, body) in [
-            ("garbage.json", "not json"),
-            ("empty.json", ""),
-            ("whitespace.json", "  \n "),
-            // Killed mid-write: JSON ends abruptly.
-            (
-                "truncated.json",
-                "{\"current_workspace\":\"/ws\",\"workspaces\":{\"/ws\":{\"acti",
-            ),
-            ("array.json", "[]"),
-            ("null.json", "null"),
-            ("number.json", "12"),
-            // Right shape, wrong types all the way down.
-            (
-                "wrong-types.json",
-                "{\"current_workspace\":42,\"workspaces\":\"nope\"}",
-            ),
-            ("workspaces-array.json", "{\"workspaces\":[1,2]}"),
-            ("nul-bytes.json", "\0\0\0"),
-        ] {
-            let file = tmp.write(name, body);
-            let back = json_store::load::<SessionState>(&file);
-            assert!(
-                back.current_workspace.is_none() && back.workspaces.is_empty(),
-                "{name} should load as the default session"
-            );
-        }
-    }
-
-    #[test]
-    fn a_file_that_is_not_valid_utf8_loads_the_default_session() {
-        let tmp = TempDir::new("session-binary");
-        let file = tmp.join("session.json");
-        std::fs::write(&file, [0xffu8, 0xfe, 0x00, 0x80, 0x9f]).unwrap();
-        assert!(
-            json_store::load::<SessionState>(&file)
-                .workspaces
-                .is_empty()
-        );
-    }
-
     // FIXED: none of these structs used to carry `#[serde(default)]`, so a
     // session file written by any build with a different field set - an older
     // Protide, or a newer one after a field is added - failed to deserialize
@@ -657,19 +587,6 @@ mod tests {
         assert_eq!(
             json_store::load::<SessionState>(&file).current_workspace,
             Some(PathBuf::from("/ws"))
-        );
-    }
-
-    #[test]
-    fn saving_replaces_rather_than_appends() {
-        let tmp = TempDir::new("session-replace");
-        let file = tmp.join("session.json");
-        json_store::save(&file, &populated());
-        json_store::save(&file, &SessionState::default());
-        let back = json_store::load::<SessionState>(&file);
-        assert!(
-            back.workspaces.is_empty(),
-            "a shorter session must not leave the previous payload's tail behind"
         );
     }
 

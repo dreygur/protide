@@ -6,9 +6,9 @@ use super::script_trust::ALL_SCRIPTS;
 use super::*;
 use gpui::Context;
 
-impl<E: WebSocketExecutor> gpui::EventEmitter<RequestEvent> for RequestPanel<E> {}
+impl gpui::EventEmitter<RequestEvent> for RequestPanel {}
 
-impl<E: WebSocketExecutor> RequestPanel<E> {
+impl RequestPanel {
     /// Write variables a request or its scripts set, then the ones its
     /// scripts removed, to the active environment.
     pub(super) fn apply_script_env<'a>(
@@ -59,10 +59,7 @@ impl<E: WebSocketExecutor> RequestPanel<E> {
         self.response_panel
             .update(cx, |panel, cx| panel.set_loading(cx));
 
-        let env_state = self
-            .explorer_panel
-            .as_ref()
-            .map(|panel| panel.read(cx).env_state().clone());
+        let env_state = self.env_state(cx);
         let undefined = std::cell::RefCell::new(std::collections::BTreeSet::new());
         let substitute = |s: &str| -> String {
             undefined
@@ -100,16 +97,7 @@ impl<E: WebSocketExecutor> RequestPanel<E> {
             ExecutionMode::Http
         };
 
-        let env_vars: std::collections::HashMap<String, String> = env_state
-            .as_ref()
-            .and_then(|e| e.active())
-            .map(|env| {
-                env.variables
-                    .iter()
-                    .map(|(k, v)| (k.clone(), v.clone()))
-                    .collect()
-            })
-            .unwrap_or_default();
+        let env_vars = self.env_vars(cx);
 
         let final_url = self.with_auth_query(url, &substitute);
 
@@ -148,14 +136,7 @@ impl<E: WebSocketExecutor> RequestPanel<E> {
                 panel.log(ConsoleEntry::warning(message), cx)
             });
         }
-        let log_protocol = match self.request_mode {
-            RequestMode::Http => "HTTP",
-            RequestMode::GraphQL => "GraphQL",
-            RequestMode::WebSocket => "WebSocket",
-            RequestMode::Grpc => "gRPC",
-            RequestMode::Trpc => "tRPC",
-            RequestMode::SocketIo => "Socket.IO",
-        };
+        let log_protocol = self.request_mode.label();
         let log_method = method.as_str().to_string();
         // The URL as written: the sent one carries resolved secrets and the
         // API key query, which must not reach the log or the console.

@@ -1,8 +1,8 @@
 //! The log on its own, with entries that are only a body.
 
 use gpui::{
-    Entity, Modifiers, MouseButton, MouseDownEvent, Pixels, Point, TestAppContext,
-    VisualTestContext, px,
+    Entity, Modifiers, MouseButton, MouseDownEvent, Pixels, Point, ScrollDelta, ScrollWheelEvent,
+    TestAppContext, VisualTestContext, px,
 };
 
 use super::{HeaderItem, LogEntry, MessageLog, Tint, meta_label};
@@ -90,4 +90,38 @@ async fn select_all_on_a_long_text_body_copies_all_of_it(cx: &mut TestAppContext
     press(cx, gpui::point(line.left() + px(1.0), line.center().y), 1);
     cx.simulate_keystrokes("secondary-a");
     assert_eq!(selected(&log, cx).map(|text| text.len()), Some(body.len()));
+}
+
+/// Baseline: a selection survives the list scrolling its rows away and back.
+#[gpui::test]
+async fn a_selection_survives_scrolling_the_log(cx: &mut TestAppContext) {
+    let (log, cx) = log_with(cx, "first message");
+    let last = 200;
+    log.update(cx, |log, cx| {
+        let more = (0..last)
+            .map(|i| MockEntry(format!("message {i}")))
+            .collect();
+        log.push(more, cx);
+    });
+    cx.run_until_parked();
+    let selector = format!("{PREFIX}-text-{last}-0");
+    let line = painted(cx, selector.clone());
+    press(cx, gpui::point(line.left() + px(1.0), line.center().y), 2);
+    let before = selected(&log, cx);
+    assert!(before.is_some());
+
+    let wheel = |cx: &mut VisualTestContext, dy: f32| {
+        cx.simulate_event(ScrollWheelEvent {
+            position: line.center(),
+            delta: ScrollDelta::Pixels(gpui::point(px(0.0), px(dy))),
+            ..Default::default()
+        });
+        cx.run_until_parked();
+    };
+
+    wheel(cx, 100_000.0);
+    let gone = cx.debug_bounds(Box::leak(selector.into_boxed_str()));
+    assert!(gone.is_none(), "the selected row scrolled away");
+    wheel(cx, -100_000.0);
+    assert_eq!(selected(&log, cx), before);
 }

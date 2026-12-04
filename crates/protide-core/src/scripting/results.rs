@@ -11,11 +11,10 @@ pub struct TestResult {
     pub expected: String,
     /// Actual value (for display)
     pub actual: String,
-    /// Error message if test failed
-    pub error: Option<String>,
 }
 
 impl TestResult {
+    /// A passing assertion.
     pub fn pass(name: impl Into<String>) -> Self {
         Self {
             name: name.into(),
@@ -24,6 +23,7 @@ impl TestResult {
         }
     }
 
+    /// A failing assertion with the values it compared.
     pub fn fail(
         name: impl Into<String>,
         expected: impl Into<String>,
@@ -34,16 +34,6 @@ impl TestResult {
             passed: false,
             expected: expected.into(),
             actual: actual.into(),
-            error: None,
-        }
-    }
-
-    pub fn error(name: impl Into<String>, error: impl Into<String>) -> Self {
-        Self {
-            name: name.into(),
-            passed: false,
-            error: Some(error.into()),
-            ..Default::default()
         }
     }
 }
@@ -68,26 +58,20 @@ pub struct ScriptError {
     pub message: String,
     /// Line number where error occurred (if available)
     pub line: Option<usize>,
-    /// Stack trace (if available)
-    pub stack: Option<String>,
 }
 
 impl ScriptError {
+    /// An error with no known line.
     pub fn new(message: impl Into<String>) -> Self {
         Self {
             message: message.into(),
             line: None,
-            stack: None,
         }
     }
 
+    /// The same error, pinned to `line` of the script.
     pub fn with_line(mut self, line: usize) -> Self {
         self.line = Some(line);
-        self
-    }
-
-    pub fn with_stack(mut self, stack: impl Into<String>) -> Self {
-        self.stack = Some(stack.into());
         self
     }
 }
@@ -104,13 +88,10 @@ impl std::fmt::Display for ScriptError {
 
 impl std::error::Error for ScriptError {}
 
-/// Outcome of executing a script
+/// Outcome of a script that ran to the end. A script that fails comes
+/// back as `Err(ScriptError)` instead.
 #[derive(Debug, Clone, Default)]
 pub struct ScriptOutcome {
-    /// Whether script executed successfully
-    pub success: bool,
-    /// Error if script failed
-    pub error: Option<ScriptError>,
     /// Test results (from expect() calls)
     pub test_results: Vec<TestResult>,
     /// Console output (from console.log, etc.)
@@ -131,21 +112,6 @@ impl ScriptOutcome {
         }
         for key in &self.env_removals {
             env.remove(key);
-        }
-    }
-
-    pub fn success() -> Self {
-        Self {
-            success: true,
-            ..Default::default()
-        }
-    }
-
-    pub fn error(err: ScriptError) -> Self {
-        Self {
-            success: false,
-            error: Some(err),
-            ..Default::default()
         }
     }
 }

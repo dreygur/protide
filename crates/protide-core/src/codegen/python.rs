@@ -1,13 +1,13 @@
 //! Python code generation (using requests library)
 
-use super::CodegenRequest;
+use super::{CodegenRequest, escape_literal, is_json};
 
 /// Generate Python code using the requests library
 pub fn generate_python(request: &CodegenRequest) -> String {
     let mut lines = vec!["import requests".to_string(), String::new()];
 
     // URL
-    lines.push(format!("url = \"{}\"", escape_python_string(&request.url)));
+    lines.push(format!("url = \"{}\"", escape_literal(&request.url, '"')));
 
     // Headers
     if !request.headers.is_empty() {
@@ -15,28 +15,24 @@ pub fn generate_python(request: &CodegenRequest) -> String {
         for (key, value) in &request.headers {
             lines.push(format!(
                 "    \"{}\": \"{}\",",
-                escape_python_string(key),
-                escape_python_string(value)
+                escape_literal(key, '"'),
+                escape_literal(value, '"')
             ));
         }
         lines.push("}".to_string());
     }
 
-    let is_json = request
-        .headers
-        .iter()
-        .any(|(k, v)| k.eq_ignore_ascii_case("content-type") && v.contains("application/json"));
     // Only a body that parses goes out as `json=`; anything else is sent
     // verbatim, or requests would JSON encode the text a second time.
     let json_body = request
         .body
         .as_deref()
-        .filter(|_| is_json)
+        .filter(|_| is_json(request))
         .and_then(|b| serde_json::from_str::<serde_json::Value>(b).ok());
 
     match (&json_body, &request.body) {
         (Some(value), _) => lines.push(format!("data = {}", json_to_python(value))),
-        (None, Some(body)) => lines.push(format!("data = \"{}\"", escape_python_string(body))),
+        (None, Some(body)) => lines.push(format!("data = \"{}\"", escape_literal(body, '"'))),
         (None, None) => {}
     }
 
@@ -50,7 +46,7 @@ pub fn generate_python(request: &CodegenRequest) -> String {
     // allow Python code injection.
     let mut call = format!(
         "response = requests.request(\"{}\", url",
-        escape_python_string(&request.method)
+        escape_literal(&request.method, '"')
     );
 
     if !request.headers.is_empty() {
@@ -74,20 +70,12 @@ pub fn generate_python(request: &CodegenRequest) -> String {
     lines.join("\n")
 }
 
-fn escape_python_string(s: &str) -> String {
-    s.replace('\\', "\\\\")
-        .replace('"', "\\\"")
-        .replace('\n', "\\n")
-        .replace('\r', "\\r")
-        .replace('\t', "\\t")
-}
-
 fn json_to_python(value: &serde_json::Value) -> String {
     match value {
         serde_json::Value::Null => "None".to_string(),
         serde_json::Value::Bool(b) => if *b { "True" } else { "False" }.to_string(),
         serde_json::Value::Number(n) => n.to_string(),
-        serde_json::Value::String(s) => format!("\"{}\"", escape_python_string(s)),
+        serde_json::Value::String(s) => format!("\"{}\"", escape_literal(s, '"')),
         serde_json::Value::Array(arr) => {
             let items: Vec<String> = arr.iter().map(json_to_python).collect();
             format!("[{}]", items.join(", "))
@@ -95,7 +83,7 @@ fn json_to_python(value: &serde_json::Value) -> String {
         serde_json::Value::Object(obj) => {
             let items: Vec<String> = obj
                 .iter()
-                .map(|(k, v)| format!("\"{}\": {}", escape_python_string(k), json_to_python(v)))
+                .map(|(k, v)| format!("\"{}\": {}", escape_literal(k, '"'), json_to_python(v)))
                 .collect();
             format!("{{{}}}", items.join(", "))
         }

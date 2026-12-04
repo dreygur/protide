@@ -10,7 +10,7 @@ const FILE_UPLOAD_NOTE: &str =
 const GRAPHQL_METHOD: &str = "POST";
 const JSON_CONTENT_TYPE: &str = "application/json";
 
-impl<E: WebSocketExecutor> RequestPanel<E> {
+impl RequestPanel {
     /// Generate code for current request using selected language
     pub fn generate_code(
         &mut self,
@@ -18,15 +18,7 @@ impl<E: WebSocketExecutor> RequestPanel<E> {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let env_state = self
-            .explorer_panel
-            .as_ref()
-            .map(|panel| panel.read(cx).env_state().clone());
-        let substitute = |s: &str| {
-            env_state
-                .as_ref()
-                .map_or_else(|| s.to_string(), |env| env.substitute(s))
-        };
+        let substitute = self.substituter(cx);
 
         let headers = self.wire_headers(&substitute);
         let graphql = self.request_mode == RequestMode::GraphQL;

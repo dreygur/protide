@@ -1,7 +1,8 @@
+use super::super::request_types::CONTENT_TYPE;
 use super::*;
 use gpui::{Context, Window};
 
-impl<E: WebSocketExecutor> RequestPanel<E> {
+impl RequestPanel {
     pub fn open_import_modal(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.import_modal_open = true;
         self.import_text.clear();
@@ -88,9 +89,10 @@ impl<E: WebSocketExecutor> RequestPanel<E> {
                     self.load_from_parsed_request(&request, cx);
                     self.clear_loaded_file(cx);
                     if request.body.is_some() {
-                        let is_json = self.headers.iter().any(|h| {
-                            h.key.eq_ignore_ascii_case("content-type") && h.value.contains("json")
-                        });
+                        let is_json = self
+                            .headers
+                            .iter()
+                            .any(|h| h.has_key(CONTENT_TYPE) && h.value.contains("json"));
                         self.body_type = if is_json {
                             BodyType::Json
                         } else {

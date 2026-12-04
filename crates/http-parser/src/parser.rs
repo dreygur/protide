@@ -94,11 +94,7 @@ impl<'a> Parser<'a> {
             // Expect HTTP method
             let (method, start_line) = match &self.current_token.token {
                 Token::Method(m) => {
-                    let method =
-                        HttpMethod::from_str(m).ok_or_else(|| ParseError::InvalidMethod {
-                            line: self.line_number(),
-                            method: m.clone(),
-                        })?;
+                    let method = *m;
                     let start_line = self.line_number();
                     self.advance();
                     (method, start_line)
@@ -297,12 +293,7 @@ fn parse_disabled_header(text: &str) -> Option<(String, String)> {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    fn parse(content: &str) -> Result<Vec<Request>, ParseError> {
-        let lexer = Lexer::new(content);
-        let mut parser = Parser::new(lexer);
-        parser.parse()
-    }
+    use crate::parse;
 
     #[test]
     fn test_parse_simple_get() {
@@ -383,47 +374,6 @@ Content-Type: application/json
     }
 
     #[test]
-    fn test_request_line_numbers_point_at_method_line() {
-        // Realistic multi-request document with ### separators, blank lines,
-        // and annotations preceding each request. `Request.line` must point
-        // at the actual method-keyword line, not a preceding separator or
-        // blank line (see http-parser lexer/parser TokenSpan fix).
-        let content = "### Get Users\n\
-GET https://api.example.com/users\n\
-\n\
-###\n\
-\n\
-### Create User\n\
-# @name create-user\n\
-POST https://api.example.com/users\n\
-Content-Type: application/json\n\
-\n\
-{\"name\": \"John\"}\n\
-\n\
-### Delete User\n\
-\n\
-DELETE https://api.example.com/users/1\n";
-
-        let requests = parse(content).unwrap();
-        assert_eq!(requests.len(), 3);
-
-        assert_eq!(requests[0].method, HttpMethod::Get);
-        assert_eq!(requests[0].line, 2, "GET is on line 2");
-
-        assert_eq!(requests[1].method, HttpMethod::Post);
-        assert_eq!(
-            requests[1].line, 8,
-            "POST is on line 8, after the @name annotation"
-        );
-
-        assert_eq!(requests[2].method, HttpMethod::Delete);
-        assert_eq!(
-            requests[2].line, 15,
-            "DELETE is on line 15, after a blank line"
-        );
-    }
-
-    #[test]
     fn test_parse_graphql() {
         let content = r#"
 ### Get User by ID
@@ -480,8 +430,8 @@ Content-Type: application/json
     fn parse_e2e_graphql() {
         let content = include_str!("../../../e2e/graphql/graphql-tests.http");
         let r = parse(content).expect("graphql-tests.http failed to parse");
-        assert!(r.iter().all(|req| req.protocol() == Protocol::GraphQL
-            || req.meta.protocol == Some(Protocol::GraphQL)));
+        assert!(!r.is_empty());
+        assert!(r.iter().all(|req| req.protocol() == Protocol::GraphQL));
     }
 
     #[test]

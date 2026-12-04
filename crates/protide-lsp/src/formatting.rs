@@ -1,5 +1,11 @@
 use crate::semantic_tokens::try_request_line;
+use http_parser::is_header_name;
 use tower_lsp::lsp_types::*;
+
+/// Follows the scheme of a URL, which also holds a colon.
+const SCHEME_SEP: &str = "://";
+/// Opens a `{{variable}}`; its name is case sensitive.
+const VAR_OPEN: &str = "{{";
 
 /// Which part of a request block a line is in, as the lexer reads it.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -68,7 +74,8 @@ pub fn format_document(content: &str) -> Vec<TextEdit> {
         // Normalize header name casing
         if let Some((colon, name)) = header_name_at(trimmed) {
             let normalized = normalize_header(name);
-            if normalized != name {
+            // Title casing would rename the variable, so such names stay.
+            if normalized != name && !name.contains(VAR_OPEN) {
                 let indent = line.len() - trimmed.len();
                 let rest = &trimmed[colon..];
                 edits.push(line_edit(
@@ -144,11 +151,7 @@ fn flush_body(lines: &[&str], body_lines: &[usize], is_json: bool, edits: &mut V
 fn header_name_at(trimmed: &str) -> Option<(usize, &str)> {
     let colon = trimmed.find(':')?;
     let name = &trimmed[..colon];
-    let is_token = !name.is_empty()
-        && name
-            .chars()
-            .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_');
-    (is_token && !trimmed[colon..].starts_with("://")).then_some((colon, name))
+    (is_header_name(name) && !trimmed[colon..].starts_with(SCHEME_SEP)).then_some((colon, name))
 }
 
 fn normalize_header(name: &str) -> String {
@@ -214,6 +217,11 @@ mod tests {
     fn already_correct_headers_produce_no_edits() {
         let content = "GET https://example.com\nContent-Type: application/json\nAccept: */*\n";
         assert!(format_document(content).is_empty());
+    }
+
+    #[test]
+    fn a_variable_in_a_header_name_keeps_its_case() {
+        assert!(format_document("GET https://x.com\nx-{{tenantId}}: v\n").is_empty());
     }
 
     #[test]

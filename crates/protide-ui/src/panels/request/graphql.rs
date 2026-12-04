@@ -19,7 +19,7 @@ fn introspection_result(
     }
 }
 
-impl<E: WebSocketExecutor> RequestPanel<E> {
+impl RequestPanel {
     /// The `{"query", "variables", "operationName"}` object a GraphQL request
     /// posts, its fields passed through `substitute`.
     pub(super) fn graphql_body<F>(&self, substitute: &F, cx: &gpui::App) -> String
@@ -49,15 +49,7 @@ impl<E: WebSocketExecutor> RequestPanel<E> {
         if self.is_loading() || self.url.is_empty() {
             return;
         }
-        let env_state = self
-            .explorer_panel
-            .as_ref()
-            .map(|p| p.read(cx).env_state().clone());
-        let substitute = |s: &str| {
-            env_state
-                .as_ref()
-                .map_or_else(|| s.to_string(), |env| env.substitute(s))
-        };
+        let substitute = self.substituter(cx);
         let req = ExecutionRequest {
             method: "POST".to_string(),
             url: self.with_auth_query(substitute(&self.url), &substitute),

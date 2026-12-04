@@ -7,9 +7,8 @@ use super::RequestPanel;
 use super::render_auth_apikey_location::render_apikey_location_selector;
 use super::render_auth_content::{auth_card, auth_card_head};
 use crate::components::icons::{ICON_KEY, ICON_USER};
-use protide_core::execution::ws::WebSocketExecutor;
 
-impl<E: WebSocketExecutor> RequestPanel<E> {
+impl RequestPanel {
     pub(super) fn render_basic_content(&mut self, cx: &mut Context<Self>) -> gpui::AnyElement {
         auth_card(cx)
             .child(auth_card_head(

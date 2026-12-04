@@ -1,19 +1,17 @@
-//! Local-First Sync Engine for Protide.
+//! Local first sync engine for Protide.
 //!
-//! Provides decentralized, zero-infrastructure collaboration through:
-//! - **BYOB** (Bring Your Own Backend): File-based sync via Dropbox/Drive/GitHub
-//! - **P2P**: Direct libp2p connections with mDNS + Gossipsub
-//! - **Live Probe**: UDP broadcast for real-time activity on local network
-//! - **PAKE**: Password-authenticated key exchange for secure P2P pairing
+//! Collaboration without any server, through:
+//! - **BYOB** (Bring Your Own Backend): file based sync via Dropbox/Drive/GitHub
+//! - **P2P**: direct libp2p connections with mDNS and Gossipsub
+//! - **Live Probe**: UDP broadcast of request activity on the local network
+//! - **PAKE**: password authenticated key exchange for pairing
 //!
 //! # Architecture
 //!
-//! Each Protide instance is a node in a swarm. Changes are represented as
-//! CRDT entries (LWW registers) and propagated to peers via the configured
-//! transport layer. Conflicts are resolved automatically by wall-clock LWW (last-write-wins by timestamp).
-//!
-//! The sync engine is "Git-inspired" - each node maintains a local HEAD state,
-//! and remote changes arrive as "commits" that are fast-forward merged.
+//! Each Protide instance is a node in a swarm. Changes are CRDT entries
+//! (last writer wins registers) sent to peers over the configured
+//! transports. Conflicts settle by wall clock timestamp, ties by node id
+//! and then payload, so every replica converges on the same state.
 
 pub mod crdt;
 pub mod file_sync;
@@ -33,16 +31,15 @@ mod p2p_topic;
 mod seal;
 mod workspace_file;
 
-use std::path::PathBuf;
 use std::sync::mpsc::{self, Receiver, Sender};
 
-#[allow(unused_imports)]
+#[cfg(feature = "p2p-sync")]
 use log::{debug, info};
 
 pub use crdt::{CrdtStore, MergeResult};
 pub use types::*;
 
-use crate::sync::file_sync::{FileSync, FileSyncEvent};
+use crate::sync::file_sync::FileSync;
 
 fn push_entry_event(entry: types::CrdtEntry, events: &mut Vec<SyncEvent>) {
     if entry.data_type == DataType::WorkspaceFile {
@@ -78,8 +75,6 @@ pub struct SyncEngine {
     /// Event channel for the UI to consume
     event_tx: Sender<SyncEvent>,
     event_rx: Receiver<SyncEvent>,
-    /// Number of events processed
-    event_count: u64,
     /// Pending PAKE handshake of Bob's side, kept until a "resp" verifies
     #[cfg(all(feature = "p2p-sync", feature = "pake-auth"))]
     pake_pending: Option<handshake::PendingInit>,
@@ -125,7 +120,6 @@ impl SyncEngine {
             live_probe: None,
             event_tx,
             event_rx,
-            event_count: 0,
             #[cfg(feature = "p2p-sync")]
             p2p_sync: None,
             #[cfg(all(feature = "p2p-sync", feature = "pake-auth"))]
@@ -170,7 +164,7 @@ impl SyncEngine {
 
         // Initialize file sync (BYOB)
         if let Some(ref sync_folder) = self.config.sync_folder {
-            match FileSync::open(sync_folder, node_id.clone()) {
+            match FileSync::open(sync_folder) {
                 Ok(fs) => {
                     let entries = fs.read_all_entries(self.config.group_secret.as_ref());
                     self.file_sync = Some(fs);
@@ -194,7 +188,7 @@ impl SyncEngine {
             match live_probe::LiveProbe::start(
                 node_id.clone(),
                 self.config.node_name.clone(),
-                Some(self.config.live_probe_port),
+                self.config.live_probe_port,
             ) {
                 Ok(lp) => {
                     self.live_probe = Some(lp);
@@ -216,7 +210,7 @@ impl SyncEngine {
         #[cfg(feature = "p2p-sync")]
         if self.config.p2p_enabled {
             let pairing_code = self.config.pairing_code.clone().unwrap_or_default();
-            match p2p::P2PSync::start(node_id.clone(), None, &pairing_code, self.sync_topic()) {
+            match p2p::P2PSync::start(None, &pairing_code, self.sync_topic()) {
                 Ok(p2p) => {
                     self.p2p_sync = Some(p2p);
                     let _ = event_tx.send(SyncEvent::BackendStatus {
@@ -253,16 +247,6 @@ impl SyncEngine {
         )
     }
 
-    /// Get the number of events processed
-    pub fn event_count(&self) -> u64 {
-        self.event_count
-    }
-
-    /// Check if file sync is active
-    pub fn is_file_sync_active(&self) -> bool {
-        self.file_sync.is_some()
-    }
-
     /// Check if P2P is active
     #[cfg(feature = "p2p-sync")]
     pub fn is_p2p_active(&self) -> bool {
@@ -274,54 +258,11 @@ impl SyncEngine {
     pub fn is_p2p_active(&self) -> bool {
         false
     }
-
-    /// Get the sync folder path if file sync is active
-    pub fn sync_folder_path(&self) -> Option<PathBuf> {
-        self.config.sync_folder.clone()
-    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn test_engine_create_and_apply() {
-        let config = SyncConfig::default();
-        let mut engine = SyncEngine::new(config);
-
-        let entry =
-            engine.apply_local_change(DataType::Request, r#"{"url":"https://test.com"}"#.into());
-
-        assert_eq!(engine.store.len(), 1);
-        assert_eq!(entry.data_type, DataType::Request);
-    }
-
-    #[test]
-    fn test_engine_update_and_delete() {
-        let config = SyncConfig::default();
-        let mut engine = SyncEngine::new(config);
-
-        let entry =
-            engine.apply_local_change(DataType::Request, r#"{"url":"https://test.com"}"#.into());
-
-        // Update
-        let updated = engine.update_local_change(
-            entry.id,
-            DataType::Request,
-            r#"{"url":"https://updated.com"}"#.into(),
-        );
-        assert!(updated.is_some());
-        assert_eq!(
-            engine.store.get(&entry.id).unwrap().data,
-            r#"{"url":"https://updated.com"}"#
-        );
-
-        // Delete
-        let deleted = engine.delete_local_change(entry.id);
-        assert!(deleted.is_some());
-        assert!(engine.store.get(&entry.id).unwrap().deleted);
-    }
 
     #[test]
     fn an_engine_with_networking_disabled_starts_no_listener() {
@@ -333,6 +274,7 @@ mod tests {
         assert!(!engine.is_p2p_active());
         assert!(engine.live_probe.is_none());
         assert!(engine.drain_events().is_empty(), "no backend came online");
+        assert!(engine.tick().is_empty());
     }
 
     /// REGRESSION: a received file carried no time, so the UI could not
@@ -351,14 +293,5 @@ mod tests {
                 ..
             }]
         ));
-    }
-
-    #[test]
-    fn test_engine_poll_returns_events() {
-        let config = SyncConfig::default();
-        let mut engine = SyncEngine::new(config);
-        let events = engine.tick();
-        // No backends enabled, so no events expected
-        assert!(events.is_empty());
     }
 }

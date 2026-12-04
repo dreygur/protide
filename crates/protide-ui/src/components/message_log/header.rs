@@ -138,7 +138,11 @@ impl<T: LogEntry> MessageLog<T> {
     /// What header `seq` reads, and the byte each of its items and its
     /// preview start at.
     pub(super) fn head_line(&self, seq: usize, entry: &T) -> (String, Vec<usize>) {
-        let items = entry.header();
+        self.head_text(seq, entry, &entry.header())
+    }
+
+    /// `head_line` of header `items` already built.
+    fn head_text(&self, seq: usize, entry: &T, items: &[HeaderItem]) -> (String, Vec<usize>) {
         let preview = self.folded.contains(&seq).then(|| preview(entry.body()));
         let texts: Vec<&str> = items
             .iter()
@@ -158,8 +162,8 @@ impl<T: LogEntry> MessageLog<T> {
     ) -> impl IntoElement {
         let prefix = self.prefix;
         let head = surface(seq, Part::Head);
-        let (_, starts) = self.head_line(seq, entry);
         let items = entry.header();
+        let (_, starts) = self.head_text(seq, entry, &items);
         let preview_at = starts.get(items.len()).copied();
         let paint = self.selection.paint(head, 0, &theme.colors);
         let colors = &theme.colors;

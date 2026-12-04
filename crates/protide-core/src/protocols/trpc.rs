@@ -287,69 +287,48 @@ pub fn parse_trpc_schema(json: &str) -> Result<Vec<TrpcSchemaProc>, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::execution::test_server::{TestServer, json_response};
 
-    #[test]
-    fn test_procedure_parsing_mutation() {
-        // Verify mutation prefix strips correctly
-        let procedure = "mutation.users.login";
-        let (is_mutation, name) = if let Some(n) = procedure.strip_prefix("mutation.") {
-            (true, n)
-        } else {
-            (false, procedure)
-        };
-        assert!(is_mutation);
-        assert_eq!(name, "users.login");
+    #[tokio::test]
+    async fn a_mutation_posts_and_unwraps_a_batched_result() {
+        let server = TestServer::spawn(vec![json_response(
+            r#"[{"result":{"data":{"json":{"token":"abc123"}}}}]"#,
+        )]);
+        let (body, _, status) = execute_trpc(
+            &server.url(""),
+            "mutation.users.login",
+            r#"{"u":1}"#,
+            Vec::new(),
+        )
+        .await
+        .expect("call succeeds");
+        assert_eq!(status, 200);
+        assert!(body.contains("abc123"), "{body}");
+        let sent = server.only_request();
+        assert_eq!(sent.method, "POST");
+        assert_eq!(sent.target, "/users.login");
+        assert_eq!(sent.body, r#"{"json":{"u":1}}"#);
     }
 
-    #[test]
-    fn test_procedure_parsing_query() {
-        let procedure = "query.users.getProfile";
-        let (is_mutation, name) = if let Some(n) = procedure.strip_prefix("mutation.") {
-            (true, n)
-        } else if let Some(n) = procedure.strip_prefix("query.") {
-            (false, n)
-        } else {
-            (false, procedure)
-        };
-        assert!(!is_mutation);
-        assert_eq!(name, "users.getProfile");
-    }
-
-    #[test]
-    fn test_error_extraction_v10() {
-        let resp: serde_json::Value = serde_json::json!({
-            "error": {
-                "json": {
-                    "message": "UNAUTHORIZED",
-                    "code": -32600,
-                    "data": { "code": "UNAUTHORIZED", "httpStatus": 401 }
-                }
-            }
-        });
-        let error = resp.get("error").unwrap();
-        let inner = error.get("json").unwrap_or(error);
-        let code = inner.get("code").and_then(|c| c.as_i64()).unwrap_or(-1);
-        let message = inner
-            .get("message")
-            .and_then(|m| m.as_str())
-            .unwrap_or("Unknown error");
-        assert_eq!(code, -32600);
-        assert_eq!(message, "UNAUTHORIZED");
-    }
-
-    #[test]
-    fn test_batch_response_unwrap() {
-        let resp: serde_json::Value = serde_json::json!([{
-            "result": { "data": { "json": { "token": "abc123" } } }
-        }]);
-        let inner = resp.as_array().unwrap().first().cloned().unwrap();
-        let result = inner
-            .get("result")
-            .and_then(|r| r.get("data"))
-            .and_then(|d| d.get("json"))
-            .cloned()
-            .unwrap();
-        assert_eq!(result["token"], "abc123");
+    #[tokio::test]
+    async fn a_query_sends_its_input_and_reports_a_v10_error() {
+        let server = TestServer::spawn(vec![json_response(
+            r#"{"error":{"json":{"message":"UNAUTHORIZED","code":-32600}}}"#,
+        )]);
+        let err = execute_trpc(&server.url(""), "query.users.getProfile", "", Vec::new())
+            .await
+            .expect_err("a tRPC error is an error");
+        assert!(
+            err.contains("-32600") && err.contains("UNAUTHORIZED"),
+            "{err}"
+        );
+        let sent = server.only_request();
+        assert_eq!(sent.method, "GET");
+        assert!(
+            sent.target.starts_with("/users.getProfile?input="),
+            "{}",
+            sent.target
+        );
     }
 
     #[test]

@@ -8,8 +8,6 @@ use crate::panels::request_types::DataRunRow;
 use crate::theme::{self, MONO_FONT, text};
 use gpui::{Context, IntoElement, MouseButton, ParentElement, Styled, div, prelude::*, px};
 use protide_core::collection_runner::data_driven::{DataDrivenProgress, run_data_driven};
-use protide_core::execution::ws::WebSocketExecutor;
-use std::collections::HashMap;
 
 /// The Data tab: a CSV of variables, one request per row.
 #[derive(Default)]
@@ -21,7 +19,7 @@ pub(super) struct DataRun {
     pub(super) error: Option<String>,
 }
 
-impl<E: WebSocketExecutor> RequestPanel<E> {
+impl RequestPanel {
     pub(super) fn render_data_tab(&mut self, cx: &mut Context<Self>) -> gpui::AnyElement {
         let c = theme::current(cx).colors;
         let running = self.data.running;
@@ -215,17 +213,7 @@ impl<E: WebSocketExecutor> RequestPanel<E> {
             }
         };
 
-        let env_vars: HashMap<String, String> = self
-            .explorer_panel
-            .as_ref()
-            .and_then(|p| {
-                p.read(cx)
-                    .env_state()
-                    .active()
-                    .map(|env| env.variables.clone())
-            })
-            .map(|vars| vars.into_iter().collect())
-            .unwrap_or_default();
+        let env_vars = self.env_vars(cx);
         let request = self.build_request(cx);
         let settings = self.run_settings(cx);
         self.data.running = true;

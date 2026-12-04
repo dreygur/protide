@@ -1,5 +1,31 @@
-//! Request editor panel – URL input, method selector, headers/params/body, auth.
+//! Request editor panel: URL input, method selector, headers, params, body, auth.
 
+mod body;
+mod codegen;
+mod console_log;
+mod draft_load;
+mod draft_save;
+mod editing_keys;
+mod editing_kv;
+mod editing_text;
+mod editing_text_mouse;
+mod editing_url;
+mod execution_auth;
+mod execution_grpc;
+mod execution_grpc_proto;
+mod execution_grpc_stream;
+mod execution_http;
+mod execution_http_body;
+mod execution_sio;
+mod execution_trpc;
+mod execution_trpc_schema;
+mod execution_ws;
+mod file_state;
+mod graphql;
+mod import;
+mod in_flight;
+mod init;
+mod live_pump;
 mod render;
 mod render_auth;
 mod render_auth_apikey_location;
@@ -40,32 +66,6 @@ mod render_url_bar_actions;
 mod render_url_bar_text;
 mod render_websocket;
 mod render_websocket_message;
-
-mod body;
-mod codegen;
-mod console_log;
-mod draft_load;
-mod draft_save;
-mod editing_keys;
-mod editing_kv;
-mod editing_text;
-mod editing_text_mouse;
-mod editing_url;
-mod execution_auth;
-mod execution_grpc;
-mod execution_grpc_proto;
-mod execution_grpc_stream;
-mod execution_http;
-mod execution_http_body;
-mod execution_sio;
-mod execution_trpc;
-mod execution_trpc_schema;
-mod execution_ws;
-mod file_state;
-mod graphql;
-mod import;
-mod in_flight;
-mod init;
 mod save;
 mod script_trust;
 mod select;
@@ -108,19 +108,16 @@ use http_parser::VariableExtraction;
 use in_flight::run_blocking;
 use protide_core::codegen::Language as CodegenLanguage;
 use protide_core::execution::sio::{
-    SioCommand, SioConnectionParams, SioEvent, SioUiEvent, SocketIoExecutor,
-    TungsteniteSocketIoExecutor,
+    SioCommand, SioConnectionParams, SioEvent, SioUiEvent, TungsteniteSocketIoExecutor,
 };
 use protide_core::execution::ws::{
-    TungsteniteExecutor, WebSocketExecutor, WsCommand, WsConnectionParams, WsDirection, WsEvent,
-    WsMessage,
+    TungsteniteExecutor, WsCommand, WsConnectionParams, WsDirection, WsEvent, WsMessage,
 };
 use protide_core::execution::{
     CancelToken, ExecutionBody, ExecutionMode, ExecutionRequest, FormPart, FormPartValue,
     add_default_header, run_cancellable,
 };
 pub use script_trust::ScriptTrust;
-use std::marker::PhantomData;
 use std::ops::Range;
 
 /// Summary of a single type from a GraphQL schema introspection response.
@@ -148,8 +145,7 @@ fn char_to_byte_offset(text: &str, char_idx: usize) -> usize {
 }
 
 /// Request editor panel.
-/// `E` is the WebSocket backend (default: `TungsteniteExecutor`).
-pub struct RequestPanel<E: WebSocketExecutor = TungsteniteExecutor> {
+pub struct RequestPanel {
     pub(super) active_tab: usize,
     pub(super) method: HttpMethod,
     pub(super) url: String,
@@ -327,7 +323,6 @@ pub struct RequestPanel<E: WebSocketExecutor = TungsteniteExecutor> {
     /// Editor content updates deferred until render() (set_value needs &mut Window).
     /// Each entry is (target editor, new content); applied and cleared on next render.
     pub(super) editor_pending: Vec<(PendingEditor, String)>,
-    pub(super) pending_trust: Option<script_trust::PendingTrust<E>>,
+    pub(super) pending_trust: Option<script_trust::PendingTrust>,
     texts: select::TextSurfaces,
-    _executor: PhantomData<E>,
 }

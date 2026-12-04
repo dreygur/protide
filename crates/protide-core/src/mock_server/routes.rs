@@ -30,6 +30,15 @@ impl HttpMethod {
         }
     }
 
+    /// The method named `name` (any case), or `Any` for one not listed.
+    pub fn from_name(name: &str) -> Self {
+        Self::all()
+            .iter()
+            .copied()
+            .find(|m| *m != HttpMethod::Any && m.matches(name))
+            .unwrap_or(HttpMethod::Any)
+    }
+
     /// Get display name
     pub fn as_str(&self) -> &'static str {
         match self {
@@ -100,40 +109,10 @@ impl MockResponse {
         Self::new(200, body)
     }
 
-    /// Create a 201 Created response
-    pub fn created(body: impl Into<String>) -> Self {
-        Self::new(201, body)
-    }
-
-    /// Create a 204 No Content response
-    pub fn no_content() -> Self {
-        Self::new(204, "")
-    }
-
-    /// Create a 400 Bad Request response
-    pub fn bad_request(body: impl Into<String>) -> Self {
-        Self::new(400, body)
-    }
-
-    /// Create a 404 Not Found response
-    pub fn not_found(body: impl Into<String>) -> Self {
-        Self::new(404, body)
-    }
-
-    /// Create a 500 Internal Server Error response
-    pub fn server_error(body: impl Into<String>) -> Self {
-        Self::new(500, body)
-    }
-
     /// Add a header
     pub fn with_header(mut self, key: impl Into<String>, value: impl Into<String>) -> Self {
         self.headers.insert(key.into(), value.into());
         self
-    }
-
-    /// Set JSON content type
-    pub fn json(self) -> Self {
-        self.with_header("Content-Type", "application/json")
     }
 
     /// Set delay
@@ -203,12 +182,6 @@ impl MockRoute {
     /// Whether this route uses proxy forwarding
     pub fn is_proxy(&self) -> bool {
         self.proxy_target.is_some()
-    }
-
-    /// Set route name
-    pub fn with_name(mut self, name: impl Into<String>) -> Self {
-        self.name = name.into();
-        self
     }
 
     /// Check if this route matches the given method and path
@@ -342,17 +315,5 @@ mod tests {
         let mut route = MockRoute::new(HttpMethod::Get, "/test", MockResponse::ok(""));
         route.enabled = false;
         assert!(!route.matches("GET", "/test"));
-    }
-
-    #[test]
-    fn test_response_builder() {
-        let response = MockResponse::ok(r#"{"id": 1}"#).json().with_delay(100);
-
-        assert_eq!(response.status, 200);
-        assert_eq!(
-            response.headers.get("Content-Type"),
-            Some(&"application/json".to_string())
-        );
-        assert_eq!(response.delay_ms, 100);
     }
 }

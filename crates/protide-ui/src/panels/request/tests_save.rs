@@ -3,16 +3,15 @@
 use crate::panels::console::ConsolePanel;
 use crate::panels::request::{RequestMode, RequestPanel};
 use crate::panels::request_types::{
-    ApiKeyLocation, AuthType, BodyType, FormField, FormFieldType, HttpMethod, KeyValuePair,
-    PendingEditor,
+    ApiKeyLocation, AuthType, BodyType, EditTarget, FormField, FormFieldType, HttpMethod,
+    KeyValuePair, PendingEditor,
 };
 use crate::panels::response::ResponsePanel;
 use crate::test_support::{TempDir, init_theme};
 use gpui::{AppContext, Entity, TestAppContext, VisualTestContext};
-use protide_core::execution::ws::TungsteniteExecutor;
 use std::path::Path;
 
-type TestPanel = RequestPanel<TungsteniteExecutor>;
+type TestPanel = RequestPanel;
 
 const USERS: &str = "\
 ### List users
@@ -396,5 +395,63 @@ async fn a_session_draft_keeps_the_websocket_message(cx: &mut TestAppContext) {
     cx.run_until_parked();
     p.read_with(cx, |p, cx| {
         assert_eq!(p.ws_message_editor.read(cx).value(), "ping 1")
+    });
+}
+
+#[gpui::test]
+async fn the_url_query_fills_the_params_decoded(cx: &mut TestAppContext) {
+    let (p, cx) = panel(cx);
+    p.update(cx, |p, cx| {
+        p.url = "https://h.test/users?name=j%20o&age=30".into();
+        p.sync_params_from_url(cx);
+        let pairs: Vec<_> = p
+            .params
+            .iter()
+            .map(|row| (row.key.as_str(), row.value.as_str(), row.enabled))
+            .collect();
+        assert_eq!(
+            pairs,
+            [("name", "j o", true), ("age", "30", true), ("", "", false)]
+        );
+    });
+}
+
+/// Disabled rows stay out of the URL; a key alone and a value alone both
+/// stay in it.
+#[gpui::test]
+async fn the_params_build_the_url_query(cx: &mut TestAppContext) {
+    let (p, cx) = panel(cx);
+    let row = |key: &str, value: &str, enabled| KeyValuePair {
+        key: key.into(),
+        value: value.into(),
+        enabled,
+    };
+    p.update(cx, |p, cx| {
+        p.url = "https://h.test/s".into();
+        p.params = vec![
+            row("q", "rust programming", true),
+            row("debug", "true", false),
+            row("verbose", "", true),
+            row("", "value", true),
+        ];
+        p.sync_url_from_params(cx);
+        assert_eq!(p.url, "https://h.test/s?q=rust+programming&verbose&=value");
+    });
+}
+
+/// The cursor lands after the last char of the next field, not at its byte
+/// length, which runs past the end of multibyte text.
+#[gpui::test]
+async fn tab_puts_the_cursor_at_the_end_of_the_next_field(cx: &mut TestAppContext) {
+    let (p, cx) = panel(cx);
+    p.update(cx, |p, cx| {
+        p.headers = vec![KeyValuePair {
+            key: "k".into(),
+            value: "café".into(),
+            enabled: true,
+        }];
+        p.active_edit = Some(EditTarget::HeaderKey(0));
+        p.move_to_next_field(cx);
+        assert_eq!(p.edit_selection, 4..4);
     });
 }

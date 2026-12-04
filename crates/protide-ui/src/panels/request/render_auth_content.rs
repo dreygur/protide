@@ -7,7 +7,6 @@ use super::super::request_types::{AuthType, EditTarget};
 use super::RequestPanel;
 use crate::components::icons::{ICON_CIRCLE_X, ICON_FORM, ICON_LG, ICON_MD, icon};
 use crate::theme::{self, MONO_FONT, text};
-use protide_core::execution::ws::WebSocketExecutor;
 
 /// The 32px tile leading a card's header.
 const TILE: f32 = 32.0;
@@ -76,7 +75,7 @@ pub(super) fn auth_card_head(
         )
 }
 
-impl<E: WebSocketExecutor> RequestPanel<E> {
+impl RequestPanel {
     pub(super) fn render_auth_content(
         &mut self,
         auth_type: AuthType,

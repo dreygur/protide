@@ -146,57 +146,6 @@ mod tests {
     }
 
     #[test]
-    fn creates_missing_parent_directories() {
-        let tmp = TempDir::new("prefs-mkdir");
-        let file = tmp.join("a").join("b").join("prefs.json");
-        json_store::save(&file, &Prefs::new());
-        assert!(file.exists(), "a save must create intermediate dirs");
-    }
-
-    #[test]
-    fn missing_file_loads_empty() {
-        let tmp = TempDir::new("prefs-missing");
-        assert!(json_store::load::<Prefs>(&tmp.join("nope.json")).is_empty());
-    }
-
-    #[test]
-    fn a_directory_in_place_of_the_file_loads_empty() {
-        // read_to_string on a directory is an Err, not a panic.
-        let tmp = TempDir::new("prefs-isdir");
-        assert!(json_store::load::<Prefs>(tmp.path()).is_empty());
-    }
-
-    #[test]
-    fn corrupt_file_loads_empty_without_panicking() {
-        let tmp = TempDir::new("prefs-corrupt");
-        for (name, body) in [
-            ("garbage.json", "}{"),
-            ("truncated.json", "{\"sidebar_width\": 24"),
-            ("empty.json", ""),
-            ("whitespace.json", "   \n\t "),
-            ("wrong-schema.json", "\"just a string\""),
-            ("array.json", "[1,2,3]"),
-            ("null.json", "null"),
-            ("invalid-utf8-ish.json", "{\"k\": \"\u{fffd}\"}\u{0}"),
-        ] {
-            let file = tmp.write(name, body);
-            assert!(
-                json_store::load::<Prefs>(&file).is_empty(),
-                "{name} should load as empty"
-            );
-        }
-    }
-
-    #[test]
-    fn a_corrupt_file_still_yields_the_caller_defaults() {
-        let tmp = TempDir::new("prefs-corrupt-defaults");
-        let file = tmp.write("prefs.json", "not json");
-        let map = json_store::load::<Prefs>(&file);
-        assert_eq!(f32_in(&map, "sidebar_width", 260.0), 260.0);
-        assert_eq!(str_in(&map, "last_workspace"), None);
-    }
-
-    #[test]
     fn wrong_value_types_fall_back_to_the_default() {
         let map = prefs(&[
             ("num", Value::from("not a number")),
@@ -244,20 +193,5 @@ mod tests {
             str_in(&json_store::load::<Prefs>(&file), "路径 🗂").as_deref(),
             Some("/tmp/日本語/e\u{0301}mo🎉ji")
         );
-    }
-
-    #[test]
-    fn saving_replaces_rather_than_appends() {
-        // A shorter payload must not leave the tail of the previous one behind.
-        let tmp = TempDir::new("prefs-replace");
-        let file = tmp.join("prefs.json");
-        json_store::save(
-            &file,
-            &prefs(&[("a", Value::from(1.0)), ("b", Value::from(2.0))]),
-        );
-        json_store::save(&file, &prefs(&[("a", Value::from(1.0))]));
-        let back = json_store::load::<Prefs>(&file);
-        assert_eq!(back.len(), 1, "stale keys must not survive a save");
-        assert!(!back.contains_key("b"));
     }
 }

@@ -3,8 +3,6 @@ use crate::components::icons::{ICON_PANEL_CLOSE, ICON_PANEL_OPEN};
 use crate::components::ui_kit::{count_chip, icon_btn, tab_item, tab_strip, tooltip_text};
 use gpui::{App, ClickEvent};
 
-const TABS: [&str; 5] = ["Body", "Headers", "Cookies", "Tests", "Extract"];
-
 impl ResponsePanel {
     /// The 36px tab strip, its Collapse response button at the right.
     pub(super) fn render_tabs(&mut self, cx: &mut Context<Self>) -> impl IntoElement {
@@ -33,15 +31,17 @@ impl ResponsePanel {
                     .h_full()
                     .flex()
                     .overflow_scroll()
-                    .children(TABS.iter().enumerate().map(|(i, tab)| {
+                    .children(Tab::ALL.iter().copied().enumerate().map(|(i, tab)| {
                         tab_item(
                             SharedString::from(format!("response-tab-{i}")),
-                            *tab,
-                            i == active_tab,
+                            tab.label(),
+                            tab == active_tab,
                             cx,
                         )
-                        .when(i == 3 && test_count > 0, |el| el.child(tests_chip(cx)))
-                        .on_click(cx.listener(move |this, _, _, cx| this.set_tab(i, cx)))
+                        .when(tab == Tab::Tests && test_count > 0, |el| {
+                            el.child(tests_chip(cx))
+                        })
+                        .on_click(cx.listener(move |this, _, _, cx| this.set_tab(tab, cx)))
                     })),
             )
             .child(

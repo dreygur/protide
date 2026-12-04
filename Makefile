@@ -28,25 +28,13 @@ help:
 # Protide is built on - see CLAUDE.md's "GPUI Reference" section) at
 # script/linux, trimmed of Zed-specific bits (musl cross-compile toolchain,
 # webrtc/remote-dev extras) that Protide doesn't use.
+# The package list is shared with CI's linux-deps action, so the two
+# cannot drift apart.
+LINUX_PACKAGES := .github/actions/linux-deps/packages.txt
+
 deps:
 	sudo apt-get update
-	sudo apt-get install -y \
-		gcc g++ clang lld llvm make cmake build-essential \
-		libssl-dev \
-		libfontconfig-dev \
-		libgit2-dev \
-		libglib2.0-dev \
-		libva-dev \
-		libvulkan1 \
-		libwayland-dev \
-		libx11-xcb-dev \
-		libxkbcommon-x11-dev \
-		libzstd-dev \
-		libsqlite3-dev \
-		libasound2-dev \
-		pipewire \
-		xdg-desktop-portal \
-		jq git curl
+	xargs sudo apt-get install -y < $(LINUX_PACKAGES)
 
 # Optional: only needed for driving/screenshotting the live app under Wayland
 # (e.g. for a visual-glitch audit) - not required to build or run Protide.

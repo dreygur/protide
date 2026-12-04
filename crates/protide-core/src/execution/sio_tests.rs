@@ -122,6 +122,16 @@ fn a_namespace_without_its_slash_is_normalized() {
     assert_eq!(rec.events[0].0, "/admin");
 }
 
+#[test]
+fn a_refused_connect_reports_the_reason() {
+    let server = SioTestServer::spawn_refusing("denied");
+    let handle = TungsteniteSocketIoExecutor::connect(params(&server));
+    match next_event(&handle) {
+        SioUiEvent::Error(msg) => assert!(msg.contains("denied"), "{msg}"),
+        other => panic!("expected Error, got {other:?}"),
+    }
+}
+
 /// REGRESSION: every EIO PING before the CONNECT ack resent the CONNECT,
 /// so the server opened a second socket for the namespace.
 #[test]

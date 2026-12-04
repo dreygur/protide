@@ -335,7 +335,7 @@ mod tests {
     }
 
     #[test]
-    fn test_multiple_multiline_curl_commands_lose_headers() {
+    fn test_multiple_multiline_curl_commands_keep_headers() {
         // Two curl commands, each using backslash line-continuation (as browsers'
         // "copy as cURL" commonly produce). parse_curl() first joins
         // backslash-continued physical lines into logical lines, then splits

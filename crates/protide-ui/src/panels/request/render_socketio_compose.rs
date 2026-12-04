@@ -9,12 +9,11 @@ use super::render_compose::{payload_box, send_button};
 use super::render_socketio_helpers::sio_section_label;
 use crate::components::ui_kit::checkbox;
 use crate::theme::{self, space, text};
-use protide_core::execution::ws::WebSocketExecutor;
 
 /// The namespace field beside the event field.
 const NAMESPACE_W: f32 = 140.0;
 
-impl<E: WebSocketExecutor> RequestPanel<E> {
+impl RequestPanel {
     pub(super) fn render_socketio_compose(
         &mut self,
         is_connected: bool,

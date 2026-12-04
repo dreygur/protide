@@ -11,9 +11,8 @@ use crate::components::ui_kit::{
     tooltip_text,
 };
 use crate::theme::{self, sizes, text};
-use protide_core::execution::ws::WebSocketExecutor;
 
-impl<E: WebSocketExecutor> RequestPanel<E> {
+impl RequestPanel {
     pub fn render_import_modal(&mut self, cx: &mut Context<Self>) -> gpui::AnyElement {
         let c = theme::current(cx).colors;
         let import_error = self.import_error.clone();

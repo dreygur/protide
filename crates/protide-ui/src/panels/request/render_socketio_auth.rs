@@ -5,9 +5,8 @@ use gpui::{Context, IntoElement, ParentElement, Styled, div, px};
 use super::super::request_types::EditTarget;
 use super::RequestPanel;
 use crate::theme::{self, space, text};
-use protide_core::execution::ws::WebSocketExecutor;
 
-impl<E: WebSocketExecutor> RequestPanel<E> {
+impl RequestPanel {
     pub(super) fn render_socketio_auth_tab(&mut self, cx: &mut Context<Self>) -> gpui::AnyElement {
         let theme = theme::current(cx);
         div()

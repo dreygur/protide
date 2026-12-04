@@ -11,8 +11,21 @@ use std::net::TcpListener;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
+/// How long a `stalled` server holds the connection before closing it. A
+/// client timeout shorter than this must end the request first.
+pub const STALL_HOLD: Duration = Duration::from_secs(3);
+
 /// Upper bound on every blocking socket operation performed by the server.
 const SOCKET_TIMEOUT: Duration = Duration::from_secs(10);
+
+/// First value for `name` (case insensitive) in `headers`. Every test
+/// server's recording looks headers up through this.
+pub(crate) fn find_header<'a>(headers: &'a [(String, String)], name: &str) -> Option<&'a str> {
+    headers
+        .iter()
+        .find(|(k, _)| k.eq_ignore_ascii_case(name))
+        .map(|(_, v)| v.as_str())
+}
 
 /// A request as it was actually received on the wire.
 #[derive(Debug, Clone, Default)]
@@ -27,10 +40,7 @@ pub struct RecordedRequest {
 impl RecordedRequest {
     /// First value for `name` (case-insensitive).
     pub fn header(&self, name: &str) -> Option<&str> {
-        self.headers
-            .iter()
-            .find(|(k, _)| k.eq_ignore_ascii_case(name))
-            .map(|(_, v)| v.as_str())
+        find_header(&self.headers, name)
     }
 
     /// Every value for `name` (case-insensitive), in wire order.
@@ -88,7 +98,7 @@ impl TestServer {
     /// Server that accepts a connection and then holds it open without ever
     /// replying, so the client's own timeout is what ends the request.
     pub fn stalled() -> Self {
-        Self::start(vec![Vec::new()], Duration::from_secs(3))
+        Self::start(vec![Vec::new()], STALL_HOLD)
     }
 
     fn start(responses: Vec<Vec<u8>>, hold: Duration) -> Self {
@@ -189,12 +199,7 @@ fn read_request(stream: &mut std::net::TcpStream) -> Option<RecordedRequest> {
         })
         .collect();
 
-    let lookup = |name: &str| {
-        headers
-            .iter()
-            .find(|(k, _)| k.eq_ignore_ascii_case(name))
-            .map(|(_, v)| v.as_str())
-    };
+    let lookup = |name: &str| find_header(&headers, name);
     let content_length: usize = lookup("content-length")
         .and_then(|v| v.trim().parse().ok())
         .unwrap_or(0);

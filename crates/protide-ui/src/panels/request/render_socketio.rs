@@ -7,12 +7,11 @@ use super::super::request_types::{EditTarget, SioConnectionState};
 use super::RequestPanel;
 use super::render_compose::Compose;
 use crate::theme::{self, space};
-use protide_core::execution::ws::WebSocketExecutor;
 
 /// The namespaces and rooms column.
 const SIDE_W: f32 = 300.0;
 
-impl<E: WebSocketExecutor> RequestPanel<E> {
+impl RequestPanel {
     pub(super) fn render_socketio_events_tab(
         &mut self,
         cx: &mut Context<Self>,

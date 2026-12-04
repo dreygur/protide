@@ -9,9 +9,8 @@ use super::render_compose::{action_button, section_title};
 use super::render_socketio_helpers::{sio_chip, sio_chip_remove};
 use super::render_socketio_namespaces::SECTION_GAP;
 use crate::theme::{self, space};
-use protide_core::execution::ws::WebSocketExecutor;
 
-impl<E: WebSocketExecutor> RequestPanel<E> {
+impl RequestPanel {
     pub(super) fn render_socketio_rooms(
         &mut self,
         is_connected: bool,

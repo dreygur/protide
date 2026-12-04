@@ -17,7 +17,7 @@ pub(super) async fn run_blocking<T: Send + 'static>(
         .await
 }
 
-impl<E: WebSocketExecutor> RequestPanel<E> {
+impl RequestPanel {
     pub(super) fn is_loading(&self) -> bool {
         self.in_flight.is_some()
     }

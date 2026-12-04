@@ -129,19 +129,26 @@ impl RunnerPanel {
         };
 
         let (progress_tx, progress_rx) = async_channel::unbounded::<RunProgress>();
-
-        self.rows.clear();
-        self.running = true;
-        self.total = 0;
-        self.stop = config.stop.clone();
-        cx.notify();
-
+        self.begin_run(config.stop.clone(), cx);
         std::thread::spawn(move || {
             protide_core::collection_runner::run_collection(config, progress_tx);
         });
+        self.follow(progress_rx, cx);
+    }
 
+    /// Clear the last run and take `stop` as the new run's cancel token.
+    fn begin_run(&mut self, stop: CancelToken, cx: &mut Context<Self>) {
+        self.rows.clear();
+        self.running = true;
+        self.total = 0;
+        self.stop = stop;
+        cx.notify();
+    }
+
+    /// Show each event from `progress` until the run reports it is done.
+    fn follow(&mut self, progress: async_channel::Receiver<RunProgress>, cx: &mut Context<Self>) {
         cx.spawn(async move |panel, cx| {
-            while let Ok(event) = progress_rx.recv().await {
+            while let Ok(event) = progress.recv().await {
                 let done = matches!(event, RunProgress::Done);
                 panel.update(cx, |this, cx| this.apply(event, cx)).ok();
                 if done {
@@ -207,7 +214,7 @@ mod tests {
         panel.update(cx, |p, _| {
             p.rows = vec![
                 row("a", RowStatus::Passed),
-                row("b", RowStatus::Failed("assertion failed".into())),
+                row("b", RowStatus::Failed(String::new())),
                 row("c", RowStatus::Passed),
                 row("d", RowStatus::Running),
                 row("e", RowStatus::Pending),
@@ -217,23 +224,11 @@ mod tests {
             assert_eq!(p.passed(), 2);
             assert_eq!(p.failed(), 1);
             assert_eq!(
-                p.passed() + p.failed(),
+                p.done(),
                 3,
                 "in-flight and queued rows must not be counted as results"
             );
         });
-    }
-
-    #[gpui::test]
-    async fn a_failure_is_counted_whatever_its_message(cx: &mut TestAppContext) {
-        let panel = cx.new(RunnerPanel::new);
-        panel.update(cx, |p, _| {
-            p.rows = vec![
-                row("a", RowStatus::Failed(String::new())),
-                row("b", RowStatus::Failed("日本語のエラー".into())),
-            ];
-        });
-        panel.read_with(cx, |p, _| assert_eq!(p.failed(), 2));
     }
 
     /// REGRESSION: queued requests had no row until each one started.
@@ -278,21 +273,6 @@ mod tests {
             assert!(!p.running);
             assert!(p.stop.is_cancelled());
         });
-    }
-
-    /// REGRESSION: progress read "index + 1 done" while that request was
-    /// still running.
-    #[gpui::test]
-    async fn progress_counts_only_finished_rows(cx: &mut TestAppContext) {
-        let panel = cx.new(RunnerPanel::new);
-        panel.update(cx, |p, _| {
-            p.rows = vec![
-                row("a", RowStatus::Passed),
-                row("b", RowStatus::Running),
-                row("c", RowStatus::Pending),
-            ];
-        });
-        panel.read_with(cx, |p, _| assert_eq!(p.done(), 1));
     }
 
     /// REGRESSION: a request whose tests failed showed as passed.
@@ -353,10 +333,27 @@ mod tests {
         assert_eq!(menu.as_deref(), Some("expected 200"));
     }
 
-    // NOT COVERED: `start()` spawns an OS thread that sends progress over an
-    // async channel, waking the gpui task from a foreign thread. gpui's test
-    // scheduler treats that as non-determinism and aborts the whole test
-    // binary, so the reset-on-start and fresh-stop-flag behaviour cannot be
-    // driven from a #[gpui::test] as `start` is currently written - it would
-    // need the progress channel injected rather than created inside.
+    // A new run starts clean, with a fresh stop flag, and follows the
+    // progress channel until Done.
+    #[gpui::test]
+    async fn a_new_run_resets_and_follows_its_progress(cx: &mut TestAppContext) {
+        let panel = cx.new(RunnerPanel::new);
+        let (tx, rx) = async_channel::unbounded::<RunProgress>();
+        panel.update(cx, |p, cx| {
+            p.rows = vec![row("old", RowStatus::Passed)];
+            p.stop(cx);
+            p.begin_run(CancelToken::default(), cx);
+            assert!(p.rows.is_empty() && p.running);
+            assert!(!p.stop.is_cancelled());
+            p.follow(rx, cx);
+        });
+        let names = vec!["a".to_string()];
+        tx.try_send(RunProgress::Queued { names }).unwrap();
+        tx.try_send(RunProgress::Done).unwrap();
+        cx.run_until_parked();
+        panel.read_with(cx, |p, _| {
+            assert_eq!(p.rows.len(), 1);
+            assert!(!p.running, "Done ends the run");
+        });
+    }
 }

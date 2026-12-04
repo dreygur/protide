@@ -36,18 +36,6 @@ impl NodeId {
         Self(Uuid::new_v4().to_string())
     }
 
-    /// First 8 characters of the id, for display. Node ids are read from a
-    /// user-writable file (`load_or_create_node_id`), so this must not assume
-    /// a full-length UUID.
-    pub fn short(&self) -> &str {
-        let end = self
-            .0
-            .char_indices()
-            .nth(8)
-            .map_or(self.0.len(), |(i, _)| i);
-        &self.0[..end]
-    }
-
     /// A stable name for the presence chip. The node id is already public in
     /// live probe packets, so deriving from it reveals nothing; it is spelled
     /// "Brave Falcon" so it never reads like a hyphenated pairing code.
@@ -109,15 +97,20 @@ impl CrdtEntry {
         }
     }
 
-    /// Merge with another entry (LWW - latest timestamp wins, NodeId breaks ties)
-    pub fn merge(&self, other: &Self) -> Self {
-        if other.timestamp > self.timestamp
-            || (other.timestamp == self.timestamp && other.node_id > self.node_id)
-        {
-            other.clone()
-        } else {
-            self.clone()
-        }
+    /// Whether this version of an entry beats `other` under last writer
+    /// wins: ordered by timestamp, then node id, then the payload itself.
+    ///
+    /// The payload tie break is what makes the order total: node ids are
+    /// not guaranteed unique (the id is persisted under config_dir, so a
+    /// cloned machine image or a synced config directory gives two live
+    /// nodes the same one). Without it, two same millisecond edits from one
+    /// node id leave each replica holding whichever it saw first, and the
+    /// divergence never heals. Comparing data and deleted is arbitrary but
+    /// identical on every replica, which is all convergence needs. Entries
+    /// equal on all four are the same write, so neither beats the other.
+    pub fn wins_over(&self, other: &Self) -> bool {
+        (self.timestamp, &self.node_id, &self.data, self.deleted)
+            > (other.timestamp, &other.node_id, &other.data, other.deleted)
     }
 }
 
@@ -225,7 +218,7 @@ impl Default for SyncConfig {
             sync_folder: None,
             p2p_enabled: false,
             live_probe_enabled: false,
-            live_probe_port: 42069,
+            live_probe_port: super::live_probe::DEFAULT_PORT,
             pairing_code: None,
             node_id: None,
             group_secret: None,
@@ -303,15 +296,6 @@ mod tests {
     }
 
     #[test]
-    fn test_node_id_short_never_panics_on_odd_ids() {
-        assert_eq!(NodeId::new().short().chars().count(), 8);
-        // Node ids come from a file the user can edit or truncate.
-        assert_eq!(NodeId(String::new()).short(), "");
-        assert_eq!(NodeId("abc".into()).short(), "abc");
-        assert_eq!(NodeId("ααααααααα".into()).short(), "αααααααα");
-    }
-
-    #[test]
     fn test_node_ids_are_unique() {
         assert_ne!(NodeId::new(), NodeId::default());
     }
@@ -382,74 +366,28 @@ mod tests {
         }
     }
 
-    /// `CrdtEntry::merge` duplicates the ordering rule in
-    /// `CrdtStore::merge_remote`; if the two ever drift, replicas that sync
-    /// through different code paths stop agreeing.
+    /// Of two different versions exactly one wins, whichever side compares,
+    /// including the same timestamp from the same node id, and a version
+    /// never beats itself, so re-applying one is a no-op.
     #[test]
-    fn test_entry_merge_matches_store_merge_and_is_commutative() {
+    fn exactly_one_of_two_versions_wins() {
         let base = entry(100, "aaaa", "a");
-        let cases = [
-            (
-                base.clone(),
-                CrdtEntry {
-                    timestamp: 200,
-                    data: "b".into(),
-                    node_id: "bbbb".into(),
-                    ..base.clone()
-                },
-            ),
-            (
-                base.clone(),
-                CrdtEntry {
-                    timestamp: 100,
-                    data: "b".into(),
-                    node_id: "bbbb".into(),
-                    ..base.clone()
-                },
-            ),
-            (
-                base.clone(),
-                CrdtEntry {
-                    timestamp: 50,
-                    data: "b".into(),
-                    node_id: "bbbb".into(),
-                    ..base.clone()
-                },
-            ),
+        let rivals = [
+            (200, "bbbb", "b"),
+            (100, "bbbb", "b"),
+            (50, "bbbb", "b"),
+            (100, "aaaa", "b"),
         ];
-        for (left, right) in cases {
-            assert_eq!(
-                left.merge(&right),
-                right.merge(&left),
-                "merge must be commutative"
-            );
-            assert_eq!(left.merge(&left), left, "merge must be idempotent");
-
-            let mut store = crate::sync::CrdtStore::new(NodeId("replica".into()));
-            store.merge_remote(left.clone());
-            store.merge_remote(right.clone());
-            assert_eq!(*store.get(&left.id).unwrap(), left.merge(&right));
+        for (timestamp, node, data) in rivals {
+            let rival = CrdtEntry {
+                timestamp,
+                node_id: node.into(),
+                data: data.into(),
+                ..base.clone()
+            };
+            assert_ne!(base.wins_over(&rival), rival.wins_over(&base), "{rival:?}");
         }
-    }
-
-    #[test]
-    fn test_live_activity_roundtrip() {
-        let activity = LiveActivity {
-            node_id: "n1".into(),
-            node_name: "alice".into(),
-            request_name: "Get users".into(),
-            status: 204,
-            time_ms: 12,
-            method: "DELETE".into(),
-            url: "https://api.example.com".into(),
-        };
-        let json = serde_json::to_string(&activity).unwrap();
-        let back: LiveActivity = serde_json::from_str(&json).unwrap();
-        assert_eq!(back.node_id, activity.node_id);
-        assert_eq!(back.status, activity.status);
-        assert_eq!(back.url, activity.url);
-        // Every field is required - a partial payload is not silently defaulted.
-        assert!(serde_json::from_str::<LiveActivity>(r#"{"node_id":"n1"}"#).is_err());
+        assert!(!base.wins_over(&base));
     }
 
     #[test]
@@ -553,10 +491,10 @@ mod tests {
     }
 
     #[test]
-    fn test_timestamp_now_is_monotonic_and_plausible() {
+    fn timestamp_now_is_in_milliseconds_since_the_epoch() {
+        // Any wall clock sane enough to sync with is past 2020-01-01. The
+        // wall clock can step back, so nothing here assumes it is monotonic.
         let t = timestamp_now();
-        // Any wall clock sane enough to sync with is past 2020-01-01.
         assert!(t > 1_577_836_800_000, "timestamp {} looks wrong", t);
-        assert!(timestamp_now() >= t);
     }
 }

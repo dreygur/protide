@@ -1,6 +1,6 @@
 import type { IconProps } from "./icons";
 import { Bot, FolderOpen, Globe, Network, Play, Terminal } from "./icons";
-import { SectionHeader } from "./shared";
+import { animDelay, SectionHeader } from "./shared";
 
 const FEATURES: {
   Icon: (p: IconProps) => React.ReactElement;
@@ -63,7 +63,7 @@ export default function FeatureGrid() {
               className="feature-card cursor-default border p-6 transition-all duration-200"
               style={
                 {
-                  "--anim-delay": `${i * 75}ms`,
+                  ...animDelay(i * 75),
                   "--card-accent": color,
                   borderColor: "var(--color-border)",
                   background: "var(--color-bg-secondary)",

@@ -9,8 +9,9 @@ use url::Url;
 
 use super::types::{LiveActivity, NodeId};
 
-const DEFAULT_PORT: u16 = 42069;
-const BROADCAST_ADDR: &str = "255.255.255.255";
+/// UDP port every node listens and broadcasts on unless configured
+/// otherwise.
+pub(crate) const DEFAULT_PORT: u16 = 42069;
 const MAGIC_PREAMBLE: &[u8] = b"PROTIDE_LIVE";
 /// Read buffer size of the listener thread. Datagrams larger than this are
 /// truncated by `recv_from` and therefore fail to decode.
@@ -55,6 +56,8 @@ fn decode_packet(datagram: &[u8]) -> Option<LiveActivity> {
 /// each other's live request activity. No servers, no accounts.
 pub struct LiveProbe {
     socket: UdpSocket,
+    /// The port bound, which is also the one broadcasts go to
+    port: u16,
     node_id: NodeId,
     node_name: String,
     running: Arc<AtomicBool>,
@@ -63,15 +66,15 @@ pub struct LiveProbe {
 }
 
 impl LiveProbe {
-    /// Start a live probe on the specified port (or default 42069).
-    pub fn start(node_id: NodeId, node_name: String, port: Option<u16>) -> Result<Self, String> {
-        let port = port.unwrap_or(DEFAULT_PORT);
-        let bind_addr: SocketAddr = format!("0.0.0.0:{}", port)
-            .parse()
-            .map_err(|e| format!("Invalid bind address: {}", e))?;
-
-        let socket =
-            UdpSocket::bind(bind_addr).map_err(|e| format!("Failed to bind UDP socket: {}", e))?;
+    /// Start a live probe listening and broadcasting on `port`.
+    pub fn start(node_id: NodeId, node_name: String, port: u16) -> Result<Self, String> {
+        let socket = UdpSocket::bind((Ipv4Addr::UNSPECIFIED, port))
+            .map_err(|e| format!("Failed to bind UDP socket: {}", e))?;
+        // Port 0 asks the OS for one; keep the port actually bound.
+        let port = socket
+            .local_addr()
+            .map_err(|e| format!("Failed to read the bound port: {}", e))?
+            .port();
 
         socket
             .set_broadcast(true)
@@ -111,6 +114,7 @@ impl LiveProbe {
 
         Ok(Self {
             socket,
+            port,
             node_id,
             node_name,
             running,
@@ -141,17 +145,8 @@ impl LiveProbe {
         };
 
         let packet = encode_packet(&activity)?;
-
-        let local_addr = self
-            .socket
-            .local_addr()
-            .unwrap_or(([0, 0, 0, 0], DEFAULT_PORT).into());
-        let broadcast_addr: SocketAddr = format!("{}:{}", BROADCAST_ADDR, local_addr.port())
-            .parse()
-            .map_err(|_| "Invalid broadcast address".to_string())?;
-
         self.socket
-            .send_to(&packet, broadcast_addr)
+            .send_to(&packet, (Ipv4Addr::BROADCAST, self.port))
             .map_err(|e| format!("Failed to send broadcast: {}", e))?;
 
         Ok(())
@@ -159,11 +154,7 @@ impl LiveProbe {
 
     /// Drain received activities (non-blocking)
     pub fn drain_activities(&self) -> Vec<(SocketAddr, LiveActivity)> {
-        let mut activities = Vec::new();
-        while let Ok(activity) = self.activity_rx.try_recv() {
-            activities.push(activity);
-        }
-        activities
+        self.activity_rx.try_iter().collect()
     }
 }
 
@@ -174,14 +165,11 @@ impl Drop for LiveProbe {
         self.running.store(false, Ordering::Relaxed);
         // An empty datagram to ourselves wakes the reader at once instead
         // of after its read timeout.
-        if let Ok(addr) = self.socket.local_addr() {
-            let wake = SocketAddr::from((Ipv4Addr::LOCALHOST, addr.port()));
-            if let Err(e) = self.socket.send_to(&[], wake) {
-                debug!(
-                    "[LiveProbe] Wake failed, waiting for the read timeout: {}",
-                    e
-                );
-            }
+        if let Err(e) = self.socket.send_to(&[], (Ipv4Addr::LOCALHOST, self.port)) {
+            debug!(
+                "[LiveProbe] Wake failed, waiting for the read timeout: {}",
+                e
+            );
         }
         if let Some(reader) = self.reader.take()
             && reader.join().is_err()
@@ -336,9 +324,9 @@ mod tests {
     #[test]
     fn a_dropped_probe_frees_its_port_at_once() {
         let port = free_port();
-        let probe = LiveProbe::start(NodeId::new(), "a".into(), Some(port)).unwrap();
+        let probe = LiveProbe::start(NodeId::new(), "a".into(), port).unwrap();
         drop(probe);
-        assert!(LiveProbe::start(NodeId::new(), "a".into(), Some(port)).is_ok());
+        assert!(LiveProbe::start(NodeId::new(), "a".into(), port).is_ok());
     }
 
     /// A broadcast loops back to its sender; the probe must not report our
@@ -347,7 +335,7 @@ mod tests {
     fn a_probe_ignores_its_own_packets() {
         let port = free_port();
         let me = NodeId::new();
-        let probe = LiveProbe::start(me.clone(), "me".into(), Some(port)).unwrap();
+        let probe = LiveProbe::start(me.clone(), "me".into(), port).unwrap();
         let sender = UdpSocket::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
         let to = (Ipv4Addr::LOCALHOST, port);
         let own = LiveActivity {

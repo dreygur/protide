@@ -1,8 +1,9 @@
+use super::execution_auth::sent_pairs;
 use super::execution_grpc_stream::{call_grpc, grpc_error_response};
 use super::*;
 use gpui::Context;
 
-impl<E: WebSocketExecutor> RequestPanel<E> {
+impl RequestPanel {
     pub(super) fn toggle_grpc_service_picker(&mut self, cx: &mut Context<Self>) {
         self.grpc_service_picker_open = !self.grpc_service_picker_open;
         self.grpc_method_picker_open = false;
@@ -45,24 +46,9 @@ impl<E: WebSocketExecutor> RequestPanel<E> {
         };
 
         let message = self.grpc_message_editor.read(cx).value().to_string();
-        let env_state = self
-            .explorer_panel
-            .as_ref()
-            .map(|p| p.read(cx).env_state().clone());
-        let substitute = |s: &str| -> String {
-            if let Some(ref env) = env_state {
-                env.substitute(s)
-            } else {
-                s.to_string()
-            }
-        };
+        let substitute = self.substituter(cx);
         let url = substitute(&self.url);
-        let metadata: Vec<(String, String)> = self
-            .grpc_metadata
-            .iter()
-            .filter(|m| m.enabled && !m.key.is_empty())
-            .map(|m| (substitute(&m.key), substitute(&m.value)))
-            .collect();
+        let metadata = sent_pairs(&self.grpc_metadata, &substitute);
         log::info!("gRPC {} {}", url, method.full_name);
 
         self.spawn_request(

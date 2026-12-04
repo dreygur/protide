@@ -1,14 +1,10 @@
-use super::console_log::error_entry;
+use super::console_log::{CONNECT_METHOD, error_entry};
+use super::live_pump::Pump;
 use super::*;
-use crate::components::message_log::{cut_at_close, spawn_batches, yield_now};
 use gpui::Context;
 use protide_core::execution::sio::SioDirection;
 
-/// The protocol and verb a failed Socket.IO connect is logged under.
-const SIO_PROTOCOL: &str = "Socket.IO";
-const CONNECT_METHOD: &str = "CONNECT";
-
-impl<E: WebSocketExecutor> RequestPanel<E> {
+impl RequestPanel {
     /// A namespace was acked. The first ack of a connection is the main
     /// CONNECT, after which the saved extra namespaces and rooms are
     /// restored; a namespace added later restores nothing, even when every
@@ -41,7 +37,12 @@ impl<E: WebSocketExecutor> RequestPanel<E> {
                 SioUiEvent::Error(e) => {
                     log::error!("SIO error: {}", e);
                     self.sio_closed(SioConnectionState::Error);
-                    let entry = error_entry(SIO_PROTOCOL, CONNECT_METHOD, &self.url, e.clone());
+                    let entry = error_entry(
+                        RequestMode::SocketIo.label(),
+                        CONNECT_METHOD,
+                        &self.url,
+                        e.clone(),
+                    );
                     self.log_console(entry, cx);
                     failure = Some(SioEvent {
                         direction: SioDirection::Received,
@@ -74,7 +75,6 @@ impl<E: WebSocketExecutor> RequestPanel<E> {
         }
 
         self.sio_generation = self.sio_generation.wrapping_add(1);
-        let my_generation = self.sio_generation;
 
         self.sio_state = SioConnectionState::Connecting;
         self.sio_log.update(cx, |log, cx| log.clear(cx));
@@ -82,15 +82,7 @@ impl<E: WebSocketExecutor> RequestPanel<E> {
         self.sio.reset_namespaces();
         cx.notify();
 
-        let env_state = self
-            .explorer_panel
-            .as_ref()
-            .map(|p| p.read(cx).env_state().clone());
-        let substitute = |s: &str| -> String {
-            env_state
-                .as_ref()
-                .map_or_else(|| s.to_string(), |e| e.substitute(s))
-        };
+        let substitute = self.substituter(cx);
 
         let headers = self.enabled_headers(&substitute);
 
@@ -107,43 +99,21 @@ impl<E: WebSocketExecutor> RequestPanel<E> {
         });
         self.sio_send_tx = Some(handle.cmd_tx);
 
-        let fwd_rx = spawn_batches(handle.event_rx);
-        cx.spawn(
-            async move |this: gpui::WeakEntity<Self>, cx: &mut gpui::AsyncApp| {
-                while let Ok(mut batch) = fwd_rx.recv().await {
-                    let closed = cut_at_close(&mut batch, |event| {
-                        matches!(event, SioUiEvent::Disconnected | SioUiEvent::Error(_))
-                    });
-                    cx.update(|cx| {
-                        let _ = this.update(cx, |this, cx| {
-                            if this.sio_generation != my_generation {
-                                return;
-                            }
-                            this.apply_sio_events(batch, cx);
-                        });
-                    });
-                    if closed {
-                        break;
-                    }
-                    yield_now().await;
+        let pump = Pump {
+            is_close: |event| matches!(event, SioUiEvent::Disconnected | SioUiEvent::Error(_)),
+            generation: |this: &Self| this.sio_generation,
+            apply: Box::new(Self::apply_sio_events),
+            on_end: |this, cx| {
+                if !matches!(
+                    this.sio_state,
+                    SioConnectionState::Disconnected | SioConnectionState::Error
+                ) {
+                    this.sio_closed(SioConnectionState::Disconnected);
+                    cx.notify();
                 }
-                cx.update(|cx| {
-                    let _ = this.update(cx, |this, cx| {
-                        if this.sio_generation != my_generation {
-                            return;
-                        }
-                        if !matches!(
-                            this.sio_state,
-                            SioConnectionState::Disconnected | SioConnectionState::Error
-                        ) {
-                            this.sio_closed(SioConnectionState::Disconnected);
-                            cx.notify();
-                        }
-                    });
-                });
             },
-        )
-        .detach();
+        };
+        self.pump_events(handle.event_rx, pump, cx);
     }
 
     pub(super) fn disconnect_socketio(&mut self, cx: &mut Context<Self>) {
