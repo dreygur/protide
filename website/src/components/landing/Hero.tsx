@@ -96,8 +96,8 @@ export default function Hero() {
           <Image
             src={asset("/screenshot.png")}
             alt="Screenshot of Protide, the API testing tool"
-            width={1280}
-            height={800}
+            width={1920}
+            height={1160}
             className="w-full"
             priority
           />

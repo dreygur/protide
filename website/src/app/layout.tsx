@@ -43,8 +43,8 @@ export const metadata: Metadata = {
     images: [
       {
         url: "/screenshot.png",
-        width: 1280,
-        height: 800,
+        width: 1920,
+        height: 1160,
         alt: "Protide API testing tool screenshot",
       },
     ],
