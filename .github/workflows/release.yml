@@ -166,3 +166,36 @@ jobs:
         with:
           files: dist/protide-*
           generate_release_notes: true
+
+  # The cask needs the published .dmg's checksum, so it can only follow the
+  # release. Pushes made with GITHUB_TOKEN start no other workflow, and the
+  # GitLab mirror picks the commit up with the next local push.
+  cask:
+    name: Point the cask at the release
+    needs: publish
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: main
+
+      - uses: actions/download-artifact@v8
+        with:
+          name: macos
+          path: dist
+
+      - name: Commit the new version and checksum
+        run: |
+          VERSION="${GITHUB_REF_NAME#v}"
+          [[ "$VERSION" =~ ^[0-9A-Za-z.-]+$ ]] || { echo "odd tag: $VERSION"; exit 1; }
+          SHA=$(sha256sum dist/protide-*.dmg | cut -d' ' -f1)
+          sed -i -E \
+            -e "s/^  version \".*\"/  version \"${VERSION}\"/" \
+            -e "s/^  sha256 \".*\"/  sha256 \"${SHA}\"/" \
+            Casks/protide.rb
+          git diff --quiet && exit 0
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git commit -am "Point the cask at ${VERSION}"
+          git pull --rebase
+          git push
