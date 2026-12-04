@@ -6,5 +6,10 @@
 /// provider, which is what tungstenite does. Installing fails harmlessly
 /// once a provider is set, so every connect may call this.
 pub(crate) fn install_crypto_provider() {
-    let _ = rustls::crypto::ring::default_provider().install_default();
+    if rustls::crypto::ring::default_provider()
+        .install_default()
+        .is_err()
+    {
+        tracing::trace!("rustls provider already installed");
+    }
 }

@@ -1,4 +1,4 @@
-// Mimics the Protide codegen side panel: language tabs + line-numbered code + copy button
+// Mimics the Protide codegen side panel: language tabs + code with line numbers + copy button
 import { tint } from "../../../lib/theme";
 import { Copy } from "../icons";
 import { C, NumberedLines, type Tok } from "./code";

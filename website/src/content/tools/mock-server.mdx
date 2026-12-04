@@ -12,8 +12,8 @@ routes you configure.
 ## Starting it
 
 Pick a port and press **Start**; the panel shows the base URL (for example
-`http://localhost:3001`) and a live indicator. **Stop** shuts it down. Route edits apply immediately —
-no restart.
+`http://localhost:3001`) and a live indicator. **Stop** shuts it down. Route edits apply immediately,
+with no restart.
 
 ## Routes
 
@@ -31,7 +31,7 @@ A route matches a method and a path, and returns a configured response.
 | Enabled | Disable a route without deleting it |
 | Proxy target | When set, the request is forwarded here instead of answering statically |
 
-Wildcards make id-shaped paths easy: `/api/users/*` answers `/api/users/42` and `/api/users/abc`.
+Wildcards make paths that end in an id easy: `/api/users/*` answers `/api/users/42` and `/api/users/abc`.
 
 ```
 GET    /api/users        → 200
@@ -42,14 +42,14 @@ DELETE /api/users/*      → 204
 
 ## Delays
 
-A per-route delay lets you exercise loading states and timeout handling deterministically — set
+A delay per route lets you exercise loading states and timeout handling deterministically. Set
 `delay` to 1500 ms and your spinner has something to do.
 
 ## Record / proxy mode
 
 Enable record mode with a target URL and the mock server becomes a recording proxy: it forwards
 incoming requests to the real API, returns the real response, and captures it as a new static route.
-Turn record mode off and you are serving those captured responses locally — a snapshot of production
+Turn record mode off and you are serving those captured responses locally: a snapshot of production
 behaviour with nothing hitting production.
 
 <Callout type="info">

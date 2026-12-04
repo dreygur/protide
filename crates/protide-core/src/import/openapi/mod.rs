@@ -15,7 +15,7 @@ use std::collections::HashMap;
 use indexmap::IndexMap;
 use serde_json::Value;
 
-use super::ImportResult;
+use super::{ImportError, ImportResult};
 use openapi_paths::parse_path_item;
 use openapi_security::{SecuritySchemeInfo, extract_security_schemes};
 use openapi_servers::server_environments;
@@ -53,10 +53,12 @@ fn param_in(param: &Value) -> &str {
     param.get("in").and_then(Value::as_str).unwrap_or("")
 }
 
+/// A parameter's name, empty when the spec leaves it out.
 fn param_name(param: &Value) -> &str {
     param.get("name").and_then(Value::as_str).unwrap_or("")
 }
 
+/// The strings of a JSON array, skipping anything else; empty when absent.
 fn string_list(node: Option<&Value>) -> Vec<String> {
     node.and_then(Value::as_array)
         .map(|arr| {
@@ -69,21 +71,23 @@ fn string_list(node: Option<&Value>) -> Vec<String> {
 
 /// Every $ref that points outside this document, which the importer cannot follow.
 fn collect_external_refs(node: &Value, out: &mut Vec<String>) {
+    let external = node
+        .get("$ref")
+        .and_then(Value::as_str)
+        .filter(|r| !r.starts_with('#'));
+    if let Some(reference) = external
+        && !out.iter().any(|r| r == reference)
+    {
+        out.push(reference.to_string());
+    }
     match node {
-        Value::Object(map) => {
-            if let Some(reference) = map.get("$ref").and_then(Value::as_str)
-                && !reference.starts_with('#')
-                && !out.iter().any(|r| r == reference)
-            {
-                out.push(reference.to_string());
-            }
-            map.values().for_each(|v| collect_external_refs(v, out));
-        }
+        Value::Object(map) => map.values().for_each(|v| collect_external_refs(v, out)),
         Value::Array(items) => items.iter().for_each(|v| collect_external_refs(v, out)),
         _ => {}
     }
 }
 
+/// Warn about what the importer cannot follow: external `$ref`s and webhooks.
 fn warn_unsupported(root: &Value, import: &mut Import) {
     let mut external = Vec::new();
     collect_external_refs(root, &mut external);
@@ -97,15 +101,16 @@ fn warn_unsupported(root: &Value, import: &mut Import) {
     }
 }
 
-/// Parse an OpenAPI/Swagger specification
-pub fn parse_openapi(input: &str) -> Result<ImportResult, String> {
+/// Parse an OpenAPI 3 or Swagger 2 document, JSON or YAML, into one request
+/// per operation and one environment per server.
+pub fn parse_openapi(input: &str) -> Result<ImportResult, ImportError> {
     let root: Value = if input.trim().starts_with('{') {
-        serde_json::from_str(input).map_err(|e| format!("Failed to parse OpenAPI JSON: {}", e))?
+        serde_json::from_str(input).map_err(ImportError::OpenApiJson)?
     } else {
-        serde_yaml::from_str(input).map_err(|e| format!("Failed to parse OpenAPI YAML: {}", e))?
+        serde_yaml::from_str(input).map_err(ImportError::OpenApiYaml)?
     };
     if !root.is_object() {
-        return Err("Failed to interpret OpenAPI spec: not an object".to_string());
+        return Err(ImportError::OpenApiNotObject);
     }
 
     let mut import = Import {
@@ -139,9 +144,9 @@ pub fn parse_openapi(input: &str) -> Result<ImportResult, String> {
 
     for env in &mut environments {
         for (name, value) in &import.path_vars {
-            if env.get(name).is_none() {
-                env.set(name.clone(), value.clone());
-            }
+            env.variables
+                .entry(name.clone())
+                .or_insert_with(|| value.clone());
         }
     }
     import.result.environments = environments;

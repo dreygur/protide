@@ -1,4 +1,4 @@
-//! Persists the last-used directory for each file dialog across sessions.
+//! Persists the directory last used for each file dialog across sessions.
 //! Stored as a JSON map in ~/.config/protide/last_paths.json.
 
 use std::collections::HashMap;

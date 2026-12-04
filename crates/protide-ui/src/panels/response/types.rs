@@ -1,6 +1,6 @@
 use super::*;
 
-/// Which sub-view is active inside the Body tab
+/// Which view of the Body tab is active
 #[derive(Clone, Copy, PartialEq, Eq, Default)]
 pub(crate) enum BodyViewMode {
     #[default]
@@ -151,7 +151,7 @@ pub fn format_size(bytes: usize) -> String {
     }
 }
 
-/// Truncate a long error for single-line display, on a char boundary.
+/// Truncate a long error to show on one line, on a char boundary.
 ///
 /// Naive byte slicing panics on multibyte input; the tests pin that.
 pub(crate) fn truncate_error(error: &str) -> String {

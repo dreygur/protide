@@ -39,8 +39,8 @@ Two details worth knowing:
 
 - An **unknown variable is left verbatim** (`{{typo}}` stays in the URL) rather than replaced with an
   empty string, so mistakes are visible instead of producing a silently wrong request.
-- Substituted values are **not re-scanned**. If a value captured from a response happens to contain
-  `{{…}}`-shaped text, it is passed through literally instead of being expanded again.
+- Substituted values are **not scanned again**. If a value captured from a response happens to contain
+  text shaped like `{{...}}`, it is passed through literally instead of being expanded again.
 
 ## Setting variables at runtime
 
@@ -64,10 +64,10 @@ Both are covered in [Request chaining](/docs/scripting/chaining).
 ## Switching environments
 
 The `ENV` row at the bottom of the Explorer selects the active environment; the editor opens from the
-same row. Protide remembers the active environment per workspace and re-selects it on restart.
+same row. Protide remembers the active environment per workspace and selects it again on restart.
 
 <Callout type="warning">
-Environment **values are not written to disk** in this alpha — only the name of the active
+Environment **values are not written to disk** in this alpha. Only the name of the active
 environment is remembered between sessions. Treat them as scratch space for now, and keep anything
 you need to persist in the `.http` files themselves or in your shell environment.
 </Callout>
@@ -76,4 +76,4 @@ you need to persist in the `.http` files themselves or in your shell environment
 
 Because environment values are not persisted, they are also not committed anywhere by Protide. For
 shared setups, keep placeholders like `{{token}}` in the committed `.http` files and fill the values
-per machine — or capture them at runtime with a login request and `# @set`.
+per machine, or capture them at runtime with a login request and `# @set`.

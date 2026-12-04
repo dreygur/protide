@@ -1,67 +1,29 @@
 use crate::semantic_tokens::try_request_line;
+use std::collections::HashMap;
 use tower_lsp::lsp_types::*;
 
-pub fn code_actions(content: &str, uri: &Url, range: Range) -> Vec<CodeActionOrCommand> {
-    let line_num = range.start.line as usize;
-    let line = content.lines().nth(line_num).unwrap_or("");
-    let trimmed = line.trim_start();
+const NAME: &str = "# @name";
+const DESCRIPTION: &str = "# @description";
+const SEPARATOR: &str = "###";
 
-    if try_request_line(trimmed).is_none() {
-        return vec![];
-    }
-
-    let block_start = block_start_for(content, line_num);
-    let has_name = content
-        .lines()
-        .skip(block_start)
-        .take(line_num - block_start)
-        .any(|l| l.trim_start().starts_with("# @name"));
-    let has_desc = content
-        .lines()
-        .skip(block_start)
-        .take(line_num - block_start)
-        .any(|l| l.trim_start().starts_with("# @description"));
-
-    let mut actions = Vec::new();
-
-    if !has_name {
-        let method = trimmed
-            .split_whitespace()
-            .next()
-            .unwrap_or("request")
-            .to_lowercase();
-        let insert_line = line_num as u32;
-        actions.push(make_insert_action(
-            uri,
-            insert_line,
-            format!("# @name {method}\n"),
-            "Add @name annotation",
-        ));
-    }
-
-    if !has_desc {
-        let insert_line = line_num as u32;
-        actions.push(make_insert_action(
-            uri,
-            insert_line,
-            "# @description \n".to_string(),
-            "Add @description annotation",
-        ));
-    }
-
-    actions
-}
-
-/// Returns the line index where the current request block starts (after `###` or file start).
+/// The line index where the current request block starts: after the last
+/// `###` above the request line, else the start of the file.
 fn block_start_for(content: &str, request_line: usize) -> usize {
     content
         .lines()
         .enumerate()
         .take(request_line)
-        .filter(|(_, l)| l.trim_start().starts_with("###"))
+        .filter(|(_, l)| l.trim_start().starts_with(SEPARATOR))
         .map(|(i, _)| i + 1)
         .last()
         .unwrap_or(0)
+}
+
+/// Whether `line` is the `keyword` annotation; `# @name` is not `# @namespace`.
+fn is_annotation(line: &str, keyword: &str) -> bool {
+    line.trim_start()
+        .strip_prefix(keyword)
+        .is_some_and(|rest| rest.is_empty() || rest.starts_with(char::is_whitespace))
 }
 
 fn make_insert_action(uri: &Url, line: u32, text: String, title: &str) -> CodeActionOrCommand {
@@ -72,7 +34,7 @@ fn make_insert_action(uri: &Url, line: u32, text: String, title: &str) -> CodeAc
         },
         new_text: text,
     };
-    let mut changes = std::collections::HashMap::new();
+    let mut changes = HashMap::new();
     changes.insert(uri.clone(), vec![edit]);
     CodeActionOrCommand::CodeAction(CodeAction {
         title: title.to_string(),
@@ -83,6 +45,45 @@ fn make_insert_action(uri: &Url, line: u32, text: String, title: &str) -> CodeAc
         }),
         ..Default::default()
     })
+}
+
+/// On a request line, offers to add the `@name` and `@description`
+/// annotations its block lacks.
+pub(crate) fn code_actions(content: &str, uri: &Url, range: Range) -> Vec<CodeActionOrCommand> {
+    let line_num = range.start.line as usize;
+    let line = content.lines().nth(line_num).unwrap_or("");
+    let trimmed = line.trim_start();
+    if try_request_line(trimmed).is_none() {
+        return vec![];
+    }
+
+    let block_start = block_start_for(content, line_num);
+    let has = |keyword: &str| {
+        content
+            .lines()
+            .skip(block_start)
+            .take(line_num - block_start)
+            .any(|l| is_annotation(l, keyword))
+    };
+    let insert_line = line_num as u32;
+    let mut actions = Vec::new();
+    if !has(NAME) {
+        // `try_request_line` matched, so the line has a first word.
+        let method = trimmed.split_whitespace().next().unwrap_or_default();
+        let text = format!("{NAME} {}\n", method.to_lowercase());
+        actions.push(make_insert_action(
+            uri,
+            insert_line,
+            text,
+            "Add @name annotation",
+        ));
+    }
+    if !has(DESCRIPTION) {
+        let text = format!("{DESCRIPTION} \n");
+        let title = "Add @description annotation";
+        actions.push(make_insert_action(uri, insert_line, text, title));
+    }
+    actions
 }
 
 #[cfg(test)]

@@ -6,7 +6,7 @@ description: Let Claude and other MCP clients send requests through Protide's ex
 # MCP server
 
 `protide-mcp` is a Model Context Protocol server: JSON-RPC 2.0 over stdio, one message per line. It
-exposes a single tool, `send_request`, backed by the same execution engine as the app — so scripts,
+exposes a single tool, `send_request`, backed by the same execution engine as the app, so scripts,
 assertions, and variable substitution behave identically.
 
 ## Install
@@ -59,9 +59,9 @@ environment required.
 | `post_script` | string | JavaScript run after the response |
 | `tests` | string | `expect()` assertions |
 
-Scripts get the same globals as in the app — see [Scripting](/docs/scripting/overview).
+Scripts get the same globals as in the app; see [Scripting](/docs/scripting/overview).
 
-Requests execute with a 30-second timeout and TLS verification enabled.
+Requests execute with a 30 second timeout and TLS verification enabled.
 
 ## Example exchange
 
@@ -83,7 +83,7 @@ Requests execute with a 30-second timeout and TLS verification enabled.
 }}
 ```
 
-The result is a text content block containing the full execution result as pretty-printed JSON:
+The result is a text content block containing the full execution result as pretty printed JSON:
 status, headers, body, timing, size, console output, assertion results, and any environment changes
 the scripts made.
 
@@ -93,7 +93,7 @@ the scripts made.
 - Notifications (messages without an `id`) get no response.
 - **Batch requests are rejected** with `-32600`.
 - Lines over 10 MB are rejected rather than buffered.
-- Tool-level failures come back as a normal result with `isError: true`, not as a JSON-RPC error.
+- Tool level failures come back as a normal result with `isError: true`, not as a JSON-RPC error.
 
 <Callout type="warning">
 An MCP client driving this tool can reach anything your machine can reach, including internal hosts,

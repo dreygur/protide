@@ -1,19 +1,15 @@
 use super::*;
 use crate::components::ui_kit::{ButtonKind, button};
 use crate::theme::text;
-use gpui::{Context, FontWeight, IntoElement, ParentElement, Styled, div, px};
+use gpui::{Context, FontWeight, IntoElement, ParentElement, Styled, Window, div, px};
 
 impl ExplorerPanel {
     /// "Create New Environment": the name field, Create and Cancel.
-    pub(super) fn render_new_env_form(&mut self, cx: &mut Context<Self>) -> impl IntoElement {
-        let new_env_name = self.new_env_name.clone();
-        let is_editing_new_env = self.active_edit == Some(EnvEditTarget::NewEnvName);
-        let selection = if is_editing_new_env {
-            self.edit_selection.clone()
-        } else {
-            0..0
-        };
-
+    pub(super) fn render_new_env_form(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
         div()
             .w_full()
             .p(px(12.0))
@@ -35,11 +31,8 @@ impl ExplorerPanel {
                     .child(self.render_text_input(
                         "new-env-name",
                         EnvEditTarget::NewEnvName,
-                        &new_env_name,
-                        "Environment name",
-                        is_editing_new_env,
-                        selection,
                         None,
+                        window,
                         cx,
                     ))
                     .child(

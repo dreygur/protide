@@ -2,7 +2,7 @@
 
 /// Clamps `idx` to the nearest valid UTF-8 char boundary at or before `idx`.
 /// Backstop for byte offsets that may not align to a char boundary (e.g. derived
-/// from a coordinate space that no longer matches the current text). Stable-Rust
+/// from a coordinate space that no longer matches the current text). Stable Rust
 /// equivalent of the unstable `str::floor_char_boundary`.
 pub(crate) fn floor_char_boundary(text: &str, idx: usize) -> usize {
     let mut i = idx.min(text.len());
@@ -16,12 +16,10 @@ pub(crate) fn floor_char_boundary(text: &str, idx: usize) -> usize {
 mod tests {
     use super::*;
 
-    /// "日本語" - three 3-byte chars, boundaries at 0/3/6/9.
+    /// "日本語": three chars of 3 bytes each, boundaries at 0/3/6/9.
     const CJK: &str = "日本語";
-    /// One combining mark, one emoji, one ASCII - boundaries at 0/1/3/7/8.
+    /// One combining mark, one emoji, one ASCII: boundaries at 0/1/3/7/8.
     const MIXED: &str = "e\u{0301}🎉x";
-
-    // ── floor_char_boundary ──────────────────────────────────────────────────
 
     #[test]
     fn floor_snaps_back_to_the_start_of_the_character_it_lands_in() {

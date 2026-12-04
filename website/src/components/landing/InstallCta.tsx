@@ -18,7 +18,7 @@ export default function InstallCta() {
           Ready to ditch Postman?
         </h2>
         <p className="mx-auto mb-10 max-w-xl text-lg leading-relaxed text-[var(--color-text-secondary)]">
-          Native performance. File-based collections. No account required. Free and open source
+          Native performance. Collections as files. No account required. Free and open source
           forever.
         </p>
 

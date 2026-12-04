@@ -1,6 +1,6 @@
 [package]
 name = "protide-core"
-description = "Business logic for Protide - HTTP, WS, gRPC, scripting, workspace"
+description = "Business logic for Protide: HTTP, WS, gRPC, scripting, workspace"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
@@ -24,7 +24,7 @@ base64 = { workspace = true }
 jsonpath-rust = { workspace = true }
 
 thiserror = { workspace = true }
-log = { workspace = true }
+tracing = { workspace = true }
 
 uuid = { workspace = true }
 chrono = { workspace = true }
@@ -71,6 +71,8 @@ default = []
 p2p-sync = ["dep:libp2p", "dep:argon2"]
 pake-auth = ["dep:spake2", "dep:rand", "dep:zeroize"]
 full-sync = ["p2p-sync", "pake-auth"]
+# Exposes the loopback mock servers to other crates' tests
+test-support = []
 
 [lints]
 workspace = true

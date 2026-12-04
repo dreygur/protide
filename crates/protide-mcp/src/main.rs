@@ -197,14 +197,14 @@ fn call_tool(id: Value, params: &Value) -> Response {
     let result =
         std::thread::spawn(move || protide_core::execution::execute(req, &Default::default()))
             .join()
-            .unwrap_or_else(|_| Err("Execution thread panicked".into()));
+            .unwrap_or(Err(protide_core::execution::ExecutionError::Panicked));
 
     match result {
         Ok(r) => {
             let body = serde_json::to_string_pretty(&r).unwrap_or_else(|e| e.to_string());
             Response::ok(id, json!({"content": [{"type": "text", "text": body}]}))
         }
-        Err(e) => Response::tool_error(id, e),
+        Err(e) => Response::tool_error(id, e.to_string()),
     }
 }
 

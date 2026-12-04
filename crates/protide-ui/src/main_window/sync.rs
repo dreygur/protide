@@ -198,7 +198,7 @@ impl MainWindow {
                 }
                 SyncEvent::HandshakeFailed { reason } => {
                     self.handshake_started = None;
-                    self.presence.connection_status = ConnectionStatus::Error(reason.clone());
+                    self.presence.connection_status = ConnectionStatus::Error(reason.to_string());
                     self.presence.handshake_tick = false;
                     self.console_panel.update(cx, |panel, cx| {
                         panel.log(

@@ -30,7 +30,7 @@ export default function CodeGen() {
           <div data-animate style={animDelay(150)}>
             <SectionHeader
               title="Export to any language"
-              subtitle="Convert any request to ready-to-paste code with one click."
+              subtitle="Convert any request to code ready to paste, with one click."
               align="left"
               label="Code Generation"
             />
@@ -52,8 +52,8 @@ export default function CodeGen() {
             </div>
 
             <p className="mb-6 text-sm leading-relaxed text-[var(--color-text-secondary)]">
-              Every request in your collection can be exported as production-ready client code.
-              Environment variables are resolved before export - no placeholders in the output.
+              Every request in your collection can be exported as client code ready for production.
+              Environment variables are resolved before export, so no placeholders reach the output.
             </p>
 
             <div

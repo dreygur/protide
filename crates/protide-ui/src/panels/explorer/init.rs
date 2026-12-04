@@ -34,25 +34,15 @@ impl ExplorerPanel {
             env_state: EnvironmentState::new(),
             env_dropdown_open: false,
             active_edit: None,
-            edit_selection: 0..0,
-            edit_focus: cx.focus_handle(),
             new_env_name: String::new(),
             show_new_env_input: false,
-            edit_undo_stack: std::collections::VecDeque::new(),
-            edit_redo_stack: std::collections::VecDeque::new(),
-            edit_is_selecting: false,
-            edit_input_origins: std::collections::HashMap::new(),
-            edit_scroll_offsets: std::collections::HashMap::new(),
-            edit_input_widths: std::collections::HashMap::new(),
-            _edit_blur_sub: None,
+            cell_inputs: std::collections::HashMap::new(),
+            rename_input: None,
+            input_subs: Vec::new(),
             selected_item: None,
             selected_request: None,
             context_menu: None,
             renaming_item: None,
-            rename_text: String::new(),
-            rename_selection: 0..0,
-            rename_is_selecting: false,
-            rename_input_origin: 0.0,
             env_col_key_w: 90.0,
             env_col_drag: None,
             env_row_drag: None,
@@ -83,7 +73,6 @@ impl ExplorerPanel {
     ) {
         self.apply_expanded(&entry.expanded_folders);
 
-        // Re-select active environment
         if let Some(ref env_name) = entry.active_env
             && let Some(idx) = self
                 .env_state
@@ -94,7 +83,6 @@ impl ExplorerPanel {
             self.env_state.set_active(Some(idx));
         }
 
-        // Re-open the last active file
         if let Some(ref file) = entry.active_file
             && file.exists()
         {

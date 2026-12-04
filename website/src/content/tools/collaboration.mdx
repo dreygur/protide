@@ -1,17 +1,17 @@
 ---
 title: Collaboration
-description: Local-first CRDT sync over libp2p with PAKE pairing, plus bring-your-own-backend file sync.
+description: Local first CRDT sync over libp2p with PAKE pairing, plus file sync through a backend you bring.
 ---
 
 # Collaboration
 
-Protide's sync is local-first: there is no Protide server, no account, and no telemetry. Peers find
+Protide's sync is local first: there is no Protide server, no account, and no telemetry. Peers find
 each other on your network and exchange changes directly, or through a folder you already sync
 yourself.
 
 ## How state converges
 
-Shared state is modelled as CRDTs — last-writer-wins registers stamped with a logical clock and a
+Shared state is modelled as CRDTs: last writer wins registers stamped with a logical clock and a
 node id. Concurrent edits converge to the same result on every peer without a merge dialog: for a
 given field, the highest timestamp wins, with the node id breaking ties deterministically.
 
@@ -24,17 +24,17 @@ Every session generates a pairing code in the shape `adjective-noun-NNN`, for ex
 `brave-falcon-042`. Share it with a teammate; they paste it into **Join peer** and the two instances
 pair.
 
-The code is the input to a **PAKE** (password-authenticated key exchange), so the channel is
+The code is the input to a **PAKE** (password authenticated key exchange), so the channel is
 encrypted from first contact and the code itself never travels over the wire in plaintext. The
-gossip topic derived from the code is a one-way hash, so observers on the mesh cannot recover the
+gossip topic derived from the code is a one way hash, so observers on the mesh cannot recover the
 code from the topic name either.
 
 <Callout type="warning">
-Pairing codes are short and human-shareable, which is what makes them convenient — treat one like a
+Pairing codes are short and easy for people to share, which is what makes them convenient. Treat one like a
 password for the session and share it over a channel you trust.
 </Callout>
 
-## Peer-to-peer transport
+## Peer to peer transport
 
 - **[libp2p](https://libp2p.io/)** carries the messages.
 - **mDNS** discovers peers on the local network automatically.
@@ -46,7 +46,7 @@ The presence panel lists connected peers with their names, which default to your
 
 ## Bring your own backend (file sync)
 
-When peers are not on the same network, Protide can sync through a folder you already replicate —
+When peers are not on the same network, Protide can sync through a folder you already replicate:
 Dropbox, Google Drive, iCloud, a Git repository, a network share. It creates a `.protide/` directory
 inside the folder and writes individual `.crdt` files there, watching for changes written by other
 peers.
@@ -64,12 +64,12 @@ peers.
   </FileTree.Folder>
 </FileTree>
 
-Because updates are per-file CRDT documents rather than a single shared blob, two people editing
+Because updates are CRDT documents per file rather than a single shared blob, two people editing
 different requests do not produce a conflicted copy.
 
 ## What sync is not
 
-- It does not replace Git for the `.http` files themselves — commit those as usual.
+- It does not replace Git for the `.http` files themselves; commit those as usual.
 - It does not require the internet on a LAN, and does not phone home when off it.
 - Environment **values** are not persisted or synced in this alpha; see
   [Environments](/docs/workspace/environments).

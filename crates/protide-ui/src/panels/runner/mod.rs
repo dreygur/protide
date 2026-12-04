@@ -1,6 +1,6 @@
 use crate::components::selection::{Scroller, SelectionHost, TextSelection};
 use gpui::{Context, ScrollHandle};
-use protide_core::collection_runner::{RunConfig, RunProgress, RunSettings};
+use protide_core::collection_runner::{RunConfig, RunError, RunProgress, RunSettings};
 use protide_core::execution::{CancelToken, ExecutionResult};
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -50,10 +50,10 @@ impl SelectionHost for RunnerPanel {
 
 /// A row's status for a finished request: failed when it errored or any of
 /// its tests failed.
-fn finished_status(result: Result<ExecutionResult, String>) -> RowStatus {
+fn finished_status(result: Result<ExecutionResult, RunError>) -> RowStatus {
     let res = match result {
         Ok(res) => res,
-        Err(e) => return RowStatus::Failed(e),
+        Err(e) => return RowStatus::Failed(e.to_string()),
     };
     let failed = res.test_results.iter().filter(|t| !t.passed).count();
     if failed == 0 {
@@ -226,7 +226,7 @@ mod tests {
             assert_eq!(
                 p.done(),
                 3,
-                "in-flight and queued rows must not be counted as results"
+                "running and queued rows must not be counted as results"
             );
         });
     }

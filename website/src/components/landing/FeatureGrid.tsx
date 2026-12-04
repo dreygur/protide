@@ -10,20 +10,20 @@ const FEATURES: {
 }[] = [
   {
     Icon: Globe,
-    title: "Multi-Protocol",
-    desc: "HTTP, GraphQL, WebSocket, gRPC, tRPC, and Socket.IO - all from one tool with a unified .http file format.",
+    title: "Multi Protocol",
+    desc: "HTTP, GraphQL, WebSocket, gRPC, tRPC, and Socket.IO, all from one tool with a unified .http file format.",
     color: "var(--color-method-get)",
   },
   {
     Icon: FolderOpen,
-    title: "File-Based Collections",
+    title: "Collections as Files",
     desc: "No proprietary formats. Folders are collections, .http files are requests. Commit, diff, and review with Git.",
     color: "var(--color-method-post)",
   },
   {
     Icon: Terminal,
     title: "JS Scripting & Testing",
-    desc: "Pre/post-request scripts, test assertions with expect(), and request chaining via JSONPath extraction.",
+    desc: "Scripts before and after each request, test assertions with expect(), and request chaining via JSONPath extraction.",
     color: "var(--color-method-put)",
   },
   {
@@ -34,14 +34,14 @@ const FEATURES: {
   },
   {
     Icon: Network,
-    title: "Local-First Collab",
-    desc: "P2P sync via mDNS auto-discovery. No accounts, no server. Devices on your LAN find each other automatically.",
+    title: "Local First Collab",
+    desc: "P2P sync via mDNS discovery. No accounts, no server. Devices on your LAN find each other automatically.",
     color: "var(--color-proto-ws)",
   },
   {
     Icon: Bot,
     title: "AI Integration",
-    desc: "Built-in MCP server lets Claude and other AI assistants drive requests directly. LSP for .http files in any editor.",
+    desc: "A built in MCP server lets Claude and other AI assistants drive requests directly. LSP for .http files in any editor.",
     color: "var(--color-proto-grpc)",
   },
 ];

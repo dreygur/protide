@@ -1,8 +1,7 @@
-//! Interaction tests that drive real render()-registered on_click/dropdown
-//! wiring via GPUI's in-process input simulation (`simulate_click`), not just
-//! direct state mutation. This is the pattern GPUI's own maintainers (Zed)
-//! use for their own component tests - see `debug_selector`/`debug_bounds`
-//! in the vendored `gpui` crate. It requires no OS input injection and no
+//! Interaction tests that drive the click and dropdown handlers `render()`
+//! registers through GPUI's input simulation (`simulate_click`), not only
+//! direct state changes. Zed tests its own components this way; see
+//! `debug_selector` and `debug_bounds` in the vendored `gpui` crate. It requires no OS input injection and no
 //! display server, unlike the xdotool/ydotool approach that doesn't work in
 //! this sandbox.
 
@@ -123,16 +122,16 @@ mod tests {
                 !p.grpc_service_picker_open,
                 "selecting a service should close its picker"
             );
-            // select_grpc_service auto-picks the first method under the new service's prefix.
+            // select_grpc_service picks the first method under the new service's prefix.
             assert_eq!(
                 p.grpc_method.as_ref().map(|m| m.full_name.as_str()),
                 Some("employee.EmployeeService/GetEmployee"),
             );
         });
 
-        // Switch back to greeter.Greeter (directly - only the picker click
-        // wiring is under test here, not this particular transition) and
-        // exercise the method picker.
+        // Switch back to greeter.Greeter directly, since only the picker click
+        // wiring is under test here, not this transition, then exercise the
+        // method picker.
         panel.update(cx, |p, cx| {
             p.select_grpc_service("greeter.Greeter".to_string(), cx)
         });
@@ -520,9 +519,9 @@ mod mode_and_tab_tests {
     }
 
     // FIXED: `restore_from_draft` copied `draft.active_tab` verbatim. A session
-    // file whose tab index does not exist in the restored protocol - hand
-    // edited, truncated mid-write, or written by a build with a different tab
-    // set - left `active_tab` past the end of the tab bar, and
+    // file whose tab index does not exist in the restored protocol (edited by
+    // hand, truncated while being written, or written by a build with a
+    // different tab set) left `active_tab` past the end of the tab bar, and
     // `render_tab_content` fell through to a blank `div()`: an empty request
     // editor with no tab highlighted and no indication why.
     #[gpui::test]
@@ -578,7 +577,7 @@ mod mode_and_tab_tests {
         let (p, cx) = panel(cx);
         let draft = RequestDraft {
             protocol: "http".to_string(),
-            // Multi-byte: a byte-based caret would land past the character count.
+            // Multibyte text: a caret counted in bytes would land past the character count.
             url: "https://x.test/日本語?q=🎉".to_string(),
             method: "POST".to_string(),
             ..Default::default()
@@ -648,7 +647,7 @@ mod mode_and_tab_tests {
     }
 
     /// REGRESSION: the hand rolled inputs only honoured ctrl, so on macOS
-    /// cmd-a selected nothing and typing "50" over "20" gave "2050".
+    /// Cmd+A selected nothing and typing "50" over "20" gave "2050".
     #[gpui::test]
     async fn select_all_with_the_platform_modifier_then_typing_replaces_a_param_value(
         cx: &mut TestAppContext,
@@ -698,12 +697,12 @@ mod url_double_click_tests {
 
     type TestPanel = RequestPanel;
 
-    /// Double-click the URL bar at `char_index` and return the resulting
-    /// selection, driving the real `render()`-registered `on_mouse_down` rather
+    /// Double click the URL bar at `char_index` and return the resulting
+    /// selection, driving the `on_mouse_down` that `render()` registers rather
     /// than calling `find_word_start` / `find_word_end` directly.
     ///
-    /// `cx.simulate_click` hardcodes `click_count: 1`, so the double-click goes
-    /// in as a raw `MouseDownEvent` - that count is exactly what
+    /// `cx.simulate_click` hardcodes `click_count: 1`, so the double click goes
+    /// in as a raw `MouseDownEvent`; that count is exactly what
     /// `handle_url_mouse_down` branches on.
     async fn double_click_at(
         cx: &mut TestAppContext,
@@ -721,8 +720,8 @@ mod url_double_click_tests {
             .debug_bounds("url-input")
             .expect("url-input should be rendered in the URL bar");
         // `url_input_left` is captured during render by the canvas child, and
-        // `index_for_x` divides by a fixed cell width - so aim at the middle
-        // of the target character's cell.
+        // `index_for_x` divides by a fixed cell width, so aim at the middle of
+        // the target character's cell.
         let left = panel.read_with(cx, |p, _| p.url_input_left);
         let x = left + char_index as f32 * URL_CHAR_WIDTH + URL_CHAR_WIDTH / 2.0;
 
@@ -751,15 +750,15 @@ mod url_double_click_tests {
 
     #[gpui::test]
     async fn a_double_click_on_a_separator_selects_the_separator_run(cx: &mut TestAppContext) {
-        // The behaviour the word_select fix chose, asserted end-to-end through
-        // real mouse wiring: "://" rather than the old "https://api".
+        // The behaviour the word_select fix chose, asserted from end to end
+        // through real mouse wiring: "://" rather than the old "https://api".
         assert_eq!(double_click_at(cx, URL, 5).await, 5..8, "expected \"://\"");
     }
 
     /// REGRESSION: click mapping subtracted only `url_input_left`, ignoring the
     /// horizontal scroll `render_url_text` had actually painted with. Once a URL
     /// was long enough to scroll, every click landed `url_scroll_offset /
-    /// URL_CHAR_WIDTH` characters early - on a 264-char URL scrolled to the end,
+    /// URL_CHAR_WIDTH` characters early: on a 264 character URL scrolled to the end,
     /// clicking the leftmost visible character gave index 0 instead of ~91.
     ///
     /// FIXED: the painted scroll is recorded as `url_render_scroll` and added

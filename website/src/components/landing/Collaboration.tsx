@@ -11,20 +11,20 @@ const ITEMS: {
 }[] = [
   {
     Icon: Copy,
-    title: "Code-based pairing",
+    title: "Pairing by code",
     desc: "Every session gets a unique code. Share it with a teammate and connect in seconds.",
     color: "var(--color-accent)",
   },
   {
     Icon: EyeOff,
     title: "PAKE secure pairing",
-    desc: "Password-authenticated key exchange - encrypted from first contact, no certificates needed.",
+    desc: "Password authenticated key exchange: encrypted from first contact, no certificates needed.",
     color: "var(--color-proto-grpc)",
   },
   {
     Icon: Replace,
-    title: "CRDT-based sync",
-    desc: "Last-writer-wins registers with logical clocks. Changes always converge, no merge conflicts.",
+    title: "CRDT sync",
+    desc: "Last writer wins registers with logical clocks. Changes always converge, no merge conflicts.",
     color: "var(--color-method-put)",
   },
   {
@@ -49,7 +49,7 @@ export default function Collaboration() {
               title="Team sync without a server"
               subtitle="Share a pairing code, connect instantly. No accounts, no cloud, no internet required."
               align="left"
-              label="Local-First Collaboration"
+              label="Local First Collaboration"
             />
 
             <div className="mb-8 flex flex-col gap-4">

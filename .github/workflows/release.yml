@@ -70,7 +70,7 @@ jobs:
             --name protide \
             --version "$PKG_VER" \
             --architecture amd64 \
-            --description "Native API testing tool — HTTP, GraphQL, WebSocket, gRPC and more" \
+            --description "Native API testing tool for HTTP, GraphQL, WebSocket, gRPC and more" \
             --url "https://github.com/dreygur/protide" \
             --maintainer "dreygur" \
             --package "protide-${VERSION}-amd64.deb" \
@@ -84,7 +84,7 @@ jobs:
             --name protide \
             --version "$PKG_VER" \
             --architecture x86_64 \
-            --description "Native API testing tool — HTTP, GraphQL, WebSocket, gRPC and more" \
+            --description "Native API testing tool for HTTP, GraphQL, WebSocket, gRPC and more" \
             --url "https://github.com/dreygur/protide" \
             --package "protide-${VERSION}-x86_64.rpm" \
             target/release/protide=/usr/bin/protide \
@@ -127,17 +127,17 @@ jobs:
           VERSION="${{ startsWith(github.ref, 'refs/tags/') && github.ref_name || 'dev' }}"
 
           # Same bundler as `make bundle-mac`, so the released .app matches a local
-          # one (icns sizes, bundle id, ad-hoc signature - arm64 won't launch unsigned)
+          # one (icns sizes, bundle id, ad hoc signature: arm64 won't launch unsigned)
           PROTIDE_VERSION="${VERSION#v}" packaging/macos/bundle.sh "$PWD/Protide.app"
 
-          # Staging folder with symlink to /Applications for drag-install UX.
+          # Staging folder with a symlink to /Applications, so the user installs by dragging.
           # ditto, not cp: it preserves the code signature.
           DMG_STAGE="dmg-stage"
           mkdir -p "$DMG_STAGE"
           ditto Protide.app "$DMG_STAGE/Protide.app"
           ln -s /Applications "$DMG_STAGE/Applications"
 
-          # macos-latest runners are Apple Silicon, so this is an arm64-only build
+          # macos-latest runners are Apple Silicon, so this build is arm64 only
           hdiutil create \
             -volname "Protide ${VERSION}" \
             -srcfolder "$DMG_STAGE" \

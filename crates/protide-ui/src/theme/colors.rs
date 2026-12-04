@@ -1,6 +1,7 @@
 use gpui::{Hsla, hsla, rgb, rgba};
 
-/// Color palette for the application
+/// Every colour the UI draws, one field per role, so the light and dark
+/// palettes can never disagree on which roles exist.
 #[derive(Clone)]
 pub struct Colors {
     // Backgrounds

@@ -1,13 +1,13 @@
-use log::{debug, warn};
 use notify::{Event, EventKind, RecommendedWatcher, RecursiveMode, Watcher};
 use std::cell::Cell;
-use std::collections::HashSet;
 use std::fs;
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{self, Receiver};
+use tracing::{debug, warn};
 use uuid::Uuid;
 
+use super::error::SyncError;
 use super::folder_io::{read_regular, write_new};
 use super::seal::{MAX_SEALED_LEN, open_entry, seal_entry};
 use super::types::{CrdtEntry, GroupSecret};
@@ -17,22 +17,87 @@ use super::types::{CrdtEntry, GroupSecret};
 /// reverse.
 const FOLDER_AAD: &str = "protide file sync v1";
 
+/// Folder Protide owns inside the shared directory.
+const PROTIDE_DIR: &str = ".protide";
+
+/// Folder of entry files inside `PROTIDE_DIR`.
+const ENTRIES_DIR: &str = "entries";
+
+/// Extension of a sealed entry file, named by its entry id.
+const ENTRY_EXT: &str = "crdt";
+
+/// Extension of a file still being written, renamed to `ENTRY_EXT` once
+/// whole so no peer reads half an entry.
+const TMP_EXT: &str = "tmp";
+
 /// Associated data of the file of entry `id`: the folder context bound to
 /// the id, so a sealed entry never opens under another file name.
 fn folder_aad(id: &Uuid) -> String {
     format!("{FOLDER_AAD}|{id}")
 }
 
-/// BYOB file sync - watches a `.protide/` folder and synchronizes individual `.crdt` files.
+/// The extension of `path`, when it is valid UTF 8.
+fn extension(path: &Path) -> Option<&str> {
+    path.extension().and_then(|e| e.to_str())
+}
+
+/// The entry id an entry file is named by. Temp files and foreign files
+/// name none.
+fn path_to_uuid(path: &Path) -> Option<Uuid> {
+    if extension(path) == Some(TMP_EXT) {
+        return None;
+    }
+    Uuid::parse_str(path.file_stem()?.to_str()?).ok()
+}
+
+/// Whether the watcher event is a created or changed entry file. A delete
+/// reaches peers as a tombstone file, so removals never matter.
+fn is_entry_change(event: &Event) -> bool {
+    matches!(event.kind, EventKind::Create(_) | EventKind::Modify(_))
+        && (event.paths.iter()).any(|p| matches!(extension(p), Some(ENTRY_EXT | TMP_EXT)))
+}
+
+/// The entry in the file at `path`, opened under the key of `secret`
+/// for the id its name carries. A file that does not open, or holds
+/// another entry, is skipped unread: it was sealed by another group,
+/// altered, renamed, or written in the clear by an older version.
+fn open_file(path: &Path, secret: Option<&GroupSecret>) -> Option<CrdtEntry> {
+    let id = path_to_uuid(path)?;
+    let data = read_regular(path)?;
+    let entry = secret
+        .and_then(|s| open_entry(s, &folder_aad(&id), &data))
+        .filter(|entry| entry.id == id);
+    if entry.is_none() {
+        debug!("[FileSync] Skipped a sync file that did not open");
+    }
+    entry
+}
+
+/// Ids of every entry file in `entries`. An unreadable folder holds none
+/// as far as sync can tell, so it is logged and read as empty.
+fn scan_existing(entries: &Path) -> Vec<Uuid> {
+    match fs::read_dir(entries) {
+        Ok(dir) => dir
+            .flatten()
+            .filter_map(|e| path_to_uuid(&e.path()))
+            .collect(),
+        Err(e) => {
+            warn!("[FileSync] Cannot list {}: {}", entries.display(), e);
+            Vec::new()
+        }
+    }
+}
+
+/// Folder sync for BYOB backends: one sealed file per CRDT entry in a
+/// shared `.protide/entries` folder.
 ///
-/// Each CRDT entry is stored as a separate file keyed by UUID, sealed under
-/// the key of the sync group, so anyone else with access to the shared
-/// folder can neither read nor inject entries. One file per request
-/// eliminates merge conflicts at the file level. Dropbox/Google Drive/OneDrive
-/// handle the transport.
+/// Each file is sealed under the key of the sync group, so anyone else
+/// with access to the shared folder can neither read nor inject entries.
+/// One file per entry leaves the sync service (Dropbox, Google Drive,
+/// OneDrive) no file level conflict to resolve.
 pub struct FileSync {
-    /// Root of the .protide sync folder
-    root: PathBuf,
+    /// The entries folder inside the shared directory
+    entries: PathBuf,
     /// Entry files the watcher saw created or changed, opened on poll under
     /// the group key current at that time
     watch_rx: Receiver<PathBuf>,
@@ -43,54 +108,70 @@ pub struct FileSync {
 }
 
 impl FileSync {
-    /// Open or create a .protide sync folder at the given path.
-    ///
-    /// The `root` should be an existing directory that is synced by
-    /// Dropbox, Google Drive, OneDrive, or a git repository.
-    pub fn open(root: &Path) -> Result<Self, String> {
-        let protide_dir = root.join(".protide");
-        let entries_dir = protide_dir.join("entries");
-        fs::create_dir_all(&entries_dir)
-            .map_err(|e| format!("Failed to create .protide directory: {}", e))?;
+    /// Open the sync folder inside `root`, creating it when missing, and
+    /// start watching it. `root` is a directory a sync service shares,
+    /// such as a Dropbox, Google Drive or OneDrive folder or a git checkout.
+    pub fn open(root: &Path) -> Result<Self, SyncError> {
+        let entries = root.join(PROTIDE_DIR).join(ENTRIES_DIR);
+        fs::create_dir_all(&entries).map_err(|source| SyncError::CreateFolder {
+            path: entries.clone(),
+            source,
+        })?;
+        let watch_err = |source| SyncError::WatchFolder {
+            path: entries.clone(),
+            source,
+        };
 
         let (watch_tx, watch_rx) = mpsc::channel::<PathBuf>();
-
-        // A delete reaches peers as a tombstone file, so only created and
-        // changed files matter.
         let mut watcher =
             notify::recommended_watcher(move |result: Result<Event, notify::Error>| {
-                if let Ok(event) = result
-                    && Self::is_crdt_event(&event)
-                    && matches!(event.kind, EventKind::Create(_) | EventKind::Modify(_))
-                {
-                    for path in event.paths {
-                        // Fails only once FileSync, the receiver, is gone.
-                        let _ = watch_tx.send(path);
+                let event = match result {
+                    Ok(event) => event,
+                    Err(e) => {
+                        warn!("[FileSync] Watcher error: {}", e);
+                        return;
                     }
+                };
+                if !is_entry_change(&event) {
+                    return;
+                }
+                for path in event.paths {
+                    // Fails only once FileSync, the receiver, is gone.
+                    let _ = watch_tx.send(path);
                 }
             })
-            .map_err(|e| format!("Failed to create file watcher: {}", e))?;
-
+            .map_err(watch_err)?;
         watcher
-            .watch(&entries_dir, RecursiveMode::NonRecursive)
-            .map_err(|e| format!("Failed to watch entries directory: {}", e))?;
+            .watch(&entries, RecursiveMode::NonRecursive)
+            .map_err(watch_err)?;
 
         Ok(Self {
-            root: protide_dir,
+            entries,
             watch_rx,
             _watcher: watcher,
             warned_no_group: Cell::new(false),
         })
     }
 
-    /// Write a CRDT entry to disk as an individual `.crdt` file, sealed
-    /// under the key of `secret`. A node without a group has no key and
-    /// writes nothing; the first such write logs why.
+    /// Path of the file of entry `id`.
+    fn entry_path(&self, id: &Uuid) -> PathBuf {
+        self.entries.join(format!("{id}.{ENTRY_EXT}"))
+    }
+
+    /// A temp file name nobody can predict, so none can be planted for it.
+    fn entry_path_tmp(&self, id: &Uuid) -> PathBuf {
+        let nonce = Uuid::new_v4().simple();
+        self.entries.join(format!("{id}.{nonce}.{TMP_EXT}"))
+    }
+
+    /// Write `entry` to its own file, sealed under the key of `secret`.
+    /// A node without a group has no key and writes nothing; the first
+    /// such write logs why.
     pub fn write_entry(
         &self,
         secret: Option<&GroupSecret>,
         entry: &CrdtEntry,
-    ) -> Result<(), String> {
+    ) -> Result<(), SyncError> {
         let Some(secret) = secret else {
             if !self.warned_no_group.replace(true) {
                 warn!(
@@ -100,34 +181,39 @@ impl FileSync {
             }
             return Ok(());
         };
-        let aad = folder_aad(&entry.id);
-        let data = seal_entry(secret, &aad, entry).ok_or("Failed to seal entry")?;
+        let id = entry.id;
+        let data =
+            seal_entry(secret, &folder_aad(&id), entry).ok_or(SyncError::SealEntry { id })?;
         if data.len() > MAX_SEALED_LEN {
-            return Err(format!(
-                "Entry of {} bytes is over the {MAX_SEALED_LEN} byte sync limit",
-                data.len()
-            ));
+            return Err(SyncError::EntryTooLarge {
+                id,
+                len: data.len(),
+            });
         }
-        let path = self.entry_path(&entry.id);
-        // Atomic write: write to temp file, then rename
-        let tmp_path = self.entry_path_tmp(&entry.id);
-        if let Err(e) = write_new(&tmp_path, &data) {
+        // Written whole under a temp name, then renamed, so a peer never
+        // reads half an entry.
+        let tmp_path = self.entry_path_tmp(&id);
+        if let Err(source) = write_new(&tmp_path, &data) {
             if let Err(rm) = fs::remove_file(&tmp_path) {
                 debug!("[FileSync] Left a temp file behind: {}", rm);
             }
-            return Err(format!("Failed to write entry: {}", e));
+            return Err(SyncError::WriteEntry {
+                path: tmp_path,
+                source,
+            });
         }
-        fs::rename(&tmp_path, &path).map_err(|e| format!("Failed to finalize entry: {}", e))?;
-        Ok(())
+        let path = self.entry_path(&id);
+        fs::rename(&tmp_path, &path).map_err(|source| SyncError::WriteEntry { path, source })
     }
 
-    /// Delete a CRDT entry from disk
-    pub fn delete_entry(&self, id: &Uuid) -> Result<(), String> {
+    /// Remove the file of entry `id`. A file already gone is not an error.
+    pub fn delete_entry(&self, id: &Uuid) -> Result<(), SyncError> {
         let path = self.entry_path(id);
         match fs::remove_file(&path) {
-            Ok(_) => Ok(()),
-            Err(e) if e.kind() == ErrorKind::NotFound => Ok(()),
-            Err(e) => Err(format!("Failed to delete entry: {}", e)),
+            Err(e) if e.kind() != ErrorKind::NotFound => {
+                Err(SyncError::DeleteEntry { path, source: e })
+            }
+            _ => Ok(()),
         }
     }
 
@@ -136,80 +222,17 @@ impl FileSync {
     pub fn poll_changed(&self, secret: Option<&GroupSecret>) -> Vec<CrdtEntry> {
         self.watch_rx
             .try_iter()
-            .filter_map(|path| Self::open_file(&path, secret))
+            .filter_map(|path| open_file(&path, secret))
             .collect()
     }
 
-    /// Read all entries currently on disk that open under the key of
-    /// `secret` (for initial sync)
+    /// Every entry on disk that opens under the key of `secret`, read once
+    /// at startup to catch up on what changed while this node was closed.
     pub fn read_all_entries(&self, secret: Option<&GroupSecret>) -> Vec<CrdtEntry> {
-        let entries_dir = self.root.join("entries");
-        Self::scan_existing(&entries_dir)
+        scan_existing(&self.entries)
             .iter()
-            .filter_map(|uuid| Self::open_file(&self.entry_path(uuid), secret))
+            .filter_map(|id| open_file(&self.entry_path(id), secret))
             .collect()
-    }
-
-    /// Get the .protide folder path
-    pub fn root(&self) -> &Path {
-        &self.root
-    }
-
-    fn entry_path(&self, id: &Uuid) -> PathBuf {
-        self.root.join("entries").join(format!("{}.crdt", id))
-    }
-
-    /// A temp file name nobody can predict, so none can be planted for it.
-    fn entry_path_tmp(&self, id: &Uuid) -> PathBuf {
-        let nonce = Uuid::new_v4().simple();
-        self.root.join("entries").join(format!("{id}.{nonce}.tmp"))
-    }
-
-    /// The entry in the file at `path`, opened under the key of `secret`
-    /// for the id its name carries. A file that does not open, or holds
-    /// another entry, is skipped unread: it was sealed by another group,
-    /// altered, renamed, or written in the clear by an older version.
-    fn open_file(path: &Path, secret: Option<&GroupSecret>) -> Option<CrdtEntry> {
-        let id = Self::path_to_uuid(path)?;
-        let data = read_regular(path)?;
-        let entry = secret
-            .and_then(|s| open_entry(s, &folder_aad(&id), &data))
-            .filter(|entry| entry.id == id);
-        if entry.is_none() {
-            debug!("[FileSync] Skipped a sync file that did not open");
-        }
-        entry
-    }
-
-    fn scan_existing(entries_dir: &Path) -> HashSet<Uuid> {
-        let mut uuids = HashSet::new();
-        if let Ok(dir) = fs::read_dir(entries_dir) {
-            for entry in dir.flatten() {
-                let path = entry.path();
-                if let Some(uuid) = Self::path_to_uuid(&path) {
-                    uuids.insert(uuid);
-                }
-            }
-        }
-        uuids
-    }
-
-    fn path_to_uuid(path: &Path) -> Option<Uuid> {
-        let stem = path.file_stem()?.to_str()?;
-        // Skip temp files
-        if path.extension().and_then(|e| e.to_str()) == Some("tmp") {
-            return None;
-        }
-        Uuid::parse_str(stem).ok()
-    }
-
-    fn is_crdt_event(event: &notify::Event) -> bool {
-        event.paths.iter().any(|p| {
-            p.extension()
-                .and_then(|e| e.to_str())
-                .map(|e| e == "crdt" || e == "tmp")
-                .unwrap_or(false)
-        })
     }
 }
 
@@ -240,7 +263,7 @@ mod tests {
 
     /// Paths of every file in the entries folder.
     fn entry_files(sync: &FileSync) -> Vec<PathBuf> {
-        let dir = fs::read_dir(sync.root().join("entries")).unwrap();
+        let dir = fs::read_dir(&sync.entries).unwrap();
         dir.flatten().map(|e| e.path()).collect()
     }
 
@@ -251,7 +274,7 @@ mod tests {
             group_secret: secret,
             ..Default::default()
         });
-        engine.init().unwrap();
+        engine.init();
         engine
     }
 
@@ -490,7 +513,7 @@ mod tests {
             group_secret: Some(GROUP),
             ..Default::default()
         });
-        restarted.init().unwrap();
+        restarted.init();
         assert!(!received(&restarted));
     }
 

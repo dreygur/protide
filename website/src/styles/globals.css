@@ -38,7 +38,7 @@
   }
 }
 
-/* Landing page shell — mono type, matching the app's chrome */
+/* Landing page shell: mono type, matching the app's chrome */
 .landing {
   font-family: var(--font-family-mono);
   background: var(--color-bg-primary);
@@ -49,7 +49,7 @@
   border-color: var(--card-accent);
 }
 
-/* Scroll-reveal, driven by the IntersectionObserver in ScrollReveal.tsx */
+/* Scroll reveal, driven by the IntersectionObserver in ScrollReveal.tsx */
 @media (prefers-reduced-motion: no-preference) {
   .landing [data-animate] {
     opacity: 0;

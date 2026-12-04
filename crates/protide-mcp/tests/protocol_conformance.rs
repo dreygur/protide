@@ -3,8 +3,8 @@
 //! (https://www.jsonrpc.org/specification#error_object). A message left
 //! unanswered would leave the client waiting on that `id` forever.
 
-use std::io::{BufRead, BufReader, Read, Write};
-use std::net::TcpListener;
+use protide_core::execution::mock_http_server::MockHttpServer;
+use std::io::{BufRead, BufReader, Write};
 use std::process::{Command, Stdio};
 use std::sync::mpsc;
 use std::time::Duration;
@@ -12,10 +12,6 @@ use std::time::Duration;
 /// Longest a server run may take, a real HTTP round trip included, before
 /// the test kills it and fails.
 const RUN_LIMIT: Duration = Duration::from_secs(10);
-/// Cap on every blocking socket call of the loopback server.
-const SOCKET_TIMEOUT: Duration = Duration::from_secs(5);
-/// Ends the head of an HTTP request.
-const HEAD_END: &[u8] = b"\r\n\r\n";
 
 /// Spawn the built protide-mcp binary, write `input` to its stdin, close
 /// stdin, and collect the lines it writes to stdout until it exits. A run
@@ -41,7 +37,10 @@ fn run_mcp(input: &str) -> Vec<String> {
             .lines()
             .map_while(Result::ok)
             .collect();
-        tx.send(lines).ok();
+        // After a timeout nobody is listening any more; the test has failed.
+        if tx.send(lines).is_err() {
+            eprintln!("protide-mcp output arrived after the time limit");
+        }
     });
 
     let lines = rx.recv_timeout(RUN_LIMIT);
@@ -51,31 +50,6 @@ fn run_mcp(input: &str) -> Vec<String> {
     child.wait().expect("wait for protide-mcp");
     writer.join().unwrap().expect("write stdin");
     lines.expect("protide-mcp did not exit in time")
-}
-
-/// Serve `body` as a JSON `200 OK` to one connection on a loopback port and
-/// return the base URL.
-fn serve_once(body: &'static str) -> String {
-    let listener = TcpListener::bind("127.0.0.1:0").expect("bind loopback");
-    let addr = listener.local_addr().unwrap();
-    std::thread::spawn(move || {
-        let Ok((mut conn, _)) = listener.accept() else {
-            return;
-        };
-        conn.set_read_timeout(Some(SOCKET_TIMEOUT)).unwrap();
-        conn.set_write_timeout(Some(SOCKET_TIMEOUT)).unwrap();
-        let mut head = Vec::new();
-        let mut byte = [0u8; 1];
-        while !head.ends_with(HEAD_END) && conn.read(&mut byte).is_ok_and(|n| n == 1) {
-            head.push(byte[0]);
-        }
-        let reply = format!(
-            "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
-            body.len()
-        );
-        conn.write_all(reply.as_bytes()).ok();
-    });
-    format!("http://{addr}")
 }
 
 /// One JSON-RPC request line.
@@ -88,19 +62,18 @@ fn request(id: u32, method: &str, params: serde_json::Value) -> String {
 /// produce a response `{"jsonrpc":"2.0","id":null,"error":{"code":-32700,...}}`.
 #[test]
 fn malformed_json_line_gets_parse_error_response() {
-    // One broken line, followed by one well-formed request so we can prove
-    // the process is still alive and responsive afterwards.
+    // A valid request after the broken line proves the server still answers.
     let input = "{this is not valid json\n\
                   {\"jsonrpc\":\"2.0\",\"id\":42,\"method\":\"tools/list\",\"params\":{}}\n";
 
     let lines = run_mcp(input);
 
-    // FIXED: the malformed line now gets its own -32700 parse-error
-    // response, followed by the normal response to the valid request.
+    // FIXED: the malformed line now gets its own -32700 response, followed
+    // by the normal response to the valid request.
     assert_eq!(
         lines.len(),
         2,
-        "expected two responses: a parse-error for the malformed line and \
+        "expected two responses: a parse error for the malformed line and \
          a normal response for the valid request; got {:?}",
         lines
     );
@@ -113,12 +86,11 @@ fn malformed_json_line_gets_parse_error_response() {
     assert_eq!(resp["id"], 42);
 }
 
-/// A JSON-RPC 2.0 *batch* request (a top-level JSON array of request
-/// objects) is syntactically valid and each element carries a real `id`
-/// that a client will block on. The server previously keyed
-/// response-vs-notification dispatch off `msg.get("id")`, which returns
-/// `None` for a top-level array (arrays have no `"id"` key), so the whole
-/// batch was misclassified as a notification and silently discarded.
+/// A JSON-RPC 2.0 *batch* request (a JSON array of request objects at the
+/// top) is valid and each element carries a real `id` that a client will
+/// block on. The server used to tell requests from notifications by
+/// `msg.get("id")`, which is `None` for an array (arrays have no `"id"` key),
+/// so the whole batch was taken for a notification and silently discarded.
 /// Batching is explicitly not supported, so the server now returns a
 /// diagnostic error instead of silence.
 #[test]
@@ -197,7 +169,8 @@ fn initialize_answers_and_a_notification_does_not() {
 /// removals included.
 #[test]
 fn send_request_returns_the_response_and_env_changes() {
-    let url = serve_once(r#"{"ok":true}"#);
+    let server = MockHttpServer::json(r#"{"ok":true}"#);
+    let url = server.url("/");
     let args = serde_json::json!({
         "method": "GET",
         "url": url,
@@ -214,4 +187,5 @@ fn send_request_returns_the_response_and_env_changes() {
     assert_eq!(result["body"], r#"{"ok":true}"#);
     assert_eq!(result["env_changes"], serde_json::json!([["kept", "1"]]));
     assert_eq!(result["env_removals"], serde_json::json!(["gone"]));
+    assert_eq!(server.only_request().method, "GET");
 }

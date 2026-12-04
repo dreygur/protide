@@ -1,4 +1,4 @@
-//! Import modal rendering for RequestPanel
+//! The import dialog: paste or pick a cURL command or collection file.
 
 use crate::components::code_input;
 use gpui::{Context, IntoElement, ParentElement, Styled, div, prelude::*, px};
@@ -13,6 +13,8 @@ use crate::components::ui_kit::{
 use crate::theme::{self, sizes, text};
 
 impl RequestPanel {
+    /// The import dialog; the main window draws it over everything while
+    /// `import_modal_open` is set.
     pub fn render_import_modal(&mut self, cx: &mut Context<Self>) -> gpui::AnyElement {
         let c = theme::current(cx).colors;
         let import_error = self.import_error.clone();

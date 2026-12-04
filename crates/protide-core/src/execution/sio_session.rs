@@ -13,8 +13,9 @@ use tokio_tungstenite::{MaybeTlsStream, WebSocketStream, connect_async};
 use super::sio::{SioCommand, SioConnectionParams, SioDirection, SioEvent, SioUiEvent};
 use super::sio_codec::*;
 use super::sio_handshake::await_sio_connect_ack;
-use super::ws::{CONNECT_TIMEOUT, POLL_INTERVAL, upgrade_request};
+use super::ws::{CONNECT_TIMEOUT, POLL_INTERVAL, emit, upgrade_request};
 
+/// Cap on each wait of the handshake: the EIO OPEN, then the CONNECT ack.
 pub(super) const OPEN_TIMEOUT: Duration = Duration::from_secs(10);
 const SIO_CONNECT: u8 = 0;
 const SIO_DISCONNECT: u8 = 1;
@@ -44,6 +45,7 @@ struct PendingBinary {
     attachments: Vec<Vec<u8>>,
 }
 
+/// A received, non ack event for the log.
 fn received(
     namespace: String,
     event_name: String,
@@ -61,6 +63,7 @@ fn received(
     }
 }
 
+/// Send one text frame; a failed write fails the session.
 async fn send_text(write: &mut WsWrite, text: String) -> Flow {
     match write.send(Message::Text(Utf8Bytes::from(text))).await {
         Ok(()) => Flow::Continue,
@@ -68,6 +71,8 @@ async fn send_text(write: &mut WsWrite, text: String) -> Flow {
     }
 }
 
+/// Carry out one UI command. A sent event is logged only once the frame
+/// went out.
 async fn run_command(
     cmd: SioCommand,
     write: &mut WsWrite,
@@ -87,10 +92,11 @@ async fn run_command(
             if let flow @ Flow::Fail(_) = send_text(write, format!("4{sio}")).await {
                 return flow;
             }
-            let _ = event_tx.send(SioUiEvent::Event(SioEvent {
+            let sent = SioEvent {
                 direction: SioDirection::Sent,
                 ..received(namespace, event_name, payload, ack_id)
-            }));
+            };
+            emit(event_tx, SioUiEvent::Event(sent));
             Flow::Continue
         }
         SioCommand::ConnectNamespace(ns) => {
@@ -103,7 +109,10 @@ async fn run_command(
                 return Flow::Leave;
             }
             let flow = send_text(write, format!("4{}", encode_sio_disconnect(&ns))).await;
-            let _ = event_tx.send(SioUiEvent::NamespaceDisconnected { namespace: ns });
+            emit(
+                event_tx,
+                SioUiEvent::NamespaceDisconnected { namespace: ns },
+            );
             flow
         }
         SioCommand::Disconnect => Flow::Leave,
@@ -135,7 +144,7 @@ fn handle_packet(sio: &str, main_ns: &str, event_tx: &mpsc::Sender<SioUiEvent>) 
         }
         _ => return Flow::Continue,
     };
-    let _ = event_tx.send(ui_event);
+    emit(event_tx, ui_event);
     Flow::Continue
 }
 
@@ -188,19 +197,25 @@ fn finish_binary(
 /// Tell the server the user left, then close the socket. Both are a
 /// courtesy: the session ends whether or not they reach it.
 async fn leave(write: &mut WsWrite, main_ns: &str) {
-    let _ = send_text(write, format!("4{}", encode_sio_disconnect(main_ns))).await;
-    let _ = write.send(Message::Close(None)).await;
+    let goodbye = format!("4{}", encode_sio_disconnect(main_ns));
+    if let Flow::Fail(e) = send_text(write, goodbye).await {
+        tracing::debug!("Socket.IO DISCONNECT not sent: {e}");
+    }
+    if let Err(e) = write.send(Message::Close(None)).await {
+        tracing::debug!("Socket.IO close frame not sent: {e}");
+    }
 }
 
+/// Connect, handshake, then run the session until either side ends it.
+/// Every outcome reaches the UI as events, ending with `Disconnected` or
+/// `Error`.
 pub(super) async fn run_connection(
     params: SioConnectionParams,
     cmd_rx: mpsc::Receiver<SioCommand>,
     event_tx: mpsc::Sender<SioUiEvent>,
 ) {
     super::tls::install_crypto_provider();
-    let fail = |msg: String| {
-        let _ = event_tx.send(SioUiEvent::Error(msg));
-    };
+    let fail = |msg: String| emit(&event_tx, SioUiEvent::Error(msg));
 
     let auth = match parse_auth(params.auth.as_deref()) {
         Ok(auth) => auth,
@@ -240,9 +255,12 @@ pub(super) async fn run_connection(
     if !await_sio_connect_ack(&mut write, &mut read, &event_tx).await {
         return;
     }
-    let _ = event_tx.send(SioUiEvent::Connected {
-        namespace: main_ns.clone(),
-    });
+    emit(
+        &event_tx,
+        SioUiEvent::Connected {
+            namespace: main_ns.clone(),
+        },
+    );
 
     let mut pending: Option<PendingBinary> = None;
     let flow = loop {
@@ -257,7 +275,7 @@ pub(super) async fn run_connection(
 
         let flow = match tokio::time::timeout(POLL_INTERVAL, read.next()).await {
             Ok(Some(Ok(Message::Text(text)))) => match parse_eio_type(&text) {
-                // EIO PING -> PONG keeps the connection alive
+                // Answering each EIO PING with a PONG keeps the connection alive.
                 Some(('2', probe)) => send_text(&mut write, format!("3{probe}")).await,
                 Some(('4', sio)) => match split_attachments(sio) {
                     Some((count, packet)) => {
@@ -294,5 +312,5 @@ pub(super) async fn run_connection(
         }
         Flow::Continue | Flow::Stop => SioUiEvent::Disconnected,
     };
-    let _ = event_tx.send(end);
+    emit(&event_tx, end);
 }

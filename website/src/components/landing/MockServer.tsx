@@ -5,7 +5,7 @@ import MockServerMockup from "./mockups/MockServerMockup";
 const POINTS = [
   "Configurable routes with custom status codes, headers, and response bodies",
   "Record/proxy mode: forward to the real server, capture every response as a route",
-  "Per-route latency simulation with a configurable delay",
+  "Latency simulation per route with a configurable delay",
   "Test frontend apps against mocked backends during development",
 ];
 

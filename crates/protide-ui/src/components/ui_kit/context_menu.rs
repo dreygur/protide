@@ -90,6 +90,7 @@ pub fn with_copy_menu(
     })
 }
 
+/// The element `with_context_menu` returns: `el` with its right click menu.
 pub struct ContextMenu {
     /// `el`'s id, so sibling menus each keep a state of their own.
     id: Option<ElementId>,

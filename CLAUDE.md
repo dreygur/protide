@@ -193,12 +193,14 @@ make verify     # fmt-check -> clippy (-D warnings) -> test -> audit
 make hooks      # one-time: enable .githooks (pre-commit fmt+clippy, pre-push verify)
 ```
 
-- **1073 tests** (110 http-parser + 457 protide-core + 386 protide-ui + 113 lsp + 7 mcp),
+- **1072 tests** (110 http-parser + 457 protide-core + 385 protide-ui + 113 lsp + 7 mcp),
   none `#[ignore]`d — the five recorded defects are fixed, see **Fixed Defects** below.
   `protide-core` drops tests without `--features full-sync`; the PAKE tests are
   `#![cfg(feature = "pake-auth")]`.
-- Use `execution/test_server.rs` (`TestServer`) for anything needing a real HTTP
-  socket. Never hit an external endpoint from a test.
+- Use `execution/mock_http_server.rs` (`MockHttpServer`) for anything needing a real
+  HTTP socket; other crates reach it through protide-core's `test-support` feature.
+  Test doubles are named mock. Never hit an external endpoint from a test.
+- Logging goes through `tracing`; library code never prints.
 - Targets run **crate-by-crate on purpose**. A single `--workspace` invocation unifies
   features across members and can pull in a native-TLS backend needing system packages
   beyond `make deps`. Do not collapse them.

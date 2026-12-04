@@ -2,7 +2,7 @@ use super::super::request_utils::split_grpc_url;
 use super::*;
 
 impl RequestPanel {
-    /// Re-render the explorer so its dirty marker follows this panel. Deferred
+    /// Render the explorer again so its dirty marker follows this panel. Deferred
     /// because it is also called while this panel renders.
     fn notify_explorer(&self, cx: &mut Context<Self>) {
         if let Some(explorer) = self.explorer_panel.clone() {

@@ -9,6 +9,18 @@ use tokio::sync::Notify;
 /// What a cancelled request reports in place of its result.
 pub const CANCELLED: &str = "Request cancelled";
 
+/// Why [`run_cancellable`] stopped before its work finished. Every protocol
+/// error converts from it, so one runner serves them all.
+#[derive(Debug, thiserror::Error)]
+pub enum Interrupted {
+    /// The user cancelled the request.
+    #[error("{CANCELLED}")]
+    Cancelled,
+    /// The runtime the work needs could not start.
+    #[error("Runtime error: {0}")]
+    Runtime(#[source] std::io::Error),
+}
+
 /// Cancels one request from any thread. Clones share the same state.
 #[derive(Clone, Default)]
 pub struct CancelToken(Arc<State>);
@@ -20,11 +32,13 @@ struct State {
 }
 
 impl CancelToken {
+    /// Cancel the request; every clone sees it, and a waiting run ends now.
     pub fn cancel(&self) {
         self.0.cancelled.store(true, Ordering::SeqCst);
         self.0.notify.notify_waiters();
     }
 
+    /// Whether `cancel` has been called on any clone.
     pub fn is_cancelled(&self) -> bool {
         self.0.cancelled.load(Ordering::SeqCst)
     }
@@ -40,20 +54,20 @@ impl CancelToken {
 
 /// Drive `work` on a runtime of its own until it finishes or `token` is
 /// cancelled. Cancelling drops `work` and the runtime with it, which closes
-/// every connection it opened, and returns `Err(CANCELLED)`.
+/// every connection it opened, and returns [`Interrupted::Cancelled`].
 /// Blocking: call it from a background thread.
-pub fn run_cancellable<T>(
+pub fn run_cancellable<T, E: From<Interrupted>>(
     token: &CancelToken,
-    work: impl Future<Output = Result<T, String>>,
-) -> Result<T, String> {
+    work: impl Future<Output = Result<T, E>>,
+) -> Result<T, E> {
     let runtime = tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()
-        .map_err(|e| format!("Runtime error: {}", e))?;
+        .map_err(Interrupted::Runtime)?;
     runtime.block_on(async {
         tokio::select! {
             biased;
-            () = token.cancelled() => Err(CANCELLED.to_string()),
+            () = token.cancelled() => Err(Interrupted::Cancelled.into()),
             result = work => result,
         }
     })

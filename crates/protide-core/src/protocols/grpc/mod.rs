@@ -1,8 +1,10 @@
 //! gRPC protocol support using prost-reflect for dynamic proto handling
 
+mod error;
 mod grpc_encoding;
 mod grpc_streaming;
 
+pub use error::GrpcError;
 pub use grpc_streaming::{
     StreamingResult, execute_bidi_streaming, execute_client_streaming, execute_server_streaming,
 };
@@ -14,29 +16,37 @@ use std::time::Duration;
 /// gRPC method information
 #[derive(Debug, Clone)]
 pub struct GrpcMethod {
+    /// Method name alone, as the picker lists it.
     pub name: String,
+    /// Package qualified name, unique across the proto.
     pub full_name: String,
+    /// Full name of the request message.
     pub input_type: String,
+    /// Full name of the reply message.
     pub output_type: String,
+    /// The client sends a stream of messages.
     pub is_client_streaming: bool,
+    /// The server replies with a stream of messages.
     pub is_server_streaming: bool,
 }
 
 /// gRPC service information
 #[derive(Debug, Clone)]
 pub struct GrpcService {
+    /// Service name alone.
     pub name: String,
+    /// Package qualified name, as a call names it.
     pub full_name: String,
+    /// Every method the service declares.
     pub methods: Vec<GrpcMethod>,
 }
 
 /// Parse a .proto file and return a DescriptorPool.
 /// Uses protox to compile the file without requiring system protoc.
-pub fn parse_proto_file(path: &Path) -> Result<DescriptorPool, String> {
+pub fn parse_proto_file(path: &Path) -> Result<DescriptorPool, GrpcError> {
     let dir = path.parent().unwrap_or(Path::new("."));
-    let fds = protox::compile([path], [dir]).map_err(|e| format!("Proto compile error: {}", e))?;
-    DescriptorPool::from_file_descriptor_set(fds)
-        .map_err(|e| format!("Descriptor pool error: {}", e))
+    let fds = protox::compile([path], [dir]).map_err(GrpcError::Compile)?;
+    DescriptorPool::from_file_descriptor_set(fds).map_err(GrpcError::Descriptors)
 }
 
 /// Extract services and methods from a descriptor pool.
@@ -75,7 +85,7 @@ pub async fn execute_unary(
     message_json: &str,
     metadata: Vec<(String, String)>,
     proto_path: &Path,
-) -> Result<(String, Duration), String> {
+) -> Result<(String, Duration), GrpcError> {
     let pool = parse_proto_file(proto_path)?;
     let method_desc = grpc_encoding::resolve_method(&pool, method_full_name)?;
     let messages = [message_json.to_string()];

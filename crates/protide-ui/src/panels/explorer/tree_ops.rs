@@ -1,5 +1,5 @@
 use super::*;
-use gpui::Context;
+use gpui::{Context, Window};
 use std::path::Path;
 
 /// Why a rename was refused.
@@ -52,7 +52,7 @@ fn rename_target(old_path: &Path, new_name: &str) -> Result<PathBuf, RenameRefus
 }
 
 impl ExplorerPanel {
-    /// Delete a collection item - shows confirm modal in MainWindow.
+    /// Delete a collection item after the MainWindow confirm modal.
     pub(super) fn delete_collection_item(&mut self, path: PathBuf, cx: &mut Context<Self>) {
         let filename = path
             .file_name()
@@ -88,15 +88,19 @@ impl ExplorerPanel {
         }
     }
 
-    /// Start renaming a collection item
-    pub(super) fn start_rename_item(&mut self, path: PathBuf, cx: &mut Context<Self>) {
-        self.rename_text = path
+    /// Start renaming a collection item: the field takes focus with the
+    /// whole name selected.
+    pub(super) fn start_rename_item(
+        &mut self,
+        path: PathBuf,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let name = path
             .file_name()
             .map(|n| n.to_string_lossy().to_string())
             .unwrap_or_default();
-        let n = self.rename_text.chars().count();
-        self.rename_selection = 0..n;
-        self.rename_is_selecting = false;
+        self.open_rename_input(name, window, cx);
         self.renaming_item = Some(path);
         self.context_menu = None;
         cx.notify();
@@ -105,7 +109,8 @@ impl ExplorerPanel {
     /// Complete the rename operation
     pub(super) fn complete_rename(&mut self, cx: &mut Context<Self>) {
         if let Some(old_path) = self.renaming_item.take() {
-            let new_name = self.rename_text.trim();
+            let new_name = self.rename_value(cx);
+            let new_name = new_name.as_str();
             let old_name = old_path
                 .file_name()
                 .map(|n| n.to_string_lossy().to_string())
@@ -131,18 +136,12 @@ impl ExplorerPanel {
                 }
             }
         }
-        self.rename_text.clear();
-        self.rename_selection = 0..0;
-        self.rename_is_selecting = false;
         cx.notify();
     }
 
     /// Cancel the rename operation
     pub(super) fn cancel_rename(&mut self, cx: &mut Context<Self>) {
         self.renaming_item = None;
-        self.rename_text.clear();
-        self.rename_selection = 0..0;
-        self.rename_is_selecting = false;
         cx.notify();
     }
 

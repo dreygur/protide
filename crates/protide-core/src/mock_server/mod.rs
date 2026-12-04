@@ -1,38 +1,98 @@
 //! Mock HTTP server for API testing
 
+mod error;
 mod routes;
 mod server;
 
+pub use error::MockServerError;
 pub use routes::{HttpMethod, MockResponse, MockRoute};
 
-use std::net::SocketAddr;
+use std::net::{Ipv4Addr, SocketAddr};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, RwLock};
+use std::time::Duration;
 use tokio::sync::oneshot;
 
+/// Port of a server made with `Default`.
+const DEFAULT_PORT: u16 = 8080;
+
+/// How long `start` waits for the server thread to bind.
+const STARTUP_TIMEOUT: Duration = Duration::from_secs(5);
+
+/// What the server thread reports once it bound, or why it could not.
+type Started = Result<SocketAddr, MockServerError>;
+
+/// A local HTTP server answering from configured routes, optionally
+/// recording what a real upstream replies. Routes and record settings are
+/// shared with the running server, so changes apply without a restart.
 #[derive(Debug)]
 pub struct MockServer {
     routes: Arc<RwLock<Vec<MockRoute>>>,
     shutdown_tx: Option<oneshot::Sender<()>>,
     addr: Option<SocketAddr>,
     port: u16,
-    record_mode: Arc<std::sync::atomic::AtomicBool>,
+    record_mode: Arc<AtomicBool>,
     record_target: Arc<RwLock<Option<String>>>,
     recorded_routes: Arc<Mutex<Vec<MockRoute>>>,
 }
 
+/// Bind `port` on loopback, report the address on `addr_tx`, then serve
+/// `app` until `shutdown_rx` fires or its sender is dropped.
+async fn serve(
+    app: axum::Router,
+    port: u16,
+    addr_tx: std::sync::mpsc::Sender<Started>,
+    shutdown_rx: oneshot::Receiver<()>,
+) {
+    let addr = SocketAddr::from((Ipv4Addr::LOCALHOST, port));
+    let bound = match tokio::net::TcpListener::bind(addr).await {
+        Ok(listener) => listener
+            .local_addr()
+            .map(|actual| (listener, actual))
+            .map_err(MockServerError::LocalAddr),
+        Err(source) => Err(MockServerError::Bind { addr, source }),
+    };
+    let listener = match bound {
+        Ok((listener, actual)) => {
+            report(&addr_tx, Ok(actual));
+            listener
+        }
+        Err(e) => return report(&addr_tx, Err(e)),
+    };
+    // A dropped sender is a stop too, so the receive error is not a failure.
+    let shutdown = async {
+        shutdown_rx.await.ok();
+    };
+    if let Err(e) = axum::serve(listener, app)
+        .with_graceful_shutdown(shutdown)
+        .await
+    {
+        tracing::warn!("mock server on {addr} stopped with an error: {e}");
+    }
+}
+
+/// Tell `start` how the thread began; it may have timed out and gone.
+fn report(addr_tx: &std::sync::mpsc::Sender<Started>, started: Started) {
+    if addr_tx.send(started).is_err() {
+        tracing::debug!("mock server start finished after the caller stopped waiting");
+    }
+}
+
 impl MockServer {
+    /// A stopped server that will listen on `port`; 0 picks a free one.
     pub fn new(port: u16) -> Self {
         Self {
             routes: Arc::new(RwLock::new(Vec::new())),
             shutdown_tx: None,
             addr: None,
             port,
-            record_mode: Arc::new(std::sync::atomic::AtomicBool::new(false)),
+            record_mode: Arc::new(AtomicBool::new(false)),
             record_target: Arc::new(RwLock::new(None)),
             recorded_routes: Arc::new(Mutex::new(Vec::new())),
         }
     }
 
+    /// Whether the server is listening.
     pub fn is_running(&self) -> bool {
         self.shutdown_tx.is_some()
     }
@@ -42,40 +102,62 @@ impl MockServer {
         self.port = port;
     }
 
+    /// The URL the running server answers on; `None` while stopped.
     pub fn base_url(&self) -> Option<String> {
         self.addr.map(|addr| format!("http://{}", addr))
     }
 
+    /// Serve `route` too, after the routes already added.
     pub fn add_route(&mut self, route: MockRoute) {
-        if let Ok(mut routes) = self.routes.write() {
-            routes.push(route);
+        match self.routes.write() {
+            Ok(mut routes) => routes.push(route),
+            Err(_) => tracing::error!("mock routes lock poisoned; route not added"),
         }
     }
 
+    /// Drop the route at `index`; an index past the end changes nothing.
     pub fn remove_route(&mut self, index: usize) {
-        if let Ok(mut routes) = self.routes.write()
-            && index < routes.len()
-        {
-            routes.remove(index);
+        match self.routes.write() {
+            Ok(mut routes) if index < routes.len() => {
+                routes.remove(index);
+            }
+            Ok(_) => {}
+            Err(_) => tracing::error!("mock routes lock poisoned; route not removed"),
         }
     }
 
+    /// The configured routes, in match order.
     pub fn routes(&self) -> Vec<MockRoute> {
         self.routes.read().map(|r| r.clone()).unwrap_or_default()
     }
 
-    pub fn set_record_mode(&mut self, enabled: bool, target: Option<String>) {
-        self.record_mode
-            .store(enabled, std::sync::atomic::Ordering::Relaxed);
-        if let Ok(mut t) = self.record_target.write() {
-            *t = target;
+    /// Store `target` as the upstream record mode forwards to.
+    fn set_record_target(&self, target: Option<String>) {
+        match self.record_target.write() {
+            Ok(mut t) => *t = target,
+            Err(_) => tracing::error!("mock record target lock poisoned"),
         }
     }
 
-    pub fn is_recording(&self) -> bool {
-        self.record_mode.load(std::sync::atomic::Ordering::Relaxed)
+    /// Forward unmatched requests to `target` and keep each reply as a
+    /// route, collected by `drain_recorded`.
+    pub fn start_recording(&mut self, target: Option<String>) {
+        self.set_record_target(target);
+        self.record_mode.store(true, Ordering::Relaxed);
     }
 
+    /// Stop forwarding and recording; recorded routes stay until drained.
+    pub fn stop_recording(&mut self) {
+        self.record_mode.store(false, Ordering::Relaxed);
+        self.set_record_target(None);
+    }
+
+    /// Whether record mode is on.
+    pub fn is_recording(&self) -> bool {
+        self.record_mode.load(Ordering::Relaxed)
+    }
+
+    /// Take every route recorded so far, leaving none behind.
     pub fn drain_recorded(&mut self) -> Vec<MockRoute> {
         self.recorded_routes
             .lock()
@@ -83,76 +165,49 @@ impl MockServer {
             .unwrap_or_default()
     }
 
-    pub fn start(&mut self) -> Result<SocketAddr, String> {
+    /// Listen on the configured port on a thread of its own. Returns once
+    /// the port is bound, with the address, so a port of 0 reports the one
+    /// picked.
+    pub fn start(&mut self) -> Result<SocketAddr, MockServerError> {
         if self.is_running() {
-            return Err("Server already running".to_string());
+            return Err(MockServerError::Running);
         }
 
-        let routes = self.routes.clone();
-        let record_mode = self.record_mode.clone();
-        let record_target = self.record_target.clone(); // Arc clone - handler sees live updates
-        let recorded_routes = self.recorded_routes.clone();
+        // The handler holds these same Arcs, so later changes reach it live.
+        let app = server::create_router(
+            self.routes.clone(),
+            self.record_mode.clone(),
+            self.record_target.clone(),
+            self.recorded_routes.clone(),
+        );
         let port = self.port;
         let (shutdown_tx, shutdown_rx) = oneshot::channel();
         let (addr_tx, addr_rx) = std::sync::mpsc::channel();
 
         std::thread::spawn(move || {
-            let rt = match tokio::runtime::Builder::new_current_thread()
+            match tokio::runtime::Builder::new_current_thread()
                 .enable_all()
                 .build()
             {
-                Ok(rt) => rt,
-                Err(e) => {
-                    let _ = addr_tx.send(Err(format!("Failed to create tokio runtime: {}", e)));
-                    return;
-                }
-            };
-
-            rt.block_on(async move {
-                let app =
-                    server::create_router(routes, record_mode, record_target, recorded_routes);
-                let addr = SocketAddr::from(([127, 0, 0, 1], port));
-
-                let listener = match tokio::net::TcpListener::bind(addr).await {
-                    Ok(l) => l,
-                    Err(e) => {
-                        let _ = addr_tx.send(Err(format!("Cannot bind {}: {}", addr, e)));
-                        return;
-                    }
-                };
-
-                let actual_addr = match listener.local_addr() {
-                    Ok(addr) => addr,
-                    Err(e) => {
-                        let _ = addr_tx.send(Err(format!("Failed to get local address: {}", e)));
-                        return;
-                    }
-                };
-                let _ = addr_tx.send(Ok(actual_addr));
-
-                axum::serve(listener, app)
-                    .with_graceful_shutdown(async {
-                        let _ = shutdown_rx.await;
-                    })
-                    .await
-                    .ok();
-            });
+                Ok(rt) => rt.block_on(serve(app, port, addr_tx, shutdown_rx)),
+                Err(e) => report(&addr_tx, Err(MockServerError::Runtime(e))),
+            }
         });
 
-        match addr_rx.recv_timeout(std::time::Duration::from_secs(5)) {
-            Ok(Ok(addr)) => {
-                self.shutdown_tx = Some(shutdown_tx);
-                self.addr = Some(addr);
-                Ok(addr)
-            }
-            Ok(Err(e)) => Err(e),
-            Err(_) => Err("Server startup timeout".to_string()),
-        }
+        let addr = addr_rx
+            .recv_timeout(STARTUP_TIMEOUT)
+            .map_err(|_| MockServerError::Timeout)??;
+        self.shutdown_tx = Some(shutdown_tx);
+        self.addr = Some(addr);
+        Ok(addr)
     }
 
+    /// Stop listening. The server thread ends once open requests finish.
     pub fn stop(&mut self) {
-        if let Some(tx) = self.shutdown_tx.take() {
-            let _ = tx.send(());
+        if let Some(tx) = self.shutdown_tx.take()
+            && tx.send(()).is_err()
+        {
+            tracing::debug!("mock server had already stopped");
         }
         self.addr = None;
     }
@@ -160,7 +215,7 @@ impl MockServer {
 
 impl Default for MockServer {
     fn default() -> Self {
-        Self::new(8080)
+        Self::new(DEFAULT_PORT)
     }
 }
 
@@ -216,7 +271,7 @@ mod tests {
         let err = server.start().expect_err("a taken port must not start");
 
         assert!(
-            err.contains(&port.to_string()),
+            err.to_string().contains(&port.to_string()),
             "error must name the port: {err}"
         );
         assert!(!server.is_running());
@@ -227,9 +282,9 @@ mod tests {
     /// the forwarded URL used to be built as `format!("{target}{path}{query}")`
     /// where `query` comes from `Uri::query()` (which does NOT include a leading
     /// `?`). That meant a request like `GET /echo?foo=bar` was forwarded upstream
-    /// as `GET /echofoo=bar` instead of `GET /echo?foo=bar` - the query string got
+    /// as `GET /echofoo=bar` instead of `GET /echo?foo=bar`: the query string got
     /// spliced directly onto the path, corrupting the target route entirely (not
-    /// just losing the query params). `server.rs` now re-attaches the `?`
+    /// just losing the query params). `server.rs` now attaches the `?` again as a
     /// separator via `build_proxy_url`, so the upstream mock server (which only
     /// defines route `GET /echo`) correctly matches and returns 200.
     #[test]
@@ -280,7 +335,7 @@ mod tests {
         let target_addr = target.start().expect("target should start");
 
         let mut recorder = MockServer::new(0);
-        recorder.set_record_mode(true, Some(format!("http://{}", target_addr)));
+        recorder.start_recording(Some(format!("http://{}", target_addr)));
         let addr = recorder.start().expect("recorder should start");
 
         let resp = test_client()
@@ -314,11 +369,11 @@ mod tests {
         )
         .into_bytes();
         reply.extend_from_slice(png);
-        let target = crate::execution::test_server::TestServer::spawn_raw(vec![reply]);
+        let target = crate::execution::mock_http_server::MockHttpServer::spawn_raw(vec![reply]);
 
         let mut recorder = MockServer::new(0);
         let target_url = target.url("");
-        recorder.set_record_mode(true, Some(target_url.trim_end_matches('/').to_string()));
+        recorder.start_recording(Some(target_url.trim_end_matches('/').to_string()));
         let addr = recorder.start().expect("recorder should start");
         let live = test_client()
             .get(format!("http://{}/logo.png", addr))
@@ -341,7 +396,7 @@ mod tests {
         replay.stop();
     }
 
-    /// Regression test for the proxy hop-count guard in `server.rs`: two real
+    /// Regression test for the proxy hop count guard in `server.rs`: two real
     /// mock server instances are configured to proxy `/loop` at each other,
     /// forming a genuine cycle. Without a hop limit this would recurse forever
     /// (unbounded nested outbound connections). The guard rejects the request

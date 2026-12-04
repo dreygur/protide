@@ -1,13 +1,21 @@
 //! SyncEngine methods, split from mod.rs to keep each file within the line
 //! budget.
 
+use std::sync::Arc;
+
 use super::*;
 
 impl SyncEngine {
-    /// Hand `msg` to the UI as a sync error on its next drain.
-    fn report_error(&self, msg: String) {
+    /// Queue `event` for the UI's next drain.
+    pub(super) fn send(&self, event: SyncEvent) {
         // The receiver lives in `self`, so this send cannot fail.
-        let _ = self.event_tx.send(SyncEvent::SyncError(msg));
+        let _ = self.event_tx.send(event);
+    }
+
+    /// Hand `error` to the UI as a sync error on its next drain.
+    pub(super) fn report_error(&self, error: SyncError) {
+        tracing::warn!("[Sync] {}", error);
+        self.send(SyncEvent::SyncError(Arc::new(error)));
     }
 
     /// Write `entry` to the sync folder, sealed under our group key. A node
@@ -30,24 +38,25 @@ impl SyncEngine {
         entry
     }
 
-    /// Update an existing entry locally
+    /// Write a new local version of entry `id` and propagate it to all
+    /// backends.
     pub fn update_local_change(
         &mut self,
         id: uuid::Uuid,
         data_type: DataType,
         data: String,
-    ) -> Option<types::CrdtEntry> {
-        let entry = self.store.update_local(id, data_type, data)?;
+    ) -> types::CrdtEntry {
+        let entry = self.store.update_local(id, data_type, data);
         self.write_to_folder(&entry);
 
         #[cfg(feature = "p2p-sync")]
         self.publish_entry(&entry);
-        Some(entry)
+        entry
     }
 
-    /// Delete an entry locally
-    pub fn delete_local_change(&mut self, id: uuid::Uuid) -> Option<types::CrdtEntry> {
-        let entry = self.store.delete_local(id)?;
+    /// Delete entry `id` locally and propagate the tombstone.
+    pub fn delete_local_change(&mut self, id: uuid::Uuid) -> types::CrdtEntry {
+        let entry = self.store.delete_local(id);
 
         if let Some(ref fs) = self.file_sync
             && let Err(e) = fs.delete_entry(&id)
@@ -59,7 +68,7 @@ impl SyncEngine {
 
         #[cfg(feature = "p2p-sync")]
         self.publish_entry(&entry);
-        Some(entry)
+        entry
     }
 
     /// Tell LAN peers about a finished request: call once per response.
@@ -91,6 +100,87 @@ impl SyncEngine {
         }
     }
 
+    /// Log a handshake message and handle it. Returns the reply to publish,
+    /// if any; without pake-auth there is none.
+    #[cfg(feature = "p2p-sync")]
+    fn on_pake_msg(
+        &mut self,
+        from: libp2p::PeerId,
+        topic: String,
+        payload: p2p::PakeMsgPayload,
+        events: &mut Vec<SyncEvent>,
+    ) -> Option<(String, Vec<u8>)> {
+        let kind = &payload.kind;
+        info!(
+            "[PAKE] Received '{}' from {} on topic {}",
+            kind, from, topic
+        );
+        let note = format!("[PAKE] Received '{}' from {} on {}", kind, from, topic);
+        events.push(SyncEvent::P2PDiagnostic(note));
+        #[cfg(feature = "pake-auth")]
+        {
+            self.handle_pake_msg(from.to_string(), topic, payload, events)
+        }
+        #[cfg(not(feature = "pake-auth"))]
+        {
+            let _ = (from, topic, payload);
+            None
+        }
+    }
+
+    /// Act on one P2P event. Returns a handshake reply to publish, if any.
+    #[cfg(feature = "p2p-sync")]
+    fn on_p2p_event(
+        &mut self,
+        event: p2p::P2PEvent,
+        events: &mut Vec<SyncEvent>,
+    ) -> Option<(String, Vec<u8>)> {
+        match event {
+            p2p::P2PEvent::SyncMsg(data) => self.accept_sync_msg(&data, events),
+            p2p::P2PEvent::Subscribed(topic) => self.send_catch_up(&topic),
+            p2p::P2PEvent::PeerJoined(peer) => {
+                info!("[mDNS] Discovered peer: {}", peer);
+                let note = format!("[mDNS] Discovered peer: {}", peer);
+                events.push(SyncEvent::P2PDiagnostic(note));
+                events.push(SyncEvent::PeerJoined(peer.to_string()));
+            }
+            p2p::P2PEvent::PeerLeft(peer) => events.push(SyncEvent::PeerLeft(peer.to_string())),
+            p2p::P2PEvent::Error(e) => events.push(SyncEvent::SyncError(Arc::new(e))),
+            p2p::P2PEvent::LocalAddr(addr) => events.push(SyncEvent::LocalAddr(addr)),
+            p2p::P2PEvent::PakeTopic { code, topic } => {
+                #[cfg(feature = "pake-auth")]
+                self.accept_pake_topic(code, topic);
+                #[cfg(not(feature = "pake-auth"))]
+                {
+                    let _ = (code, topic);
+                }
+            }
+            p2p::P2PEvent::PakeMsg {
+                from,
+                topic,
+                payload,
+            } => return self.on_pake_msg(from, topic, payload, events),
+        }
+        None
+    }
+
+    /// Handle every P2P event since the last tick, then publish the
+    /// handshake replies they called for and expire a stale handshake.
+    #[cfg(feature = "p2p-sync")]
+    fn poll_p2p(&mut self, events: &mut Vec<SyncEvent>) {
+        let incoming = (self.p2p_sync.as_ref()).map(|p| p.poll_events());
+        let replies: Vec<_> = (incoming.unwrap_or_default().into_iter())
+            .filter_map(|event| self.on_p2p_event(event, events))
+            .collect();
+        if let Some(ref p2p) = self.p2p_sync {
+            for (topic, data) in replies {
+                p2p.publish_on_topic(&topic, data);
+            }
+        }
+        #[cfg(feature = "pake-auth")]
+        self.expire_pending_init(events);
+    }
+
     /// Poll every backend for what arrived since the last call. Call it
     /// from a timer, about once a second.
     pub fn tick(&mut self) -> Vec<SyncEvent> {
@@ -104,95 +194,9 @@ impl SyncEngine {
             self.merge_remote_entry(entry, &mut events);
         }
 
-        // Poll P2P events - two-phase: read all events, then send any PAKE responses
         #[cfg(feature = "p2p-sync")]
-        {
-            let p2p_events: Vec<_> = self
-                .p2p_sync
-                .as_ref()
-                .map(|p| p.poll_events())
-                .unwrap_or_default();
+        self.poll_p2p(&mut events);
 
-            // (topic, serialised PakeMsgPayload) to publish after processing.
-            // Only PAKE handling pushes to it.
-            #[cfg(feature = "pake-auth")]
-            let mut pake_resps: Vec<(String, Vec<u8>)> = Vec::new();
-            #[cfg(not(feature = "pake-auth"))]
-            let pake_resps: Vec<(String, Vec<u8>)> = Vec::new();
-
-            for p2p_event in p2p_events {
-                match p2p_event {
-                    p2p::P2PEvent::SyncMsg(data) => {
-                        self.accept_sync_msg(&data, &mut events);
-                    }
-                    p2p::P2PEvent::Subscribed(topic) => {
-                        self.send_catch_up(&topic);
-                    }
-                    p2p::P2PEvent::PeerJoined(peer) => {
-                        info!("[mDNS] Discovered peer: {}", peer);
-                        events.push(SyncEvent::P2PDiagnostic(format!(
-                            "[mDNS] Discovered peer: {}",
-                            peer
-                        )));
-                        events.push(SyncEvent::PeerJoined(peer.to_string()));
-                    }
-                    p2p::P2PEvent::PeerLeft(peer) => {
-                        events.push(SyncEvent::PeerLeft(peer.to_string()));
-                    }
-                    p2p::P2PEvent::Error(e) => {
-                        events.push(SyncEvent::SyncError(e));
-                    }
-                    p2p::P2PEvent::LocalAddr(addr) => {
-                        events.push(SyncEvent::LocalAddr(addr));
-                    }
-                    p2p::P2PEvent::PakeTopic { code, topic } => {
-                        #[cfg(feature = "pake-auth")]
-                        self.accept_pake_topic(code, topic);
-                        #[cfg(not(feature = "pake-auth"))]
-                        {
-                            let _ = (code, topic);
-                        }
-                    }
-                    p2p::P2PEvent::PakeMsg {
-                        from,
-                        topic,
-                        payload,
-                    } => {
-                        let kind = &payload.kind;
-                        info!(
-                            "[PAKE] Received '{}' from {} on topic {}",
-                            kind, from, topic
-                        );
-                        events.push(SyncEvent::P2PDiagnostic(format!(
-                            "[PAKE] Received '{}' from {} on {}",
-                            kind, from, topic
-                        )));
-                        #[cfg(feature = "pake-auth")]
-                        if let Some(resp) =
-                            self.handle_pake_msg(from.to_string(), topic, payload, &mut events)
-                        {
-                            pake_resps.push(resp);
-                        }
-                        // Without pake-auth, handshake messages are silently ignored
-                        #[cfg(not(feature = "pake-auth"))]
-                        {
-                            let _ = (from, topic, payload);
-                        }
-                    }
-                }
-            }
-
-            // Send PAKE responses (requires mutable borrow - done after the read loop)
-            for (topic, data) in pake_resps {
-                if let Some(ref p2p) = self.p2p_sync {
-                    p2p.publish_on_topic(&topic, data);
-                }
-            }
-            #[cfg(feature = "pake-auth")]
-            self.expire_pending_init(&mut events);
-        }
-
-        // Poll live probe events
         if let Some(ref lp) = self.live_probe {
             for (_addr, activity) in lp.drain_activities() {
                 events.push(SyncEvent::LiveActivity(activity));
@@ -201,7 +205,8 @@ impl SyncEngine {
         events
     }
 
-    /// Drain pending sync events (for the UI to consume)
+    /// Events queued outside `tick` (backend startup, write failures),
+    /// for the UI to consume. Never blocks.
     pub fn drain_events(&self) -> Vec<SyncEvent> {
         self.event_rx.try_iter().collect()
     }
@@ -212,9 +217,9 @@ impl SyncEngine {
     /// - Broadcasts Bob's SPAKE2 public key as an "init" message.
     /// - Stores Bob's state so it can be finished when Alice's "resp" arrives.
     ///
-    /// Requires the `full-sync` feature (`p2p-sync` + `pake-auth`).
-    /// Without those features this is a no-op that always returns `Ok(())`.
-    pub fn initiate_handshake(&mut self, _code: &str) -> Result<(), String> {
+    /// Requires the `full-sync` feature (`p2p-sync` and `pake-auth`).
+    /// Without those features this does nothing and returns `Ok(())`.
+    pub fn initiate_handshake(&mut self, _code: &str) -> Result<(), SyncError> {
         #[cfg(all(feature = "p2p-sync", feature = "pake-auth"))]
         {
             let code = &pake::normalize_pairing_code(_code);
@@ -226,9 +231,8 @@ impl SyncEngine {
                 info!(
                     "[PAKE] Init packet published on a hashed PAKE topic (code not sent over the wire)"
                 );
-                let _ = self.event_tx.send(SyncEvent::P2PDiagnostic(
-                    "[PAKE] Initiation packet sent".to_string(),
-                ));
+                let note = "[PAKE] Initiation packet sent".to_string();
+                self.send(SyncEvent::P2PDiagnostic(note));
             }
         }
         Ok(())
@@ -269,7 +273,7 @@ impl SyncEngine {
         #[cfg(all(feature = "p2p-sync", feature = "pake-auth"))]
         {
             self.abandon_handshakes();
-            let secret = pake::generate_group_secret();
+            let secret = pairing_code::generate_group_secret();
             self.join_group(secret);
             Some(secret)
         }

@@ -5,6 +5,12 @@ use super::CodegenRequest;
 /// curl's own HEAD flag: `-X HEAD` waits for a body that never arrives.
 const HEAD_FLAG: &str = "-I";
 
+/// Escape for a single quoted shell argument: a quote closes the argument,
+/// adds an escaped quote and reopens it, since nothing else is special there.
+fn escape_single_quotes(s: &str) -> String {
+    s.replace('\'', "'\\''")
+}
+
 /// The method flag, if curl cannot infer the method on its own.
 fn method_flag(request: &CodegenRequest) -> Option<String> {
     let has_body = request.body.is_some();
@@ -19,14 +25,10 @@ fn method_flag(request: &CodegenRequest) -> Option<String> {
 }
 
 /// Generate a cURL command from a request
-pub fn generate_curl(request: &CodegenRequest) -> String {
+pub(super) fn generate_curl(request: &CodegenRequest) -> String {
     let mut parts = vec!["curl".to_string()];
     parts.extend(method_flag(request));
-
-    // URL
     parts.push(format!("'{}'", escape_single_quotes(&request.url)));
-
-    // Headers
     for (key, value) in &request.headers {
         parts.push(format!(
             "-H '{}: {}'",
@@ -41,10 +43,6 @@ pub fn generate_curl(request: &CodegenRequest) -> String {
     }
 
     parts.join(" \\\n  ")
-}
-
-fn escape_single_quotes(s: &str) -> String {
-    s.replace('\'', "'\\''")
 }
 
 #[cfg(test)]
@@ -69,9 +67,8 @@ mod tests {
             )])
             .with_body(Some(r#"{"name": "John"}"#.to_string()));
         let code = generate_curl(&request);
-        // Method is now quoted+escaped like everything else (see the
-        // injection-escaping fix below), so it reads `-X 'POST'`, not the
-        // old bare `-X POST`.
+        // The method is quoted and escaped like every other value (see the
+        // injection tests below), so it reads `-X 'POST'`.
         assert!(code.contains("-X 'POST'"));
         assert!(code.contains("-H 'Content-Type: application/json'"));
         assert!(code.contains(r#"--data-raw '{"name": "John"}'"#));
@@ -126,21 +123,18 @@ mod tests {
         // quoted argument and inject arbitrary shell commands.
         let request = CodegenRequest::new("GET", "https://example.com/'; rm -rf ~; echo '");
         let code = generate_curl(&request);
-        // Note: correctly-escaped output for this payload necessarily
-        // *contains* the substring "'; rm -rf ~; echo '" as an artifact of
-        // the close-escape-reopen ('\'') single-quote escaping technique
-        // itself - that substring appearing is not evidence of a bug. The
-        // only thing that actually proves the payload is inert is that the
-        // whole argument reconstructs to the exact expected safely-escaped
-        // form below, with the URL still wrapped in a single quoted shell
-        // argument throughout.
+        // Escaped output for this payload still contains "'; rm -rf ~; echo '"
+        // as a by product of the close, escape, reopen ('\'') technique, so
+        // that substring proves nothing. What proves the payload inert is
+        // that the whole argument matches the escaped form below, with the
+        // URL inside one single quoted shell argument throughout.
         assert!(code.contains("'https://example.com/'\\''; rm -rf ~; echo '\\'''"));
     }
 
     #[test]
     fn test_method_injection_is_escaped() {
         // HttpMethod::Custom allows arbitrary free text, so the method must
-        // be quoted and escaped just like headers/body.
+        // be quoted and escaped just like headers and body.
         let request = CodegenRequest::new("GET'; rm -rf ~; echo '", "https://example.com");
         let code = generate_curl(&request);
         assert!(!code.contains("-X GET'; rm -rf ~; echo '"));
@@ -190,16 +184,15 @@ mod tests {
     fn test_query_params_in_url_are_escaped() {
         let request = CodegenRequest::new("GET", "https://example.com/search?q='$(id)'&sort=asc");
         let code = generate_curl(&request);
-        // Every single quote from the URL must be neutralised by the
-        // close-escape-reopen sequence, so no bare `'` survives to end the
-        // quoted argument early.
+        // Every single quote from the URL must be neutralised by the close,
+        // escape, reopen sequence, so no bare `'` ends the argument early.
         assert!(code.contains("'\\''$(id)'\\''&sort=asc'"), "{}", code);
     }
 
     #[test]
     fn test_backslash_in_body_is_not_a_line_continuation() {
         // Arguments are joined with " \\\n  ", so a trailing backslash in a
-        // value must stay inside its single-quoted argument (single quotes
+        // value must stay inside its single quoted argument (single quotes
         // do not honour backslash escapes in POSIX shells).
         let request = CodegenRequest::new("POST", "https://example.com")
             .with_body(Some("ends-with-backslash\\".to_string()));

@@ -150,7 +150,7 @@ pub(super) fn parse_sio_header(raw: &str) -> Option<(u8, String, Option<u32>, &s
         ("/".to_string(), rest)
     };
 
-    // Optional ack id: leading digits before the first non-digit (e.g. '[')
+    // Optional ack id: the digits before the first other character, such as '['.
     let digit_end = after_ns
         .find(|c: char| !c.is_ascii_digit())
         .unwrap_or(after_ns.len());
@@ -266,7 +266,7 @@ mod tests {
     }
 
     /// Truncating a valid frame at every byte boundary must never panic and
-    /// must never mis-slice a multi-byte character.
+    /// must never slice inside a multibyte character.
     #[test]
     fn parsing_truncated_frames_never_panics() {
         let full = "42/日本,7[\"イベント\",{\"k\":\"値\"}]";
@@ -279,8 +279,6 @@ mod tests {
             let _ = parse_sio_header(partial);
         }
     }
-
-    // ── build_ws_url ─────────────────────────────────────────────────────────
 
     #[test]
     fn build_ws_url_keeps_path_and_appends_engineio_query() {
@@ -310,15 +308,13 @@ mod tests {
         );
     }
 
-    // ── encode ───────────────────────────────────────────────────────────────
-
     #[test]
     fn encode_connect_default_and_custom_namespace() {
         assert_eq!(encode_sio_connect("/", None), "0");
         assert_eq!(encode_sio_connect("/admin", None), "0/admin,");
     }
 
-    /// The event name is embedded in a hand-built JSON string, so quotes and
+    /// The event name is embedded in a JSON string built by hand, so quotes and
     /// backslashes must be escaped or the frame is unparsable.
     #[test]
     fn encode_event_escapes_name() {
@@ -328,7 +324,7 @@ mod tests {
     }
 
     /// An empty payload (the user left the payload box blank) must produce a
-    /// zero-argument event, not the malformed `["evt",]`.
+    /// event with no arguments, not the malformed `["evt",]`.
     #[test]
     fn encode_event_with_blank_payload_is_valid_json() {
         for blank in ["", "   ", "\n"] {
@@ -393,8 +389,6 @@ mod tests {
         }
     }
 
-    // ── round-trip ───────────────────────────────────────────────────────────
-
     #[test]
     fn event_round_trips_through_header_and_array_parsers() {
         let cases: [(&str, &str, &str, Option<u32>); 4] = [
@@ -422,8 +416,6 @@ mod tests {
         }
     }
 
-    // ── parse_eio_type ───────────────────────────────────────────────────────
-
     #[test]
     fn parse_eio_type_splits_first_char() {
         assert_eq!(parse_eio_type("4hello"), Some(('4', "hello")));
@@ -431,14 +423,12 @@ mod tests {
         assert_eq!(parse_eio_type(""), None);
     }
 
-    /// The split must be by character, not byte, or a multi-byte leading
-    /// character would slice mid-codepoint.
+    /// The split must be by character, not byte, or a multibyte first
+    /// character would be cut inside its code point.
     #[test]
     fn parse_eio_type_handles_multibyte_leading_char() {
         assert_eq!(parse_eio_type("é4"), Some(('é', "4")));
     }
-
-    // ── parse_sio_header ─────────────────────────────────────────────────────
 
     #[test]
     fn parse_sio_header_rejects_non_digit_packet_type() {
@@ -473,8 +463,6 @@ mod tests {
         assert_eq!(ack, None);
         assert_eq!(data, "[\"x\"]");
     }
-
-    // ── parse_event_array ────────────────────────────────────────────────────
 
     #[test]
     fn parse_event_array_rejects_malformed_and_wrong_shapes() {

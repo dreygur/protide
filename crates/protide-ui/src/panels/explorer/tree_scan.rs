@@ -1,6 +1,6 @@
 use super::*;
-use log::debug;
 use std::path::Path;
+use tracing::debug;
 
 fn request_badge(req: &http_parser::Request) -> String {
     match req.protocol() {

@@ -12,7 +12,7 @@ its response.
 ### Open a folder as your workspace
 
 Protide has no import step and no internal database. Click the folder icon in the **Explorer** and
-pick any directory — that directory is now your workspace, its subfolders are collections, and its
+pick any directory. That directory is now your workspace, its subfolders are collections, and its
 `.http` files are requests.
 
 An empty directory is fine; you can save your first request into it.
@@ -30,9 +30,9 @@ elapsed time, payload size, and a collapsible JSON tree.
 
 ### Add a header
 
-Open the **Headers** tab and add `Accept: application/json`. Each row has a checkbox — unchecking it
-keeps the header in the file but excludes it from the request, and it round-trips through the `.http`
-file as a commented-out line.
+Open the **Headers** tab and add `Accept: application/json`. Each row has a checkbox: unchecking it
+keeps the header in the file but excludes it from the request, and it round trips through the `.http`
+file as a commented out line.
 
 ### Save it as a .http file
 
@@ -56,7 +56,7 @@ expect(response.status).toBe(200);
 expect(response.json().id).toBe(1);
 ```
 
-Send again — results appear per assertion with pass/fail state. Saved to the file, the test block
+Send again, and results appear per assertion with pass/fail state. Saved to the file, the test block
 is an annotation:
 
 ```http filename="posts.http"

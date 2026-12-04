@@ -19,6 +19,15 @@ type Run = fn(&mut RequestPanel, &mut Context<RequestPanel>);
 pub(super) const ALL_SCRIPTS: usize = 3;
 pub(super) const PRE_SCRIPT: usize = 1;
 
+/// The user's answer to the trust prompt.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TrustChoice {
+    /// Trust the scripts and do the held back run.
+    Run,
+    /// Drop the run; the scripts stay untrusted.
+    Drop,
+}
+
 /// A run held back until the user decides on its untrusted scripts.
 pub(crate) struct PendingTrust {
     scripts: Vec<String>,
@@ -30,7 +39,7 @@ fn trust_scripts(scripts: &[String], cx: &mut gpui::App) {
     let store = &mut cx.default_global::<ScriptTrust>().0;
     for script in scripts {
         if let Err(e) = store.trust(script) {
-            log::warn!("Could not save script trust: {e}");
+            tracing::warn!("Could not save script trust: {e}");
         }
     }
 }
@@ -90,11 +99,11 @@ impl RequestPanel {
     }
 
     /// Settle the held back run: trust its scripts and do it, or drop it.
-    pub(crate) fn resolve_trust(&mut self, run: bool, cx: &mut Context<Self>) {
+    pub(crate) fn resolve_trust(&mut self, choice: TrustChoice, cx: &mut Context<Self>) {
         let Some(pending) = self.pending_trust.take() else {
             return;
         };
-        if run {
+        if choice == TrustChoice::Run {
             trust_scripts(&pending.scripts, cx);
             (pending.run)(self, cx);
             return;
@@ -106,14 +115,14 @@ impl RequestPanel {
     }
 
     /// A trust alert answer: settle the held back run and close. The alert
-    /// runs it (`run`) only from a click on Run and trust; Enter, Escape and
+    /// runs it (`TrustChoice::Run`) only from a click on Run and trust; Enter, Escape and
     /// Cancel drop it.
     pub(crate) fn trust_answer(
         panel: gpui::WeakEntity<Self>,
-        run: bool,
+        choice: TrustChoice,
     ) -> impl Fn(&mut Window, &mut gpui::App) -> bool + 'static {
         move |_, cx| {
-            panel.update(cx, |p, cx| p.resolve_trust(run, cx)).ok();
+            panel.update(cx, |p, cx| p.resolve_trust(choice, cx)).ok();
             true
         }
     }

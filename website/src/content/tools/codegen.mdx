@@ -6,19 +6,19 @@ description: Turn any request into runnable client code in cURL, Python, JavaScr
 # Code generation
 
 Any request can be emitted as client code. The codegen panel shows tabs per language, a
-line-numbered preview, and a copy button.
+preview with line numbers, and a copy button.
 
 | Language | Output |
 | --- | --- |
 | cURL | A `curl` invocation with `-X`, `-H`, and `-d` flags (`.sh`) |
-| Python | `requests`-style call (`.py`) |
+| Python | `requests` style call (`.py`) |
 | JavaScript | `fetch` call (`.js`) |
 | Go | `net/http` request (`.go`) |
 | Rust | `reqwest` request (`.rs`) |
 
 ## Variables are resolved first
 
-Environment variables are substituted before generation, so the output is runnable as-is — no
+Environment variables are substituted before generation, so the output is runnable as it is, with no
 `{{base_url}}` placeholders left behind. If you want the placeholder in the output, deactivate the
 environment before copying.
 
@@ -54,5 +54,5 @@ let resp = client
 
 <Callout type="info">
 Code generation covers the HTTP shape of a request: method, URL, headers, and body. Scripts,
-assertions, and non-HTTP protocols (gRPC, Socket.IO) are not part of the generated code.
+assertions, and protocols other than HTTP (gRPC, Socket.IO) are not part of the generated code.
 </Callout>

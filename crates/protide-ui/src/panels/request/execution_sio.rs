@@ -1,5 +1,5 @@
 use super::console_log::{CONNECT_METHOD, error_entry};
-use super::live_pump::Pump;
+use super::live_pump::{Pump, send_command};
 use super::*;
 use gpui::Context;
 use protide_core::execution::sio::SioDirection;
@@ -35,7 +35,7 @@ impl RequestPanel {
                 SioUiEvent::Event(event) => events.push(event),
                 SioUiEvent::Disconnected => self.sio_closed(SioConnectionState::Disconnected),
                 SioUiEvent::Error(e) => {
-                    log::error!("SIO error: {}", e);
+                    tracing::error!("SIO error: {}", e);
                     self.sio_closed(SioConnectionState::Error);
                     let entry = error_entry(
                         RequestMode::SocketIo.label(),
@@ -90,7 +90,7 @@ impl RequestPanel {
 
         let sio_url = substitute(&self.url);
         // As written: the sent URL carries resolved secrets.
-        log::info!("SIO connecting: {}", self.url);
+        tracing::info!("SIO connecting: {}", self.url);
         let handle = TungsteniteSocketIoExecutor::connect(SioConnectionParams {
             url: sio_url,
             namespace: self.sio_namespace.clone(),
@@ -118,7 +118,7 @@ impl RequestPanel {
 
     pub(super) fn disconnect_socketio(&mut self, cx: &mut Context<Self>) {
         if let Some(tx) = self.sio_send_tx.take() {
-            let _ = tx.send(SioCommand::Disconnect);
+            send_command(&tx, SioCommand::Disconnect);
         }
         self.sio_state = SioConnectionState::Disconnected;
         self.sio.remember_live(&self.sio_active_rooms);
@@ -141,7 +141,7 @@ impl RequestPanel {
             return;
         };
         let ns = self.sio_main_namespace();
-        let _ = tx.send(SioCommand::room(&ns, &self.sio.join_event, &room));
+        send_command(tx, SioCommand::room(&ns, &self.sio.join_event, &room));
         if !self.sio_active_rooms.contains(&room) {
             self.sio_active_rooms.push(room);
         }
@@ -165,7 +165,7 @@ impl RequestPanel {
         }
         if let Some(tx) = &self.sio_send_tx {
             let ns = self.sio_main_namespace();
-            let _ = tx.send(SioCommand::room(&ns, &self.sio.leave_event, &room));
+            send_command(tx, SioCommand::room(&ns, &self.sio.leave_event, &room));
             self.sio_active_rooms.retain(|r| r != &room);
             cx.notify();
         }
@@ -177,7 +177,7 @@ impl RequestPanel {
             return;
         }
         if let Some(tx) = &self.sio_send_tx {
-            let _ = tx.send(SioCommand::ConnectNamespace(ns));
+            send_command(tx, SioCommand::ConnectNamespace(ns));
             self.sio.namespace_input.clear();
             cx.notify();
         }
@@ -185,7 +185,7 @@ impl RequestPanel {
 
     pub(super) fn disconnect_socketio_namespace(&mut self, ns: String, cx: &mut Context<Self>) {
         if let Some(tx) = &self.sio_send_tx {
-            let _ = tx.send(SioCommand::DisconnectNamespace(ns));
+            send_command(tx, SioCommand::DisconnectNamespace(ns));
             cx.notify();
         }
     }
@@ -208,12 +208,13 @@ impl RequestPanel {
             } else {
                 self.sio.emit_namespace.clone()
             };
-            let _ = tx.send(SioCommand::Emit {
+            let emit = SioCommand::Emit {
                 namespace,
                 event_name: self.sio_event_name.clone(),
                 payload,
                 ack_id,
-            });
+            };
+            send_command(tx, emit);
             cx.notify();
         }
     }

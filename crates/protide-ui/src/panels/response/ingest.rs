@@ -45,7 +45,7 @@ impl ResponsePanel {
             self.detect_language_from_content(&response.body)
         };
 
-        // Auto-switch to Preview when the response is HTML
+        // HTML reads best rendered, so it opens on Preview.
         self.body_view_mode = if language == "html" {
             BodyViewMode::Preview
         } else {

@@ -3,15 +3,16 @@ use super::*;
 use gpui::{Context, Window};
 
 impl RequestPanel {
-    /// Queue a deferred editor content update to be applied on the next render.
-    /// Last-write-wins per target: queuing the same target twice before a render
-    /// silently discards the first value. Callers must call `cx.notify()` to schedule the render.
+    /// Queue editor text for the next render, which has the `Window` that
+    /// `set_value` needs. The last write per target wins: queuing the same
+    /// target twice before a render discards the first value. Callers must
+    /// call `cx.notify()` to schedule the render.
     pub(super) fn queue_editor(&mut self, target: PendingEditor, content: String) {
         self.editor_pending.retain(|(t, _)| *t != target);
         self.editor_pending.push((target, content));
     }
 
-    /// Apply all deferred editor content updates (called from render, which has Window).
+    /// Apply the text queued by `queue_editor`; render calls it with its `Window`.
     pub(super) fn apply_pending_editors(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.editor_pending.is_empty() {
             return;
@@ -38,13 +39,15 @@ impl RequestPanel {
         }
     }
 
-    /// Set body content in the editor
+    /// Replace the body. The editor catches up on the next render; the field
+    /// is set now so a save before that render writes the new body.
     pub fn set_body_content(&mut self, content: &str, _cx: &mut Context<Self>) {
         self.queue_editor(PendingEditor::Body, content.to_string());
         self.body = content.to_string();
     }
 
-    /// Set variable extractions from @set annotations
+    /// Take the `@set` extractions a loaded request declares; the next send
+    /// applies them to its response.
     pub fn set_variable_extractions(
         &mut self,
         extractions: Vec<VariableExtraction>,
@@ -56,7 +59,6 @@ impl RequestPanel {
 
     pub(super) fn set_body_type(&mut self, body_type: BodyType, cx: &mut Context<Self>) {
         self.body_type = body_type;
-        // Update editor highlighter language
         let lang = match body_type {
             BodyType::Json => "json",
             BodyType::Xml => "xml",
@@ -64,7 +66,6 @@ impl RequestPanel {
         };
         self.body_editor
             .update(cx, |s, cx| s.set_highlighter(lang, cx));
-        // Update Content-Type header
         let Some(content_type) = body_type.content_type() else {
             return cx.notify();
         };

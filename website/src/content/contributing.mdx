@@ -5,19 +5,19 @@ description: Repository layout, build and test commands, and the conventions Pro
 
 # Contributing
 
-Protide is MIT-licensed and developed in the open at
+Protide is MIT licensed and developed in the open at
 [github.com/dreygur/protide](https://github.com/dreygur/protide). Issues and pull requests are
-welcome — especially bug reports with a `.http` file that reproduces the problem.
+welcome, especially bug reports with a `.http` file that reproduces the problem.
 
 ## Repository layout
 
 <FileTree>
   <FileTree.Folder name="crates" defaultOpen>
     <FileTree.Folder name="protide">
-      <FileTree.File name="main.rs — binary entry point" />
+      <FileTree.File name="main.rs (binary entry point)" />
     </FileTree.Folder>
     <FileTree.Folder name="protide-ui">
-      <FileTree.File name="panels/ — request, response, explorer, mock server, console" />
+      <FileTree.File name="panels/ (request, response, explorer, mock server, console)" />
     </FileTree.Folder>
     <FileTree.Folder name="protide-core">
       <FileTree.File name="execution/ import/ export/ codegen/ scripting/ sync/ mock_server/" />
@@ -26,7 +26,7 @@ welcome — especially bug reports with a `.http` file that reproduces the probl
       <FileTree.File name="lexer.rs parser.rs ast.rs" />
     </FileTree.Folder>
     <FileTree.Folder name="protide-lsp">
-      <FileTree.File name="hover.rs completion.rs diagnostics.rs …" />
+      <FileTree.File name="hover.rs completion.rs diagnostics.rs ..." />
     </FileTree.Folder>
     <FileTree.Folder name="protide-mcp">
       <FileTree.File name="main.rs" />
@@ -43,9 +43,9 @@ welcome — especially bug reports with a `.http` file that reproduces the probl
   </FileTree.Folder>
 </FileTree>
 
-- **`protide-ui`** holds all GPUI code. **`protide-core`** holds business logic and stays UI-free, so
+- **`protide-ui`** holds all GPUI code. **`protide-core`** holds business logic and stays free of UI, so
   it is testable without a window.
-- **`http-parser`** is a standalone crate — usable outside Protide.
+- **`http-parser`** is a standalone crate, usable outside Protide.
 
 ## Commands
 
@@ -60,8 +60,8 @@ make fmt        # cargo fmt --all
 ```
 
 <Callout type="warning">
-Targets build and test **one crate at a time** rather than `--workspace`. A single workspace-wide
-cargo invocation unifies feature flags across members and can drag in an optional native-TLS backend
+Targets build and test **one crate at a time** rather than `--workspace`. A single workspace wide
+cargo invocation unifies feature flags across members and can drag in an optional native TLS backend
 that needs system packages beyond `make deps`.
 </Callout>
 
@@ -74,13 +74,13 @@ The repository's `CLAUDE.md` records the house rules; the ones that shape review
 - **Minimum code.** No speculative abstraction, no padding.
 - **DRY.** Extract shared logic the second time you need it.
 - **No dead code.** Unused functions, fields, and imports get removed.
-- **333 lines per file** maximum, tests excluded — split before exceeding.
+- **333 lines per file** maximum, tests excluded. Split before exceeding.
 - **GPUI patterns come from Zed.** Zed's source is the reference for layout and rendering questions;
   check it before inventing an approach.
 
-## End-to-end suites
+## End to end suites
 
-`e2e/` holds real `.http` files per protocol — HTTP, GraphQL, WebSocket, gRPC, tRPC, Socket.IO — that
+`e2e/` holds real `.http` files per protocol (HTTP, GraphQL, WebSocket, gRPC, tRPC, Socket.IO) that
 double as documentation and as a manual smoke test. Several point at public echo services
 (`httpbin.org`, `jsonplaceholder.typicode.com`, `echo.websocket.org`); the gRPC, tRPC, and Socket.IO
 suites need a local server, and each file documents what to start.

@@ -1,5 +1,3 @@
-use super::env_input::{ordered, selected_bytes};
-use super::render_inputs::{FIELD_CHAR_W, FIELD_PAD};
 use super::*;
 use gpui::{Context, Window};
 
@@ -52,11 +50,13 @@ impl ExplorerPanel {
         }
     }
 
-    pub(super) fn start_new_env(&mut self, cx: &mut Context<Self>) {
+    /// Open the New Environment form with its name field focused.
+    pub(super) fn start_new_env(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.show_new_env_input = true;
-        self.new_env_name = String::new();
+        self.new_env_name.clear();
         self.active_edit = Some(EnvEditTarget::NewEnvName);
-        self.edit_selection = 0..0;
+        let input = self.cell_input(EnvEditTarget::NewEnvName, window, cx);
+        input.update(cx, |state, cx| state.focus(window, cx));
         cx.notify();
     }
 
@@ -89,26 +89,8 @@ impl ExplorerPanel {
         }
     }
 
-    pub(super) fn start_editing(
-        &mut self,
-        target: EnvEditTarget,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        self.active_edit = Some(target);
-        let text_len = self.get_edit_text(target).chars().count();
-        self.edit_selection = text_len..text_len;
-        self.edit_focus.focus(window, cx);
-        self._edit_blur_sub = Some(cx.on_blur(&self.edit_focus, window, |this, _, cx| {
-            this.stop_editing(cx);
-        }));
-        cx.notify();
-    }
-
     pub(super) fn stop_editing(&mut self, cx: &mut Context<Self>) {
         self.active_edit = None;
-        self.edit_selection = 0..0;
-        self.edit_is_selecting = false;
         cx.notify();
     }
 
@@ -144,7 +126,7 @@ impl ExplorerPanel {
                 });
                 if let Some((old_key, value)) = entry {
                     // Refuse to rename a variable's key onto an existing *different*
-                    // key - that would silently destroy the other variable via the
+                    // key: that would silently destroy the other variable via the
                     // key replace below.
                     let collides = text != old_key
                         && self
@@ -187,80 +169,6 @@ impl ExplorerPanel {
         }
     }
 
-    pub(super) fn save_edit_state(&mut self) {
-        if let Some(target) = self.active_edit {
-            let text = self.get_edit_text(target);
-            self.edit_undo_stack
-                .push_back((target, text, self.edit_selection.clone()));
-            if self.edit_undo_stack.len() > 100 {
-                self.edit_undo_stack.pop_front();
-            }
-            self.edit_redo_stack.clear();
-        }
-    }
-
-    pub(super) fn edit_undo(&mut self, cx: &mut Context<Self>) {
-        if let Some((target, text, selection)) = self.edit_undo_stack.pop_back() {
-            let current_text = self.get_edit_text(target);
-            self.edit_redo_stack
-                .push_back((target, current_text, self.edit_selection.clone()));
-            self.set_edit_text(target, text, cx);
-            self.edit_selection = selection;
-            cx.notify();
-        }
-    }
-
-    pub(super) fn edit_redo(&mut self, cx: &mut Context<Self>) {
-        if let Some((target, text, selection)) = self.edit_redo_stack.pop_back() {
-            let current_text = self.get_edit_text(target);
-            self.edit_undo_stack
-                .push_back((target, current_text, self.edit_selection.clone()));
-            self.set_edit_text(target, text, cx);
-            self.edit_selection = selection;
-            cx.notify();
-        }
-    }
-
-    pub(super) fn update_env_scroll(&mut self, target: EnvEditTarget) {
-        let char_width = FIELD_CHAR_W;
-        let padding = FIELD_PAD * 2.0;
-        let container_width = self
-            .edit_input_widths
-            .get(&target)
-            .copied()
-            .unwrap_or(200.0);
-        let visible_width = (container_width - padding).max(40.0);
-        let cursor_pos = self.edit_selection.end;
-        let cursor_px = cursor_pos as f32 * char_width;
-        let current_offset = self.edit_scroll_offsets.entry(target).or_insert(0.0);
-
-        if cursor_px < *current_offset {
-            *current_offset = cursor_px;
-        } else if cursor_px > *current_offset + visible_width - char_width {
-            *current_offset = cursor_px - visible_width + char_width;
-        }
-        if *current_offset < 0.0 {
-            *current_offset = 0.0;
-        }
-    }
-
-    pub(super) fn insert_text(
-        &mut self,
-        target: EnvEditTarget,
-        text: &str,
-        cx: &mut Context<Self>,
-    ) {
-        self.save_edit_state();
-        let mut current = self.get_edit_text(target);
-        let start = ordered(&self.edit_selection).start;
-        current.replace_range(selected_bytes(&current, &self.edit_selection), text);
-        let pos = start + text.chars().count();
-        self.edit_selection = pos..pos;
-        self.set_edit_text(target, current, cx);
-        self.update_env_scroll(target);
-        cx.notify();
-    }
-
     pub(super) fn reorder_env_var(&mut self, from: usize, to: usize, cx: &mut Context<Self>) {
         if let Some(env) = self.env_state.active_mut() {
             let len = env.variables.len();
@@ -270,21 +178,6 @@ impl ExplorerPanel {
             }
         }
         cx.notify();
-    }
-
-    /// Calculate character index from x position
-    pub(super) fn edit_index_for_x(&self, x: f32, char_width: f32) -> usize {
-        if let Some(target) = self.active_edit {
-            let char_count = self.get_edit_text(target).chars().count();
-            if x <= 0.0 {
-                0
-            } else {
-                let approx_char = (x / char_width) as usize;
-                approx_char.min(char_count)
-            }
-        } else {
-            0
-        }
     }
 }
 
@@ -325,16 +218,14 @@ mod tests {
     fn editing_a_key_keeps_the_variable_in_its_row(cx: &mut TestAppContext) {
         let panel = with_vars(cx, &[("a", "1"), ("b", "2")]);
         panel.update(cx, |p, cx| {
-            p.active_edit = Some(EnvEditTarget::VarKey(0));
-            p.edit_selection = 1..1;
-            p.insert_text(EnvEditTarget::VarKey(0), "x", cx);
-            p.insert_text(EnvEditTarget::VarKey(0), "y", cx);
+            // The input writes the key after every keystroke.
+            p.set_edit_text(EnvEditTarget::VarKey(0), "ax".into(), cx);
+            p.set_edit_text(EnvEditTarget::VarKey(0), "axy".into(), cx);
             assert_eq!(
                 vars(p),
                 [("axy".into(), "1".into()), ("b".into(), "2".into())]
             );
-            p.edit_selection = 0..3;
-            p.insert_text(EnvEditTarget::VarKey(0), "", cx);
+            p.set_edit_text(EnvEditTarget::VarKey(0), String::new(), cx);
             assert_eq!(
                 vars(p),
                 [(String::new(), "1".into()), ("b".into(), "2".into())]
@@ -366,7 +257,8 @@ mod tests {
     fn the_edit_icon_opens_the_selected_environment_not_the_new_form(cx: &mut TestAppContext) {
         let panel = cx.new(|cx| ExplorerPanel::new(cx, WeakEntity::new_invalid()));
         panel.update(cx, |p, cx| {
-            p.start_new_env(cx);
+            p.show_new_env_input = true;
+            p.active_edit = Some(EnvEditTarget::NewEnvName);
             p.open_env_editor_for(1, cx);
             assert_eq!(p.view, SidebarView::Environments);
             assert_eq!(p.env_state.active_index, Some(1));

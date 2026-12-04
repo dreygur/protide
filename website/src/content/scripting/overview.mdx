@@ -1,6 +1,6 @@
 ---
 title: Scripting Overview
-description: Pre-request, post-response, and test scripts - the JavaScript globals available in each.
+description: Scripts that run before the request, after the response, and as tests, with the JavaScript globals available in each.
 ---
 
 # Scripting
@@ -11,10 +11,10 @@ script per request:
 | Block | Runs | Typical use |
 | --- | --- | --- |
 | `# @pre-script` | Before the request is sent | Rewrite the URL, add headers, mint a token |
-| `# @post-script` | After the response arrives | Store values, log, post-process |
+| `# @post-script` | After the response arrives | Store values, log, process the result |
 | `# @tests` | After the response arrives | `expect()` assertions |
 
-Each block executes in a **fresh runtime** with a **5-second deadline** — a runaway loop is
+Each block executes in a **fresh runtime** with a **five second deadline**, so a runaway loop is
 interrupted rather than hanging the app. There is no shared state between blocks except the
 environment.
 
@@ -25,12 +25,12 @@ environment.
 | `console.log` / `info` / `warn` / `error` | ✅ | ✅ | ✅ |
 | `env.get` / `set` / `has` / `remove` | ✅ | ✅ | ✅ |
 | `request.method` / `url` / `headers` / `body` | ✅ | ✅ | ✅ |
-| `request.setUrl` / `setHeader` / `removeHeader` / `setBody` | ✅ | — | — |
-| `response.*` (status, body, `json()`, …) | — | ✅ | ✅ |
-| `expect()` | — | — | ✅ |
+| `request.setUrl` / `setHeader` / `removeHeader` / `setBody` | ✅ | No | No |
+| `response.*` (status, body, `json()`, ...) | No | ✅ | ✅ |
+| `expect()` | No | No | ✅ |
 | `btoa()` / `atob()` | ✅ | ✅ | ✅ |
 
-Standard ECMAScript built-ins (`JSON`, `Date`, `Math`, `RegExp`, string/array methods, `async`
+Standard ECMAScript built in objects (`JSON`, `Date`, `Math`, `RegExp`, string/array methods, `async`
 syntax) are available. There is no `fetch`, no `require`, no Node API, and no `pm.*` namespace.
 
 ## `request`
@@ -42,7 +42,7 @@ request.headers; // { "Content-Type": "application/json" }
 request.body;    // string, or null
 ```
 
-In a pre-request script you can also mutate the outgoing request:
+In a script that runs before the request you can also mutate the outgoing request:
 
 ```js
 // @pre-script
@@ -78,7 +78,7 @@ env.remove("auth_token");
 ```
 
 Values written with `env.set` are visible to subsequent requests through `{{variable}}`
-substitution — the basis of [request chaining](/docs/scripting/chaining).
+substitution, the basis of [request chaining](/docs/scripting/chaining).
 
 ## `btoa` / `atob`
 

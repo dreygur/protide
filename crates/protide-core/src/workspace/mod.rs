@@ -1,30 +1,67 @@
-//! Workspace management - loading and watching .http file collections
+//! Workspace management: watching a folder of .http files and checking the
+//! paths peers ask to write into it.
 
 use notify::event::{CreateKind, RemoveKind};
 use notify::{
     Event, EventKind, RecommendedWatcher, RecursiveMode, Result as NotifyResult, Watcher,
 };
 use std::collections::HashSet;
-use std::path::{Path, PathBuf};
+use std::ffi::OsStr;
+use std::path::{Component, Path, PathBuf};
 use std::sync::mpsc::{self, Receiver};
 
-/// Change event from file system watcher
+/// Windows device names that open a device instead of a file, with or
+/// without an extension. COM and LPT take a digit, including ¹ ² ³.
+const DEVICE_NAMES: [&str; 7] = ["con", "prn", "aux", "nul", "conin$", "conout$", "clock$"];
+const NUMBERED_DEVICES: [&str; 2] = ["com", "lpt"];
+
+/// Why a workspace could not be watched.
+#[derive(Debug, thiserror::Error)]
+pub enum WorkspaceError {
+    #[error("Failed to create file watcher: {0}")]
+    Watcher(#[source] notify::Error),
+    #[error("Failed to watch directory {}: {source}", path.display())]
+    Watch {
+        path: PathBuf,
+        #[source]
+        source: notify::Error,
+    },
+}
+
+/// Change event from file system watcher. Every variant carries the absolute
+/// path that changed.
 #[derive(Debug, Clone)]
 pub enum WorkspaceEvent {
+    /// A file appeared, by creation or by a rename into the workspace.
     FileCreated(PathBuf),
+    /// A file's content or metadata changed.
     FileModified(PathBuf),
+    /// A file went away.
     FileDeleted(PathBuf),
+    /// A folder appeared.
     DirCreated(PathBuf),
+    /// A folder went away, together with everything under it.
     DirDeleted(PathBuf),
 }
 
 /// Every folder under `dir`, so a later removal can still be told apart
 /// from a file's.
 fn collect_dirs(dir: &Path, out: &mut HashSet<PathBuf>) {
-    let Ok(entries) = std::fs::read_dir(dir) else {
-        return;
+    let entries = match std::fs::read_dir(dir) {
+        Ok(entries) => entries,
+        Err(e) => {
+            tracing::warn!("Cannot list {} for the watcher: {e}", dir.display());
+            return;
+        }
     };
-    for path in entries.filter_map(|e| e.ok()).map(|e| e.path()) {
+    for entry in entries {
+        let path = match entry {
+            Ok(entry) => entry.path(),
+            Err(e) => {
+                tracing::warn!("Skipping an entry of {}: {e}", dir.display());
+                continue;
+            }
+        };
         if path.is_dir() {
             collect_dirs(&path, out);
             out.insert(path);
@@ -32,38 +69,40 @@ fn collect_dirs(dir: &Path, out: &mut HashSet<PathBuf>) {
     }
 }
 
+/// The workspace event for one path of a notify event, if its kind matters.
+fn map_path(kind: EventKind, path: PathBuf, dirs: &mut HashSet<PathBuf>) -> Option<WorkspaceEvent> {
+    let event = match kind {
+        EventKind::Create(kind) if kind == CreateKind::Folder || path.is_dir() => {
+            dirs.insert(path.clone());
+            WorkspaceEvent::DirCreated(path)
+        }
+        EventKind::Create(_) => WorkspaceEvent::FileCreated(path),
+        EventKind::Modify(_) => WorkspaceEvent::FileModified(path),
+        EventKind::Remove(kind) => {
+            let was_dir = dirs.contains(&path) || kind == RemoveKind::Folder;
+            dirs.retain(|d| !d.starts_with(&path));
+            if was_dir {
+                WorkspaceEvent::DirDeleted(path)
+            } else {
+                WorkspaceEvent::FileDeleted(path)
+            }
+        }
+        _ => return None,
+    };
+    Some(event)
+}
+
 /// Workspace events for one notify event. A removed path no longer exists
 /// to be asked `is_dir()`, so `dirs` remembers the folders seen.
 fn map_event(event: Event, dirs: &mut HashSet<PathBuf>) -> Vec<WorkspaceEvent> {
-    let mut out = Vec::new();
-    for path in event.paths {
-        let evt = match event.kind {
-            EventKind::Create(kind) => {
-                if kind == CreateKind::Folder || path.is_dir() {
-                    dirs.insert(path.clone());
-                    WorkspaceEvent::DirCreated(path)
-                } else {
-                    WorkspaceEvent::FileCreated(path)
-                }
-            }
-            EventKind::Modify(_) => WorkspaceEvent::FileModified(path),
-            EventKind::Remove(kind) => {
-                let was_dir = dirs.contains(&path) || kind == RemoveKind::Folder;
-                dirs.retain(|d| !d.starts_with(&path));
-                if was_dir {
-                    WorkspaceEvent::DirDeleted(path)
-                } else {
-                    WorkspaceEvent::FileDeleted(path)
-                }
-            }
-            _ => continue,
-        };
-        out.push(evt);
-    }
-    out
+    event
+        .paths
+        .into_iter()
+        .filter_map(|path| map_path(event.kind, path, dirs))
+        .collect()
 }
 
-/// Active workspace and its file watcher
+/// An open workspace. Watching stops when it is dropped.
 pub struct Workspace {
     _watcher: RecommendedWatcher,
     rx: Receiver<WorkspaceEvent>,
@@ -71,25 +110,36 @@ pub struct Workspace {
 
 impl Workspace {
     /// Open a workspace at `root`, starting a file watcher.
-    pub fn open(root: impl AsRef<Path>) -> Result<Self, String> {
+    pub fn open(root: impl AsRef<Path>) -> Result<Self, WorkspaceError> {
         let root = root.as_ref();
         let (tx, rx) = mpsc::channel::<WorkspaceEvent>();
 
-        let watcher_tx = tx.clone();
         let mut dirs = HashSet::new();
         collect_dirs(root, &mut dirs);
         let mut watcher = notify::recommended_watcher(move |result: NotifyResult<Event>| {
-            if let Ok(event) = result {
-                for evt in map_event(event, &mut dirs) {
-                    let _ = watcher_tx.send(evt);
+            let event = match result {
+                Ok(event) => event,
+                Err(e) => {
+                    tracing::warn!("File watcher error: {e}");
+                    return;
+                }
+            };
+            for evt in map_event(event, &mut dirs) {
+                // The receiver only goes away with the workspace, so later
+                // events have nobody to reach.
+                if tx.send(evt).is_err() {
+                    return;
                 }
             }
         })
-        .map_err(|e| format!("Failed to create file watcher: {}", e))?;
+        .map_err(WorkspaceError::Watcher)?;
 
         watcher
             .watch(root, RecursiveMode::Recursive)
-            .map_err(|e| format!("Failed to watch directory: {}", e))?;
+            .map_err(|source| WorkspaceError::Watch {
+                path: root.to_path_buf(),
+                source,
+            })?;
 
         Ok(Self {
             _watcher: watcher,
@@ -97,7 +147,7 @@ impl Workspace {
         })
     }
 
-    /// Poll for pending file system events (non-blocking).
+    /// Events since the last poll; returns at once when there are none.
     pub fn poll_events(&self) -> Vec<WorkspaceEvent> {
         self.rx.try_iter().collect()
     }
@@ -114,8 +164,9 @@ fn starts_in_data_dir(rel: &Path) -> bool {
     })
 }
 
-/// Format a `Duration` debounce: collect events within `debounce` interval.
-/// Returns whether any of the given paths are within `root`.
+/// Whether an event concerns the user's files under `root`. Protide's own
+/// state files (environments with secrets, history) must never be broadcast
+/// to peers or trigger a tree rescan.
 pub fn is_relevant(event: &WorkspaceEvent, root: &Path) -> bool {
     let path = match event {
         WorkspaceEvent::FileCreated(p)
@@ -124,39 +175,37 @@ pub fn is_relevant(event: &WorkspaceEvent, root: &Path) -> bool {
         | WorkspaceEvent::DirCreated(p)
         | WorkspaceEvent::DirDeleted(p) => p,
     };
-    // Protide's own state files (environments with secrets, history) must never
-    // be broadcast to peers or trigger a tree rescan.
     let Ok(rel) = path.strip_prefix(root) else {
         return false;
     };
     !starts_in_data_dir(rel)
 }
 
-/// Windows device names that open a device instead of a file, with or
-/// without an extension. COM and LPT take a digit, including ¹ ² ³.
-const DEVICE_NAMES: [&str; 7] = ["con", "prn", "aux", "nul", "conin$", "conout$", "clock$"];
-const NUMBERED_DEVICES: [&str; 2] = ["com", "lpt"];
+/// Whether `stem` is COM or LPT followed by exactly one digit.
+fn is_numbered_device(stem: &str) -> bool {
+    NUMBERED_DEVICES.iter().any(|prefix| {
+        let Some(rest) = stem.strip_prefix(prefix) else {
+            return false;
+        };
+        let mut chars = rest.chars();
+        let digit = chars
+            .next()
+            .is_some_and(|c| c.is_ascii_digit() || matches!(c, '¹' | '²' | '³'));
+        digit && chars.next().is_none()
+    })
+}
 
 fn is_device_name(name: &str) -> bool {
     let stem = name.split('.').next().unwrap_or_default();
     let stem = stem.trim_end_matches([' ', '.']).to_lowercase();
-    let numbered = NUMBERED_DEVICES.iter().any(|prefix| {
-        stem.strip_prefix(prefix).is_some_and(|rest| {
-            let mut chars = rest.chars();
-            let digit = chars
-                .next()
-                .is_some_and(|c| c.is_ascii_digit() || matches!(c, '¹' | '²' | '³'));
-            digit && chars.next().is_none()
-        })
-    });
-    numbered || DEVICE_NAMES.contains(&stem.as_str())
+    is_numbered_device(&stem) || DEVICE_NAMES.contains(&stem.as_str())
 }
 
 /// Whether a path component means the same file on every platform. Windows
 /// drops trailing dots and spaces, reads ':' as a stream, maps `~` names to
 /// 8.3 short names (`PROTID~1` is `.protide`) and treats device names
 /// specially, so any of those could pass a check here yet resolve elsewhere.
-fn portable_name(name: &std::ffi::OsStr) -> bool {
+fn portable_name(name: &OsStr) -> bool {
     let name = name.to_string_lossy();
     !name.ends_with(['.', ' ']) && !name.contains([':', '\\', '~']) && !is_device_name(&name)
 }
@@ -182,7 +231,7 @@ fn resolves_inside(root: &Path, path: &Path) -> bool {
 pub fn synced_file_path(root: &Path, relative: &str) -> Option<PathBuf> {
     let rel = Path::new(relative);
     let plain = rel.components().all(|c| match c {
-        std::path::Component::Normal(name) => portable_name(name),
+        Component::Normal(name) => portable_name(name),
         _ => false,
     });
     if relative.is_empty() || !plain || starts_in_data_dir(rel) {

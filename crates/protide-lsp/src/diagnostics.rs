@@ -18,7 +18,7 @@ enum Visit {
 }
 
 /// The whole of 0 indexed `line`.
-pub fn line_range(line: u32) -> Range {
+pub(crate) fn line_range(line: u32) -> Range {
     Range {
         start: Position { line, character: 0 },
         end: Position {
@@ -142,7 +142,7 @@ fn parse_error_diagnostic(e: &ParseError) -> Diagnostic {
 /// Parse errors, unknown `@depends` names and dependency cycles in
 /// `content`. With a workspace `root`, a name defined in another file there
 /// counts as known.
-pub fn compute_diagnostics(content: &str, root: Option<&Path>) -> Vec<Diagnostic> {
+pub(crate) fn compute_diagnostics(content: &str, root: Option<&Path>) -> Vec<Diagnostic> {
     match http_parser::parse(content) {
         Ok(requests) => {
             let mut diags = check_references(content, &requests, root);

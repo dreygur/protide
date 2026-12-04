@@ -10,23 +10,23 @@ result and a running pass/fail tally.
 
 ## What it runs
 
-- Every `.http` file **recursively** under the chosen folder, skipping dot-files and dot-directories.
+- Every `.http` file **recursively** under the chosen folder, skipping dot files and dot directories.
 - Every request inside each file (files with several `###` sections contribute all of them).
 - In **filesystem order**: directories first, then files, each alphabetically. `# @depends` does not
-  affect ordering, so name things so the natural order is the order you want — a `01-login.http`
+  affect ordering, so name things so the natural order is the order you want. A `01-login.http`
   prefix is a reasonable habit.
 
-Requests are named by their `# @name` annotation, or by file stem when unnamed (`crud`, `crud #2`, …).
+Requests are named by their `# @name` annotation, or by file stem when unnamed (`crud`, `crud #2`, ...).
 
 ## Variables flow forward
 
 The run starts from the active environment's variables. After each request, anything it changed is
 merged into the running set for subsequent requests:
 
-- variables written by scripts with `env.set(…)`
+- variables written by scripts with `env.set(...)`
 - variables captured by `# @set name = $.path`
 
-That is what makes a login-then-use chain work in a single run.
+That is what makes a chain that logs in and then uses the result work in a single run.
 
 ## Stop on failure
 
@@ -41,5 +41,5 @@ assertion results. Totals are reported as passed and failed counts.
 
 <Callout type="info">
 The runner is sequential by design: requests frequently depend on each other's side effects, and
-concurrency would make chained variables non-deterministic.
+concurrency would make chained variables nondeterministic.
 </Callout>

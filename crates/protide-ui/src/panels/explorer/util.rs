@@ -6,8 +6,8 @@ const FALLBACK_NAME: &str = "untitled";
 /// Sanitize a string to be used as a single filename component.
 ///
 /// The result is always a plain name that stays inside the directory it is
-/// joined onto: separators become `-`, and the pure-navigation components
-/// `.`/`..` (and the empty string) are replaced outright.
+/// joined onto: separators become `-`, and the components that only
+/// navigate, `.` and `..` (and the empty string), are replaced outright.
 pub fn sanitize_filename(name: &str) -> String {
     let cleaned = name
         .chars()
@@ -18,7 +18,7 @@ pub fn sanitize_filename(name: &str) -> String {
         .collect::<String>()
         .trim()
         .to_string();
-    // `""`, `.` and `..` are not names - joining them onto a directory either
+    // `""`, `.` and `..` are not names: joining them onto a directory either
     // fails or escapes it, letting an imported collection write outside the
     // workspace.
     if matches!(cleaned.as_str(), "" | "." | "..") {
@@ -79,7 +79,7 @@ mod tests {
     // `collection_dir.join(sanitize_filename(folder_name))`
     // (explorer/workspace_io.rs:37,53), so an imported Postman/OpenAPI
     // collection containing a folder literally named ".." wrote its .http files
-    // one directory *above* the workspace - a directory-traversal write driven
+    // one directory *above* the workspace: a directory traversal write driven
     // by untrusted file content. An empty name was almost as bad: it produced a
     // dotfile (".http") that `scan_directory` then hides, so the import looked
     // like it had silently done nothing.

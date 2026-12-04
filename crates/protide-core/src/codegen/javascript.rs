@@ -2,65 +2,9 @@
 
 use super::{CodegenRequest, escape_literal, is_json};
 
-/// Generate JavaScript code using the fetch API
-pub fn generate_javascript(request: &CodegenRequest) -> String {
-    let mut lines = Vec::new();
-
-    let has_headers = !request.headers.is_empty();
-
-    // Options object
-    lines.push("const options = {".to_string());
-    lines.push(format!(
-        "  method: '{}',",
-        escape_literal(&request.method, '\'')
-    ));
-
-    if has_headers {
-        lines.push("  headers: {".to_string());
-        for (key, value) in &request.headers {
-            lines.push(format!(
-                "    '{}': '{}',",
-                escape_literal(key, '\''),
-                escape_literal(value, '\'')
-            ));
-        }
-        lines.push("  },".to_string());
-    }
-
-    if let Some(body) = &request.body {
-        if is_json(request) {
-            // Try to format as JavaScript object
-            if let Ok(json_val) = serde_json::from_str::<serde_json::Value>(body) {
-                lines.push(format!(
-                    "  body: JSON.stringify({}),",
-                    json_to_js(&json_val, 2)
-                ));
-            } else {
-                lines.push(format!("  body: '{}',", escape_literal(body, '\'')));
-            }
-        } else {
-            lines.push(format!("  body: '{}',", escape_literal(body, '\'')));
-        }
-    }
-
-    lines.push("};".to_string());
-    lines.push(String::new());
-
-    // Fetch call
-    lines.push(format!(
-        "fetch('{}', options)",
-        escape_literal(&request.url, '\'')
-    ));
-    lines.push("  .then(response => response.json())".to_string());
-    lines.push("  .then(data => console.log(data))".to_string());
-    lines.push("  .catch(error => console.error('Error:', error));".to_string());
-
-    lines.join("\n")
-}
-
-/// Render a JSON object key as an object-literal key. Only keys that are
-/// plain JS identifiers may be emitted bare; anything else (dashes, spaces,
-/// unicode, quotes) must be a quoted+escaped string literal, otherwise the
+/// Render a JSON object key as a key in an object literal. Only keys that
+/// are plain JS identifiers may be emitted bare; anything else (dashes,
+/// spaces, unicode, quotes) must be a quoted, escaped string literal, or the
 /// key either produces invalid JS or breaks out of the object literal.
 fn js_object_key(key: &str) -> String {
     let mut chars = key.chars();
@@ -75,6 +19,8 @@ fn js_object_key(key: &str) -> String {
     }
 }
 
+/// A JSON value as a JS literal, so the body reads as an object the user
+/// can edit inside `JSON.stringify(...)`.
 fn json_to_js(value: &serde_json::Value, indent: usize) -> String {
     let spaces = " ".repeat(indent);
     match value {
@@ -106,6 +52,52 @@ fn json_to_js(value: &serde_json::Value, indent: usize) -> String {
             }
         }
     }
+}
+
+/// The `body:` line. Only a JSON body that parses becomes an object literal;
+/// anything else is sent verbatim as a string.
+fn body_line(request: &CodegenRequest, body: &str) -> String {
+    let parsed = is_json(request)
+        .then(|| serde_json::from_str::<serde_json::Value>(body).ok())
+        .flatten();
+    match parsed {
+        Some(value) => format!("  body: JSON.stringify({}),", json_to_js(&value, 2)),
+        None => format!("  body: '{}',", escape_literal(body, '\'')),
+    }
+}
+
+/// Generate JavaScript code using the fetch API
+pub(super) fn generate_javascript(request: &CodegenRequest) -> String {
+    let mut lines = vec![
+        "const options = {".to_string(),
+        format!("  method: '{}',", escape_literal(&request.method, '\'')),
+    ];
+    if !request.headers.is_empty() {
+        lines.push("  headers: {".to_string());
+        for (key, value) in &request.headers {
+            lines.push(format!(
+                "    '{}': '{}',",
+                escape_literal(key, '\''),
+                escape_literal(value, '\'')
+            ));
+        }
+        lines.push("  },".to_string());
+    }
+    if let Some(body) = &request.body {
+        lines.push(body_line(request, body));
+    }
+    lines.push("};".to_string());
+    lines.push(String::new());
+
+    lines.push(format!(
+        "fetch('{}', options)",
+        escape_literal(&request.url, '\'')
+    ));
+    lines.push("  .then(response => response.json())".to_string());
+    lines.push("  .then(data => console.log(data))".to_string());
+    lines.push("  .catch(error => console.error('Error:', error));".to_string());
+
+    lines.join("\n")
 }
 
 #[cfg(test)]
@@ -181,7 +173,7 @@ mod tests {
 
     #[test]
     fn test_json_body_key_injection_is_escaped() {
-        // JSON object keys become object-literal keys. A bare key can
+        // JSON object keys become keys of an object literal. A bare key can
         // contain arbitrary JS (`x: 1, injected: alert(1)`), so any key that
         // is not a plain identifier must be quoted and escaped.
         let body = serde_json::json!({ "x: 1, injected": 2 }).to_string();
@@ -199,7 +191,7 @@ mod tests {
         );
         assert!(
             code.contains("'x: 1, injected': 2"),
-            "non-identifier JSON key should be quoted: {}",
+            "a JSON key that is not an identifier should be quoted: {}",
             code
         );
     }
@@ -207,7 +199,7 @@ mod tests {
     #[test]
     fn test_non_identifier_json_keys_are_quoted() {
         // `content-type` as a bare object key is a subtraction expression,
-        // not a key - it must be quoted for the snippet to even parse.
+        // not a key, so it must be quoted for the snippet to even parse.
         let body = serde_json::json!({ "content-type": "a", "🙂": "b" }).to_string();
         let request = CodegenRequest::new("POST", "https://example.com")
             .with_headers(vec![(

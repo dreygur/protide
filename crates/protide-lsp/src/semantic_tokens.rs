@@ -3,27 +3,30 @@ use http_parser::HttpMethod;
 use std::ops::Range;
 use tower_lsp::lsp_types::SemanticToken;
 
-pub const TOK_KEYWORD: u32 = 0;
-pub const TOK_STRING: u32 = 1;
-pub const TOK_PROPERTY: u32 = 2;
-pub const TOK_PARAMETER: u32 = 3;
-pub const TOK_COMMENT: u32 = 4;
-pub const TOK_NUMBER: u32 = 5;
+// Token types index the legend `initialize` sends, in the same order.
+const TOK_KEYWORD: u32 = 0;
+const TOK_STRING: u32 = 1;
+const TOK_PROPERTY: u32 = 2;
+const TOK_PARAMETER: u32 = 3;
+const TOK_COMMENT: u32 = 4;
+const TOK_NUMBER: u32 = 5;
 
 const VAR_OPEN: &str = "{{";
 const VAR_CLOSE: &str = "}}";
+/// Opens a separator line, which is one keyword token.
+const SEPARATOR: &str = "###";
 
 /// A token within one line, in bytes: start, length, type.
 type Span = (usize, usize, u32);
 
 /// The text after the method when `s` is a request line.
-pub fn try_request_line(s: &str) -> Option<&str> {
+pub(crate) fn try_request_line(s: &str) -> Option<&str> {
     let (word, rest) = s.split_once(char::is_whitespace)?;
     HttpMethod::from_str(word).map(|_| rest)
 }
 
 /// Delta encodes one token against the previous one.
-pub fn make_token(
+fn make_token(
     line: u32,
     prev_line: u32,
     start: u32,
@@ -119,7 +122,7 @@ fn carve(range: Range<usize>, inner: Vec<Span>, base: u32) -> Vec<Span> {
 fn line_spans(line: &str) -> Vec<Span> {
     let trimmed = line.trim_start();
     let indent = line.len() - trimmed.len();
-    if trimmed.starts_with("###") {
+    if trimmed.starts_with(SEPARATOR) {
         return vec![(0, line.len(), TOK_KEYWORD)];
     }
     if trimmed.starts_with('#') {
@@ -150,7 +153,7 @@ fn line_spans(line: &str) -> Vec<Span> {
 }
 
 /// Semantic tokens of `content`, columns in UTF-16 units as LSP requires.
-pub fn tokenize(content: &str) -> Vec<SemanticToken> {
+pub(crate) fn tokenize(content: &str) -> Vec<SemanticToken> {
     let mut tokens = Vec::new();
     let mut prev_line = 0u32;
     let mut prev_start = 0u32;

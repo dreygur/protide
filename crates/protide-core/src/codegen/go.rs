@@ -3,7 +3,7 @@
 use super::{CodegenRequest, escape_literal};
 
 /// Generate Go code using net/http
-pub fn generate_go(request: &CodegenRequest) -> String {
+pub(super) fn generate_go(request: &CodegenRequest) -> String {
     let mut lines = vec![
         "package main".to_string(),
         String::new(),
@@ -12,41 +12,33 @@ pub fn generate_go(request: &CodegenRequest) -> String {
         "    \"io\"".to_string(),
         "    \"net/http\"".to_string(),
     ];
-
-    let has_body = request.body.is_some();
-    if has_body {
+    if request.body.is_some() {
         lines.push("    \"strings\"".to_string());
     }
-
     lines.push(")".to_string());
     lines.push(String::new());
     lines.push("func main() {".to_string());
 
-    // Create request body
-    if let Some(body) = &request.body {
-        lines.push(format!(
-            "    body := strings.NewReader(\"{}\")",
-            escape_literal(body, '"')
-        ));
-        lines.push(String::new());
-        lines.push(format!(
-            "    req, err := http.NewRequest(\"{}\", \"{}\", body)",
-            escape_literal(&request.method, '"'),
-            escape_literal(&request.url, '"')
-        ));
-    } else {
-        lines.push(format!(
-            "    req, err := http.NewRequest(\"{}\", \"{}\", nil)",
-            escape_literal(&request.method, '"'),
-            escape_literal(&request.url, '"')
-        ));
-    }
-
+    let body_arg = match &request.body {
+        Some(body) => {
+            lines.push(format!(
+                "    body := strings.NewReader(\"{}\")",
+                escape_literal(body, '"')
+            ));
+            lines.push(String::new());
+            "body"
+        }
+        None => "nil",
+    };
+    lines.push(format!(
+        "    req, err := http.NewRequest(\"{}\", \"{}\", {body_arg})",
+        escape_literal(&request.method, '"'),
+        escape_literal(&request.url, '"')
+    ));
     lines.push("    if err != nil {".to_string());
     lines.push("        panic(err)".to_string());
     lines.push("    }".to_string());
 
-    // Add headers
     if !request.headers.is_empty() {
         lines.push(String::new());
         for (key, value) in &request.headers {
@@ -58,7 +50,6 @@ pub fn generate_go(request: &CodegenRequest) -> String {
         }
     }
 
-    // Execute request
     lines.push(String::new());
     lines.push("    client := &http.Client{}".to_string());
     lines.push("    resp, err := client.Do(req)".to_string());

@@ -84,7 +84,7 @@ fn streamed_response(streaming: StreamingResult, kind: &str) -> ResponseData {
 
 /// The response shown for a call that failed; `body` names what failed.
 pub(super) fn grpc_error_response(body: String) -> ResponseData {
-    log::error!("{}", body);
+    tracing::error!("{}", body);
     ResponseData {
         status: 0,
         status_text: "Error".to_string(),

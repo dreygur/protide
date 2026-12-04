@@ -2,7 +2,7 @@ import { animDelay, Badge, SectionHeader } from "./shared";
 import RequestMockup from "./mockups/RequestMockup";
 
 const PROTOCOLS = [
-  { label: "WebSocket", desc: "Real-time bidirectional messaging with history" },
+  { label: "WebSocket", desc: "Real time bidirectional messaging with history" },
   { label: "gRPC", desc: "Proto loading, all streaming types, metadata" },
   { label: "GraphQL", desc: "Query/variables editor with syntax highlighting" },
   { label: "tRPC", desc: "Query and mutation procedures" },
@@ -22,7 +22,7 @@ export default function MultiProtocol() {
               title="One tool. Every protocol."
               subtitle="Switch between HTTP, GraphQL, WebSocket, gRPC and more without changing your workflow or file format."
               align="left"
-              label="Multi-Protocol"
+              label="Multi Protocol"
             />
 
             <div className="flex flex-col gap-4">

@@ -7,6 +7,8 @@ pub(super) const EMPTY_JSON: &str = "{}";
 pub(super) const DEFAULT_WS_MESSAGE: &str = "{\"type\": \"hello\"}";
 
 impl RequestPanel {
+    /// An empty HTTP request. `response_panel` is where sends show their
+    /// results, so the main window creates it first.
     pub fn new(
         window: &mut Window,
         cx: &mut Context<Self>,

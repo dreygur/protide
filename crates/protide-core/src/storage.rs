@@ -15,10 +15,20 @@ pub fn data_file(workspace: &Path, name: &str) -> PathBuf {
     workspace.join(DATA_DIR).join(name)
 }
 
-/// Read JSON from `path`. A missing, unreadable or malformed file yields `None`.
+/// Read JSON from `path`. A missing, unreadable or malformed file yields
+/// `None`; only a missing one is expected, so the others are logged.
 pub fn load_json<T: DeserializeOwned>(path: &Path) -> Option<T> {
-    let text = std::fs::read_to_string(path).ok()?;
-    serde_json::from_str(&text).ok()
+    let text = match std::fs::read_to_string(path) {
+        Ok(text) => text,
+        Err(e) if e.kind() == io::ErrorKind::NotFound => return None,
+        Err(e) => {
+            tracing::warn!("Cannot read {}: {e}", path.display());
+            return None;
+        }
+    };
+    serde_json::from_str(&text)
+        .inspect_err(|e| tracing::warn!("Ignoring malformed {}: {e}", path.display()))
+        .ok()
 }
 
 /// A workspace may come from someone else (a cloned repo), so a planted
@@ -52,7 +62,7 @@ fn create_private(path: &Path) -> io::Result<std::fs::File> {
 pub fn save_json<T: Serialize>(path: &Path, value: &T) -> io::Result<()> {
     let dir = path
         .parent()
-        .ok_or_else(|| io::Error::other("path has no parent"))?;
+        .ok_or_else(|| io::Error::other(format!("{} has no parent", path.display())))?;
     refuse_symlink(dir)?;
     std::fs::create_dir_all(dir)?;
     refuse_symlink(path)?;
@@ -66,8 +76,11 @@ pub fn save_json<T: Serialize>(path: &Path, value: &T) -> io::Result<()> {
                 .and_then(|()| file.sync_all())
         })
         .and_then(|()| std::fs::rename(&tmp, path));
-    if result.is_err() {
-        let _ = std::fs::remove_file(&tmp);
+    if result.is_err()
+        && let Err(e) = std::fs::remove_file(&tmp)
+        && e.kind() != io::ErrorKind::NotFound
+    {
+        tracing::warn!("Cannot remove temp file {}: {e}", tmp.display());
     }
     result
 }

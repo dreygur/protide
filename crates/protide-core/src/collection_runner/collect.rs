@@ -6,14 +6,14 @@ use std::path::{Path, PathBuf};
 
 use http_parser::Request;
 
-/// Extension of a request file.
-const REQUEST_EXT: &str = "http";
+use super::RunError;
+use crate::HTTP_EXT;
 
 /// One run entry: a parsed request, or the reason its file gave none.
 pub(super) struct Found {
     pub name: String,
     pub path: PathBuf,
-    pub request: Result<Request, String>,
+    pub request: Result<Request, RunError>,
 }
 
 /// The name a request shows in the run: its `@name`, else the file stem,
@@ -55,7 +55,10 @@ fn read_file(path: &Path, out: &mut Vec<Found>) {
                 .map(|n| n.to_string_lossy().to_string())
                 .unwrap_or_default(),
             path: path.to_path_buf(),
-            request: Err(format!("Cannot read {}: {}", path.display(), e)),
+            request: Err(RunError::Unreadable {
+                path: path.to_path_buf(),
+                detail: e,
+            }),
         }),
     }
 }
@@ -87,7 +90,7 @@ fn collect_dir(dir: &Path, seen: &mut HashSet<PathBuf>, out: &mut Vec<Found>) {
         }
         if path.is_dir() {
             collect_dir(&path, seen, out);
-        } else if path.extension().and_then(|e| e.to_str()) == Some(REQUEST_EXT) {
+        } else if path.extension().and_then(|e| e.to_str()) == Some(HTTP_EXT) {
             read_file(&path, out);
         }
     }

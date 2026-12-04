@@ -1,6 +1,5 @@
-//! Code generation module
-//!
-//! Generates client code from HTTP requests in various languages.
+//! Turns a request into client code the user can paste into a project or a
+//! terminal, in one of several languages.
 
 mod curl;
 mod go;
@@ -8,6 +7,7 @@ mod javascript;
 mod python;
 mod rust;
 
+use crate::{CONTENT_TYPE, JSON_MIME};
 use curl::generate_curl;
 use go::generate_go;
 use javascript::generate_javascript;
@@ -17,10 +17,15 @@ use rust::generate_rust;
 /// Supported code generation languages
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Language {
+    /// A `curl` command line.
     Curl,
+    /// A script using the `requests` library.
     Python,
+    /// A `fetch` call.
     JavaScript,
+    /// A program using `net/http`.
     Go,
+    /// A program using `reqwest`.
     Rust,
 }
 
@@ -48,18 +53,24 @@ impl Language {
     }
 }
 
-/// Request data for code generation
+/// The request as the editor holds it. `generate` drops what the app would
+/// not send, so callers pass it unfiltered.
 #[derive(Debug, Clone)]
 pub struct CodegenRequest {
+    /// Method as typed; a custom method is kept, not rejected.
     pub method: String,
+    /// URL written into the code as given; generators escape it.
     pub url: String,
+    /// Enabled headers, in order.
     pub headers: Vec<(String, String)>,
+    /// Body text, dropped for GET and DELETE and when blank.
     pub body: Option<String>,
     /// Content type implied by the body editor mode, used when no header sets one.
     pub content_type: Option<String>,
 }
 
 impl CodegenRequest {
+    /// A request with no headers and no body.
     pub fn new(method: &str, url: &str) -> Self {
         Self {
             method: method.to_string(),
@@ -70,16 +81,19 @@ impl CodegenRequest {
         }
     }
 
+    /// Replace the headers.
     pub fn with_headers(mut self, headers: Vec<(String, String)>) -> Self {
         self.headers = headers;
         self
     }
 
+    /// Replace the body; `generate` decides whether it is sent.
     pub fn with_body(mut self, body: Option<String>) -> Self {
         self.body = body;
         self
     }
 
+    /// Set the body mode's content type, used only when no header names one.
     pub fn with_content_type(mut self, content_type: &str) -> Self {
         self.content_type = Some(content_type.to_string());
         self
@@ -101,7 +115,7 @@ fn is_json(request: &CodegenRequest) -> bool {
     request
         .headers
         .iter()
-        .any(|(k, v)| k.eq_ignore_ascii_case("content-type") && v.contains("application/json"))
+        .any(|(k, v)| k.eq_ignore_ascii_case(CONTENT_TYPE) && v.contains(JSON_MIME))
 }
 
 /// The app sends a body for every method except GET and DELETE.
@@ -120,7 +134,7 @@ fn as_sent(request: &CodegenRequest) -> CodegenRequest {
     if body.is_some()
         && let Some(content_type) = &request.content_type
     {
-        crate::execution::add_default_header(&mut headers, "Content-Type", content_type);
+        crate::execution::add_default_header(&mut headers, CONTENT_TYPE, content_type);
     }
     CodegenRequest {
         headers,
@@ -176,7 +190,7 @@ mod tests {
         }
     }
 
-    /// Non-ASCII text must survive codegen intact rather than being mangled
+    /// Text outside ASCII must survive codegen intact rather than being mangled
     /// or dropped by the escaping routines.
     #[test]
     fn test_all_generators_preserve_unicode() {

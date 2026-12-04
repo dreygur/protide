@@ -83,7 +83,7 @@ impl RequestPanel {
         if matches!(self.graphql_schema, GraphqlSchemaState::Loading) {
             self.graphql_schema = GraphqlSchemaState::Idle;
         }
-        log::info!("{}", CANCELLED);
+        tracing::info!("{}", CANCELLED);
         self.response_panel
             .update(cx, |panel, cx| panel.set_error(CANCELLED.to_string(), cx));
         if let Some(console) = &self.console_panel {

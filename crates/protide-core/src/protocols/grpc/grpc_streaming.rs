@@ -1,7 +1,9 @@
 //! Async gRPC streaming execution (server, client, bidi)
 
-use super::grpc_encoding::{grpc_decode_message, grpc_encode_message, resolve_method};
-use super::parse_proto_file;
+use super::grpc_encoding::{
+    FRAME_HEADER_LEN, grpc_decode_message, grpc_encode_message, resolve_method,
+};
+use super::{GrpcError, parse_proto_file};
 use hyper::body::Body as _;
 use prost::Message;
 use prost_reflect::DynamicMessage;
@@ -24,7 +26,9 @@ const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
 /// than silently vanishing from the result entirely.
 #[derive(Debug, Clone, Default)]
 pub struct StreamingResult {
+    /// Each decoded reply as pretty JSON, in arrival order.
     pub chunks: Vec<String>,
+    /// Frames that arrived whole but would not decode.
     pub dropped_frames: usize,
     /// From sending the request to the last frame.
     pub elapsed: Duration,
@@ -40,11 +44,13 @@ enum Deadline {
     ConnectOnly,
 }
 
+/// A client for one call, with the URL to post to. Plain `http` (and
+/// `grpc://`) speaks HTTP/2 without TLS, which needs prior knowledge.
 fn build_async_client(
     url: &str,
     method_path: &str,
     deadline: Deadline,
-) -> Result<(reqwest::Client, String), String> {
+) -> Result<(reqwest::Client, String), GrpcError> {
     let http_url = url
         .trim_end_matches('/')
         .replace("grpc://", "http://")
@@ -59,15 +65,13 @@ fn build_async_client(
     if use_h2c {
         builder = builder.http2_prior_knowledge();
     }
-    let client = builder
-        .build()
-        .map_err(|e| format!("Client build error: {}", e))?;
+    let client = builder.build().map_err(GrpcError::Client)?;
     Ok((client, full_url))
 }
 
 /// Fail on a non zero `grpc-status` in `headers`, which may be the response
 /// headers (a trailers only reply) or the trailers.
-fn check_grpc_status(headers: &reqwest::header::HeaderMap) -> Result<(), String> {
+fn check_grpc_status(headers: &reqwest::header::HeaderMap) -> Result<(), GrpcError> {
     let grpc_status = headers
         .get("grpc-status")
         .and_then(|v| v.to_str().ok())
@@ -75,45 +79,51 @@ fn check_grpc_status(headers: &reqwest::header::HeaderMap) -> Result<(), String>
         .unwrap_or(0);
 
     if grpc_status != 0 {
-        let grpc_message = headers
+        let message = headers
             .get("grpc-message")
             .and_then(|v| v.to_str().ok())
             .unwrap_or("Unknown gRPC error")
             .to_string();
-        return Err(format!(
-            "gRPC error status {}: {}",
-            grpc_status, grpc_message
-        ));
+        return Err(GrpcError::Status {
+            code: grpc_status,
+            message,
+        });
     }
     Ok(())
 }
 
+/// `msg_bytes` decoded as the method's output, then as pretty JSON.
+fn decode_reply(
+    method_desc: &prost_reflect::MethodDescriptor,
+    msg_bytes: &[u8],
+) -> Result<String, GrpcError> {
+    let reply =
+        DynamicMessage::decode(method_desc.output(), msg_bytes).map_err(GrpcError::Decode)?;
+    serde_json::to_string_pretty(&reply).map_err(GrpcError::Serialize)
+}
+
+/// Decode every whole frame at the front of `buffer` into `chunks`,
+/// leaving a partial frame for the next read. A frame that fails to decode
+/// is counted in `dropped_frames` and logged, so one bad frame does not end
+/// the stream.
 fn drain_frames(
     buffer: &mut Vec<u8>,
     method_desc: &prost_reflect::MethodDescriptor,
     chunks: &mut Vec<String>,
     dropped_frames: &mut usize,
 ) {
-    while buffer.len() >= 5 {
+    while buffer.len() >= FRAME_HEADER_LEN {
         let msg_len = u32::from_be_bytes([buffer[1], buffer[2], buffer[3], buffer[4]]) as usize;
-        if buffer.len() < 5 + msg_len {
+        if buffer.len() < FRAME_HEADER_LEN + msg_len {
             break;
         }
-        let frame = buffer.drain(..5 + msg_len).collect::<Vec<_>>();
-        let decoded = grpc_decode_message(&frame).and_then(|msg_bytes| {
-            DynamicMessage::decode(method_desc.output(), msg_bytes.as_ref())
-                .map_err(|e| format!("Protobuf decode error: {}", e))
-        });
-        match decoded {
-            Ok(response_msg) => match serde_json::to_string_pretty(&response_msg) {
-                Ok(json) => chunks.push(json),
-                Err(e) => {
-                    log::warn!("gRPC stream frame dropped (JSON serialize error): {}", e);
-                    *dropped_frames += 1;
-                }
-            },
+        let frame = buffer
+            .drain(..FRAME_HEADER_LEN + msg_len)
+            .collect::<Vec<_>>();
+        match grpc_decode_message(&frame).and_then(|bytes| decode_reply(method_desc, &bytes)) {
+            Ok(json) => chunks.push(json),
             Err(e) => {
-                log::warn!("gRPC stream frame dropped (decode error): {}", e);
+                tracing::warn!("gRPC stream frame dropped: {}", e);
                 *dropped_frames += 1;
             }
         }
@@ -129,7 +139,7 @@ async fn send_call(
     messages: &[String],
     metadata: Vec<(String, String)>,
     deadline: Deadline,
-) -> Result<(reqwest::Response, Instant), String> {
+) -> Result<(reqwest::Response, Instant), GrpcError> {
     let method_path = method_full_name.trim_start_matches('/');
     let (client, full_url) = build_async_client(url, method_path, deadline)?;
 
@@ -147,7 +157,7 @@ async fn send_call(
             method_desc.input(),
             &mut serde_json::Deserializer::from_str(msg_json),
         )
-        .map_err(|e| format!("JSON parse error: {}", e))?;
+        .map_err(GrpcError::Input)?;
         body.extend_from_slice(&grpc_encode_message(&request_msg.encode_to_vec()));
     }
 
@@ -156,7 +166,7 @@ async fn send_call(
         .body(body)
         .send()
         .await
-        .map_err(|e| format!("gRPC request failed: {}", e))?;
+        .map_err(GrpcError::Send)?;
     check_grpc_status(response.headers())?;
     Ok((response, started))
 }
@@ -166,11 +176,11 @@ async fn send_call(
 async fn read_body(
     response: reqwest::Response,
     mut on_data: impl FnMut(&[u8]),
-) -> Result<(), String> {
+) -> Result<(), GrpcError> {
     let body = axum::http::Response::from(response).into_body();
     let mut body = std::pin::pin!(body);
     while let Some(frame) = std::future::poll_fn(|cx| body.as_mut().poll_frame(cx)).await {
-        let frame = frame.map_err(|e| format!("Read error: {}", e))?;
+        let frame = frame.map_err(|e| GrpcError::Read(e.to_string()))?;
         match frame.into_data() {
             Ok(data) => on_data(&data),
             Err(frame) => {
@@ -190,7 +200,7 @@ async fn stream_replies(
     method_desc: &prost_reflect::MethodDescriptor,
     messages: &[String],
     metadata: Vec<(String, String)>,
-) -> Result<StreamingResult, String> {
+) -> Result<StreamingResult, GrpcError> {
     let (response, started) = send_call(
         url,
         method_full_name,
@@ -226,12 +236,12 @@ pub async fn execute_server_streaming(
     message_json: &str,
     metadata: Vec<(String, String)>,
     proto_path: &Path,
-) -> Result<StreamingResult, String> {
+) -> Result<StreamingResult, GrpcError> {
     let pool = parse_proto_file(proto_path)?;
     let method_desc = resolve_method(&pool, method_full_name)?;
 
     if !method_desc.is_server_streaming() {
-        return Err("Method is not server streaming".to_string());
+        return Err(GrpcError::WrongKind("server streaming"));
     }
     let messages = [message_json.to_string()];
     stream_replies(url, method_full_name, &method_desc, &messages, metadata).await
@@ -245,7 +255,7 @@ pub(super) async fn single_reply(
     method_desc: &prost_reflect::MethodDescriptor,
     messages: &[String],
     metadata: Vec<(String, String)>,
-) -> Result<(String, Duration), String> {
+) -> Result<(String, Duration), GrpcError> {
     let (response, started) = send_call(
         url,
         method_full_name,
@@ -260,11 +270,7 @@ pub(super) async fn single_reply(
     read_body(response, |data| body_bytes.extend_from_slice(data)).await?;
     let elapsed = started.elapsed();
 
-    let msg_bytes = grpc_decode_message(&body_bytes)?;
-    let response_msg = DynamicMessage::decode(method_desc.output(), msg_bytes.as_ref())
-        .map_err(|e| format!("Protobuf decode error: {}", e))?;
-    let json = serde_json::to_string_pretty(&response_msg)
-        .map_err(|e| format!("JSON serialize error: {}", e))?;
+    let json = decode_reply(method_desc, &grpc_decode_message(&body_bytes)?)?;
     Ok((json, elapsed))
 }
 
@@ -276,16 +282,16 @@ pub async fn execute_client_streaming(
     messages: Vec<String>,
     metadata: Vec<(String, String)>,
     proto_path: &Path,
-) -> Result<(String, Duration), String> {
+) -> Result<(String, Duration), GrpcError> {
     if messages.is_empty() {
-        return Err("No messages to send".to_string());
+        return Err(GrpcError::NoMessages);
     }
 
     let pool = parse_proto_file(proto_path)?;
     let method_desc = resolve_method(&pool, method_full_name)?;
 
     if !method_desc.is_client_streaming() {
-        return Err("Method is not client streaming".to_string());
+        return Err(GrpcError::WrongKind("client streaming"));
     }
     single_reply(url, method_full_name, &method_desc, &messages, metadata).await
 }
@@ -298,16 +304,16 @@ pub async fn execute_bidi_streaming(
     messages: Vec<String>,
     metadata: Vec<(String, String)>,
     proto_path: &Path,
-) -> Result<StreamingResult, String> {
+) -> Result<StreamingResult, GrpcError> {
     if messages.is_empty() {
-        return Err("No messages to send".to_string());
+        return Err(GrpcError::NoMessages);
     }
 
     let pool = parse_proto_file(proto_path)?;
     let method_desc = resolve_method(&pool, method_full_name)?;
 
     if !method_desc.is_server_streaming() || !method_desc.is_client_streaming() {
-        return Err("Method is not bidirectional streaming".to_string());
+        return Err(GrpcError::WrongKind("bidirectional streaming"));
     }
     stream_replies(url, method_full_name, &method_desc, &messages, metadata).await
 }
@@ -317,7 +323,7 @@ mod tests {
     use super::*;
     use crate::test_support::TempDir;
 
-    /// Writes a minimal .proto file to a uniquely-named temp dir and returns
+    /// Writes a minimal .proto file to a temp dir of its own and returns
     /// the resolved `MethodDescriptor` for `test.TestService/Stream`, whose
     /// reply type has a single `string msg = 1` field. The backing directory is
     /// deleted when the returned guard is dropped.
@@ -358,7 +364,7 @@ mod tests {
         let mut buffer = Vec::new();
         // Frame 1: valid, uncompressed.
         buffer.extend_from_slice(&grpc_encode_message(&encode_reply(&method_desc, "hello")));
-        // Frame 2: corrupt — claims compression but payload isn't valid gzip,
+        // Frame 2: corrupt, as it claims compression but payload isn't valid gzip,
         // so it must fail to decode rather than vanish silently.
         let garbage = b"not gzip data".to_vec();
         buffer.push(1u8); // compression flag set
@@ -481,7 +487,10 @@ mod tests {
         )
         .await
         .expect_err("status 13 in the trailers must fail the call");
-        assert!(err.contains("13") && err.contains("boom"), "{err}");
+        assert!(
+            matches!(&err, GrpcError::Status { code: 13, message } if message == "boom"),
+            "{err}"
+        );
     }
 
     /// REGRESSION: the whole call timeout also covered the body, cutting

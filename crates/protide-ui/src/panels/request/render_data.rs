@@ -191,7 +191,7 @@ impl RequestPanel {
             row: result.row,
             status: result.result.as_ref().ok().map(|r| r.status),
             passed: result.result.is_ok(),
-            error: result.result.err(),
+            error: result.result.err().map(|e| e.to_string()),
         });
         cx.notify();
     }
@@ -234,6 +234,7 @@ impl RequestPanel {
         cx.spawn(async move |panel, cx| {
             let result = run_blocking(cx, move || {
                 run_data_driven(&request, &csv_content, env_vars, &settings, tx)
+                    .map_err(|e| e.to_string())
             })
             .await
             .unwrap_or_else(|_| Err("Data run thread panicked".to_string()));

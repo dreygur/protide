@@ -1,11 +1,14 @@
-//! Environment model for variable substitution
+//! Environments: named sets of `{{variable}}` values a request is sent with.
 
 use crate::storage::{data_file, load_json, save_json};
 use indexmap::IndexMap;
 use serde::{Deserialize, Serialize};
+use std::ops::Range;
 use std::path::Path;
 
 const ENVIRONMENTS_FILE: &str = "environments.json";
+const OPEN: &str = "{{";
+const CLOSE: &str = "}}";
 
 /// On disk shape of `<workspace>/.protide/environments.json`. The active
 /// environment is stored by name so it survives reordering and deletion.
@@ -20,7 +23,7 @@ struct EnvironmentsFile {
 pub struct Environment {
     /// Environment name
     pub name: String,
-    /// Variables in this environment
+    /// Variables in this environment, in the order the user added them.
     pub variables: IndexMap<String, String>,
 }
 
@@ -43,27 +46,30 @@ impl Environment {
         self.variables.insert(key.into(), value.into());
     }
 
-    /// Remove a variable
+    /// Remove a variable, keeping the order of the rest.
     pub fn remove(&mut self, key: &str) {
         self.variables.shift_remove(key);
     }
 
-    /// Substitute variables in a string
-    /// Variables are in the format {{variable_name}}
+    /// The name inside a span `variable_spans` returned.
+    fn span_name<'a>(input: &'a str, span: &Range<usize>) -> &'a str {
+        &input[span.start + OPEN.len()..span.end - CLOSE.len()]
+    }
+
+    /// Replace every `{{name}}` this environment defines; unknown ones stay.
     ///
-    /// Performs a single left-to-right scan over `input`, looking up each
-    /// `{{name}}` occurrence directly in `variables`. Substituted values are
-    /// copied verbatim into the output and never re-scanned, so a value that
-    /// itself contains `{{...}}`-shaped text (e.g. one set via `@set` from a
-    /// prior response) cannot be expanded a second time, and the result no
-    /// longer depends on map iteration order.
+    /// Performs a single scan from left to right over `input`, looking up
+    /// each `{{name}}` occurrence directly in `variables`. Substituted values
+    /// are copied verbatim into the output and never scanned again, so a
+    /// value that itself contains text shaped like `{{...}}` (e.g. one set
+    /// via `@set` from a prior response) cannot be expanded a second time,
+    /// and the result does not depend on map iteration order.
     pub fn substitute(&self, input: &str) -> String {
         let mut result = String::with_capacity(input.len());
         let mut copied = 0;
         for span in Self::variable_spans(input) {
             result.push_str(&input[copied..span.start]);
-            let name = &input[span.start + 2..span.end - 2];
-            match self.variables.get(name) {
+            match self.variables.get(Self::span_name(input, &span)) {
                 Some(value) => result.push_str(value),
                 None => result.push_str(&input[span.clone()]),
             }
@@ -73,29 +79,134 @@ impl Environment {
         result
     }
 
-    /// Get all variable names referenced in a string (simple parser, no regex)
+    /// Every variable name referenced in `input`, in order, repeats included.
     pub fn find_variables(input: &str) -> Vec<String> {
         Self::variable_spans(input)
-            .into_iter()
-            .map(|span| input[span.start + 2..span.end - 2].to_string())
+            .iter()
+            .map(|span| Self::span_name(input, span).to_string())
             .filter(|name| !name.is_empty())
             .collect()
     }
 
     /// The byte range of every `{{...}}` reference in `input`, braces
     /// included, found the way `substitute` finds them.
-    pub fn variable_spans(input: &str) -> Vec<std::ops::Range<usize>> {
+    pub fn variable_spans(input: &str) -> Vec<Range<usize>> {
         let mut spans = Vec::new();
         let mut from = 0;
-        while let Some(open) = input[from..].find("{{").map(|i| from + i) {
-            let Some(close) = input[open + 2..].find("}}") else {
+        while let Some(open) = input[from..].find(OPEN).map(|i| from + i) {
+            let inner = open + OPEN.len();
+            let Some(close) = input[inner..].find(CLOSE) else {
                 break;
             };
-            let end = open + 2 + close + 2;
+            let end = inner + close + CLOSE.len();
             spans.push(open..end);
             from = end;
         }
         spans
+    }
+}
+
+/// Every environment of a workspace and which one requests use.
+#[derive(Debug, Clone, Default)]
+pub struct EnvironmentState {
+    /// All available environments
+    pub environments: Vec<Environment>,
+    /// Index of the active environment (None = no environment)
+    pub active_index: Option<usize>,
+}
+
+impl EnvironmentState {
+    /// The environments a new workspace starts with, Development active.
+    /// Values that would be secrets start empty.
+    pub fn new() -> Self {
+        let mut dev = Environment::new("Development");
+        dev.set("base_url", "http://localhost:3000");
+        dev.set("api_key", "");
+
+        let mut prod = Environment::new("Production");
+        prod.set("base_url", "https://api.example.com");
+        prod.set("api_key", "");
+
+        Self {
+            environments: vec![dev, prod],
+            active_index: Some(0),
+        }
+    }
+
+    /// Load the workspace's environments. A missing or unreadable file yields
+    /// the built in defaults so a fresh workspace looks the same as before.
+    pub fn load(workspace: &Path) -> Self {
+        let Some(file) = load_json::<EnvironmentsFile>(&data_file(workspace, ENVIRONMENTS_FILE))
+        else {
+            return Self::new();
+        };
+        let active_index = file
+            .active
+            .and_then(|name| file.environments.iter().position(|e| e.name == name));
+        Self {
+            environments: file.environments,
+            active_index,
+        }
+    }
+
+    /// Write the environments and the active environment name for `workspace`.
+    pub fn save(&self, workspace: &Path) -> std::io::Result<()> {
+        let file = EnvironmentsFile {
+            environments: self.environments.clone(),
+            active: self.active().map(|e| e.name.clone()),
+        };
+        save_json(&data_file(workspace, ENVIRONMENTS_FILE), &file)
+    }
+
+    /// Get the active environment
+    pub fn active(&self) -> Option<&Environment> {
+        self.active_index.and_then(|i| self.environments.get(i))
+    }
+
+    /// Get the active environment mutably
+    pub fn active_mut(&mut self) -> Option<&mut Environment> {
+        self.active_index.and_then(|i| self.environments.get_mut(i))
+    }
+
+    /// Make `index` active, or none; an index past the end changes nothing.
+    pub fn set_active(&mut self, index: Option<usize>) {
+        match index {
+            Some(i) if i < self.environments.len() => self.active_index = Some(i),
+            Some(_) => {}
+            None => self.active_index = None,
+        }
+    }
+
+    /// Add a new environment
+    pub fn add_environment(&mut self, env: Environment) {
+        self.environments.push(env);
+    }
+
+    /// Remove an environment by index. The last one is never removed, and
+    /// the active index follows its environment, or falls back to the first.
+    pub fn remove_environment(&mut self, index: usize) {
+        if index >= self.environments.len() || self.environments.len() <= 1 {
+            return;
+        }
+        self.environments.remove(index);
+        self.active_index = match self.active_index {
+            Some(active) if active == index => Some(0),
+            Some(active) if active > index => Some(active - 1),
+            other => other,
+        };
+    }
+
+    /// Substitute variables in a string using the active environment
+    pub fn substitute(&self, input: &str) -> String {
+        match self.active() {
+            Some(env) => env.substitute(input),
+            None => input.to_string(),
+        }
+    }
+
+    /// Get environment names for display
+    pub fn environment_names(&self) -> Vec<&str> {
+        self.environments.iter().map(|e| e.name.as_str()).collect()
     }
 }
 
@@ -126,7 +237,7 @@ mod tests {
     /// `{{other_var}}` reference (e.g. a value captured via `@set` from a
     /// prior response in a chain) must be substituted in verbatim and must
     /// NOT be expanded again in the same pass, regardless of which order the
-    /// variables happen to be stored/iterated in.
+    /// variables happen to be stored or iterated in.
     #[test]
     fn test_substitute_does_not_cascade_into_value_containing_variable_syntax() {
         let mut env = Environment::new("test");
@@ -137,9 +248,9 @@ mod tests {
         // {{token}}'s literal value "{{secret}}" must be used verbatim.
         assert_eq!(result, "Authorization: Bearer {{secret}}");
 
-        // Order-independence: inserting in the opposite order must yield the
-        // same result, since a single-pass scan never re-visits substituted
-        // output regardless of map iteration/insertion order.
+        // Inserting in the opposite order must yield the same result, since
+        // one scan never visits substituted output again, whatever the map
+        // iteration or insertion order.
         let mut env2 = Environment::new("test");
         env2.set("token", "{{secret}}");
         env2.set("secret", "LEAKED");
@@ -226,112 +337,5 @@ mod tests {
                 "{body:?}"
             );
         }
-    }
-}
-
-/// Global environment state manager
-#[derive(Debug, Clone, Default)]
-pub struct EnvironmentState {
-    /// All available environments
-    pub environments: Vec<Environment>,
-    /// Index of the active environment (None = no environment)
-    pub active_index: Option<usize>,
-}
-
-impl EnvironmentState {
-    pub fn new() -> Self {
-        // Create default environments
-        let mut dev = Environment::new("Development");
-        dev.set("base_url", "http://localhost:3000");
-        dev.set("api_key", "");
-
-        let mut prod = Environment::new("Production");
-        prod.set("base_url", "https://api.example.com");
-        prod.set("api_key", "");
-
-        Self {
-            environments: vec![dev, prod],
-            active_index: Some(0), // Default to Development
-        }
-    }
-
-    /// Load the workspace's environments. A missing or unreadable file yields
-    /// the built in defaults so a fresh workspace looks the same as before.
-    pub fn load(workspace: &Path) -> Self {
-        let Some(file) = load_json::<EnvironmentsFile>(&data_file(workspace, ENVIRONMENTS_FILE))
-        else {
-            return Self::new();
-        };
-        let active_index = file
-            .active
-            .and_then(|name| file.environments.iter().position(|e| e.name == name));
-        Self {
-            environments: file.environments,
-            active_index,
-        }
-    }
-
-    /// Write the environments and the active environment name for `workspace`.
-    pub fn save(&self, workspace: &Path) -> std::io::Result<()> {
-        let file = EnvironmentsFile {
-            environments: self.environments.clone(),
-            active: self.active().map(|e| e.name.clone()),
-        };
-        save_json(&data_file(workspace, ENVIRONMENTS_FILE), &file)
-    }
-
-    /// Get the active environment
-    pub fn active(&self) -> Option<&Environment> {
-        self.active_index.and_then(|i| self.environments.get(i))
-    }
-
-    /// Get the active environment mutably
-    pub fn active_mut(&mut self) -> Option<&mut Environment> {
-        self.active_index.and_then(|i| self.environments.get_mut(i))
-    }
-
-    /// Set the active environment by index
-    pub fn set_active(&mut self, index: Option<usize>) {
-        if let Some(i) = index {
-            if i < self.environments.len() {
-                self.active_index = Some(i);
-            }
-        } else {
-            self.active_index = None;
-        }
-    }
-
-    /// Add a new environment
-    pub fn add_environment(&mut self, env: Environment) {
-        self.environments.push(env);
-    }
-
-    /// Remove an environment by index
-    pub fn remove_environment(&mut self, index: usize) {
-        if index < self.environments.len() && self.environments.len() > 1 {
-            self.environments.remove(index);
-            // Adjust active index if needed
-            if let Some(active) = self.active_index {
-                if active == index {
-                    self.active_index = Some(0);
-                } else if active > index {
-                    self.active_index = Some(active - 1);
-                }
-            }
-        }
-    }
-
-    /// Substitute variables in a string using the active environment
-    pub fn substitute(&self, input: &str) -> String {
-        if let Some(env) = self.active() {
-            env.substitute(input)
-        } else {
-            input.to_string()
-        }
-    }
-
-    /// Get environment names for display
-    pub fn environment_names(&self) -> Vec<&str> {
-        self.environments.iter().map(|e| e.name.as_str()).collect()
     }
 }

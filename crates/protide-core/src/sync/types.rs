@@ -1,25 +1,40 @@
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
+use std::sync::Arc;
+use tracing::warn;
 use uuid::Uuid;
 
+use super::error::SyncError;
+
+/// Schema version of the entries this build writes.
+pub(crate) const ENTRY_VERSION: u32 = 1;
+
+/// FNV 1a offset basis (64 bit), fixed by the FNV specification.
+const FNV_OFFSET: u64 = 0xcbf2_9ce4_8422_2325;
+/// FNV 1a prime (64 bit), fixed by the FNV specification.
+const FNV_PRIME: u64 = 0x0100_0000_01b3;
+
+/// Words of the first half of a display name.
 pub(crate) const ADJECTIVES: &[&str] = &[
     "apple", "brave", "calm", "dark", "eager", "fancy", "golden", "happy", "ivory", "jolly",
     "keen", "lucky", "merry", "noble", "orange", "proud", "quiet", "rapid", "sharp", "tidy",
 ];
+/// Words of the second half of a display name.
 pub(crate) const NOUNS: &[&str] = &[
     "banana", "cherry", "dragon", "eagle", "falcon", "garden", "hammer", "island", "jaguar",
     "knight", "lemon", "mango", "ninja", "ocean", "pilot", "queen", "river", "silver", "tiger",
     "union",
 ];
 
-/// FNV-1a: unlike `DefaultHasher`, its output never changes between Rust
+/// FNV 1a: unlike `DefaultHasher`, its output never changes between Rust
 /// releases, so a name derived from it stays the same across upgrades.
 fn stable_hash(s: &str) -> u64 {
-    s.bytes().fold(0xcbf2_9ce4_8422_2325, |h, b| {
-        (h ^ u64::from(b)).wrapping_mul(0x0100_0000_01b3)
+    s.bytes().fold(FNV_OFFSET, |h, b| {
+        (h ^ u64::from(b)).wrapping_mul(FNV_PRIME)
     })
 }
 
+/// `word` with its first letter in upper case.
 fn capitalized(word: &str) -> String {
     let mut chars = word.chars();
     chars
@@ -27,11 +42,13 @@ fn capitalized(word: &str) -> String {
         .map_or_else(String::new, |c| c.to_uppercase().chain(chars).collect())
 }
 
-/// Unique node identifier
+/// Identity of a node, the tie break of last writer wins. Persisted so a
+/// node keeps it across restarts (`load_or_create_node_id`).
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct NodeId(pub String);
 
 impl NodeId {
+    /// A fresh random id.
     pub fn new() -> Self {
         Self(Uuid::new_v4().to_string())
     }
@@ -53,19 +70,25 @@ impl Default for NodeId {
     }
 }
 
-/// Type of data being synced
+/// What an entry holds, which decides how the UI applies it. The names are
+/// wire format: peers on older versions must still parse them.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum DataType {
+    /// A collection folder
     Collection,
+    /// One saved request
     Request,
+    /// An environment and its variables
     Environment,
+    /// Which environment is active
     EnvironmentState,
+    /// Settings of a collection
     CollectionMeta,
-    /// Actual workspace file content (path + bytes encoded as JSON)
+    /// A workspace file whole: its path and content as JSON
     WorkspaceFile,
 }
 
-/// A single CRDT entry - the atomic unit of sync
+/// A single CRDT entry, the unit of sync: one last writer wins register
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct CrdtEntry {
     /// Globally unique ID for this entry
@@ -74,17 +97,20 @@ pub struct CrdtEntry {
     pub data_type: DataType,
     /// Serialized data payload (JSON)
     pub data: String,
-    /// wall-clock timestamp (ms since epoch); local writes monotonically increment via max(), cross-machine clock skew is a known LWW limitation
+    /// Wall clock time of the write (ms since the epoch). Local writes
+    /// always move it forward; skew between machines is a known limit of
+    /// last writer wins.
     pub timestamp: u64,
     /// Node that authored this version
     pub node_id: String,
     /// Whether this entry is deleted (tombstone)
     pub deleted: bool,
-    /// Schema version for future-proofing
+    /// Schema version, so a later format can tell old entries apart
     pub version: u32,
 }
 
 impl CrdtEntry {
+    /// A first version of a new entry, written now by `node_id`.
     pub fn new(data_type: DataType, data: String, node_id: &NodeId) -> Self {
         Self {
             id: Uuid::new_v4(),
@@ -93,7 +119,7 @@ impl CrdtEntry {
             timestamp: timestamp_now(),
             node_id: node_id.0.clone(),
             deleted: false,
-            version: 1,
+            version: ENTRY_VERSION,
         }
     }
 
@@ -103,8 +129,8 @@ impl CrdtEntry {
     /// The payload tie break is what makes the order total: node ids are
     /// not guaranteed unique (the id is persisted under config_dir, so a
     /// cloned machine image or a synced config directory gives two live
-    /// nodes the same one). Without it, two same millisecond edits from one
-    /// node id leave each replica holding whichever it saw first, and the
+    /// nodes the same one). Without it, two edits in one millisecond from
+    /// one node id leave each replica holding whichever it saw first, and the
     /// divergence never heals. Comparing data and deleted is arbitrary but
     /// identical on every replica, which is all convergence needs. Entries
     /// equal on all four are the same write, so neither beats the other.
@@ -125,22 +151,22 @@ pub enum SyncEvent {
     PeerLeft(String),
     /// Live probe activity
     LiveActivity(LiveActivity),
-    /// A sync backend became ready/unready
+    /// A sync backend became ready or stopped
     BackendStatus { backend: SyncBackend, ready: bool },
-    /// Error occurred
-    SyncError(String),
-    /// PAKE handshake completed successfully - both sides derived the shared key
+    /// A backend failed. Shared, as events are cloned and errors are not.
+    SyncError(Arc<SyncError>),
+    /// PAKE handshake completed: both sides proved the same shared key
     HandshakeComplete { peer_id: String, peer_name: String },
-    /// PAKE handshake failed (wrong code or crypto error)
-    HandshakeFailed { reason: String },
+    /// PAKE handshake failed: the peer used another code or never answered
+    HandshakeFailed { reason: Arc<SyncError> },
     /// Pairing stopped answering after repeated forced code rotations; it
     /// resumes when the pairing window is opened again
     PairingPaused,
     /// Internal P2P diagnostic log (mDNS discovery, PAKE steps, DHT events)
     P2PDiagnostic(String),
-    /// Our own libp2p listen multiaddress - logged once on startup
+    /// Our own libp2p listen multiaddress, logged once on startup
     LocalAddr(String),
-    /// A workspace file arrived from a peer - write to disk and refresh
+    /// A workspace file arrived from a peer: write it to disk and refresh
     FileReceived {
         relative_path: String,
         content: String,
@@ -151,23 +177,34 @@ pub enum SyncEvent {
     },
 }
 
-/// Live activity from a peer (response console output)
+/// A request a peer finished, as its live probe broadcast it. The field
+/// names are wire format.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct LiveActivity {
+    /// Id of the sending node, so a node drops its own broadcasts
     pub node_id: String,
+    /// Display name of the sending node
     pub node_name: String,
+    /// Name of the request in its collection
     pub request_name: String,
+    /// HTTP status of the response
     pub status: u16,
+    /// How long the request took
     pub time_ms: u64,
+    /// HTTP method
     pub method: String,
+    /// URL without query, fragment or credentials (`shareable_url`)
     pub url: String,
 }
 
-/// Which sync backend is in use
+/// Which sync backend an event is about
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum SyncBackend {
+    /// A shared folder (Dropbox, Drive, git)
     FileSystem,
+    /// libp2p over the LAN
     P2P,
+    /// UDP broadcast of live activity
     LiveProbe,
 }
 
@@ -238,8 +275,8 @@ impl SyncConfig {
             .unwrap_or_default();
         #[cfg(feature = "pake-auth")]
         let (pairing_code, group_secret) = (
-            Some(super::pake::generate_pairing_code()),
-            group_secret.or_else(|| Some(super::pake::generate_group_secret())),
+            Some(super::pairing_code::generate_pairing_code()),
+            group_secret.or_else(|| Some(super::pairing_code::generate_group_secret())),
         );
         #[cfg(not(feature = "pake-auth"))]
         let pairing_code = None;
@@ -256,6 +293,8 @@ impl SyncConfig {
 }
 
 /// Load the persisted NodeId from `path`, or create and save a new one.
+/// A failed save is logged: the node still runs, under an id that changes
+/// on the next start.
 pub fn load_or_create_node_id(path: &std::path::Path) -> NodeId {
     if let Ok(s) = std::fs::read_to_string(path) {
         let s = s.trim().to_string();
@@ -264,13 +303,22 @@ pub fn load_or_create_node_id(path: &std::path::Path) -> NodeId {
         }
     }
     let id = NodeId::new();
-    if let Some(parent) = path.parent() {
-        let _ = std::fs::create_dir_all(parent);
+    let saved = match path.parent() {
+        Some(parent) => std::fs::create_dir_all(parent),
+        None => Ok(()),
     }
-    let _ = std::fs::write(path, &id.0);
+    .and_then(|()| std::fs::write(path, &id.0));
+    if let Err(e) = saved {
+        warn!(
+            "[Sync] Cannot save the node id to {}: {}",
+            path.display(),
+            e
+        );
+    }
     id
 }
 
+/// Now on the wall clock, in ms since the epoch: the timestamp of a write.
 pub(crate) fn timestamp_now() -> u64 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
@@ -346,7 +394,7 @@ mod tests {
         }
     }
 
-    /// Malformed or future-version entries from a peer must be a clean parse
+    /// Malformed entries, or entries of a later version, from a peer must be a clean parse
     /// error, never a panic.
     #[test]
     fn test_malformed_entries_are_rejected_cleanly() {
@@ -368,7 +416,7 @@ mod tests {
 
     /// Of two different versions exactly one wins, whichever side compares,
     /// including the same timestamp from the same node id, and a version
-    /// never beats itself, so re-applying one is a no-op.
+    /// never beats itself, so applying one again changes nothing.
     #[test]
     fn exactly_one_of_two_versions_wins() {
         let base = entry(100, "aaaa", "a");
@@ -430,7 +478,8 @@ mod tests {
         let padded = tmp.write("padded", b"  abcd-1234 \n");
         assert_eq!(load_or_create_node_id(&padded).0, "abcd-1234");
 
-        // An empty/whitespace-only file must yield a fresh, persisted id.
+        // A file that is empty or only whitespace must yield a fresh,
+        // persisted id.
         let empty = tmp.write("empty", b"   \n");
         let created = load_or_create_node_id(&empty);
         assert!(!created.0.is_empty());

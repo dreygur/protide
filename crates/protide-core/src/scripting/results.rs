@@ -38,7 +38,7 @@ impl TestResult {
     }
 }
 
-/// Modifications to request from pre-script
+/// Changes the pre request script made to the request
 #[derive(Debug, Clone, Default)]
 pub struct ModifiedRequest {
     /// Modified URL (if changed)
@@ -96,7 +96,7 @@ pub struct ScriptOutcome {
     pub test_results: Vec<TestResult>,
     /// Console output (from console.log, etc.)
     pub console_output: Vec<String>,
-    /// Request modifications (from pre-script)
+    /// Request changes, from the pre request script
     pub modified_request: ModifiedRequest,
     /// Environment variable changes (key, value)
     pub env_changes: Vec<(String, String)>,

@@ -29,14 +29,14 @@ pub(crate) struct WsRecording {
 impl WsRecording {
     /// First upgrade header value for `name` (case insensitive).
     pub(crate) fn header(&self, name: &str) -> Option<&str> {
-        super::test_server::find_header(&self.headers, name)
+        super::mock_http_server::find_header(&self.headers, name)
     }
 }
 
 /// Records the upgrade request headers.
-struct HeaderRecorder(Arc<Mutex<WsRecording>>);
+struct MockHeaderRecorder(Arc<Mutex<WsRecording>>);
 
-impl Callback for HeaderRecorder {
+impl Callback for MockHeaderRecorder {
     fn on_request(self, req: &Request, resp: Response) -> Result<Response, ErrorResponse> {
         self.0.lock().expect("recording lock").headers = req
             .headers()
@@ -65,7 +65,7 @@ async fn serve(
     let Ok(Ok((stream, _))) = tokio::time::timeout(SOCKET_TIMEOUT, listener.accept()).await else {
         return;
     };
-    let recorder = HeaderRecorder(Arc::clone(&rec));
+    let recorder = MockHeaderRecorder(Arc::clone(&rec));
     let Ok(Ok(mut ws)) = tokio::time::timeout(
         SOCKET_TIMEOUT,
         tokio_tungstenite::accept_hdr_async(stream, recorder),
@@ -95,12 +95,12 @@ async fn serve(
     }
 }
 
-pub(crate) struct WsTestServer {
+pub(crate) struct MockWsServer {
     url: String,
     recording: Arc<Mutex<WsRecording>>,
 }
 
-impl WsTestServer {
+impl MockWsServer {
     /// Serve one client, sending it `frames` right after the upgrade.
     pub(crate) fn spawn(frames: Vec<Message>) -> Self {
         Self::start(frames, Ending::AwaitClose)

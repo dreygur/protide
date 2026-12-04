@@ -1,4 +1,4 @@
-// Mimics the Protide pairing flyout panel (w=260px, accent-bordered)
+// Mimics the Protide pairing flyout panel (w=260px, accent border)
 import { tint } from "../../../lib/theme";
 import { ChevronDown, Copy, Network } from "../icons";
 

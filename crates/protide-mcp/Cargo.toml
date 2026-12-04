@@ -1,6 +1,6 @@
 [package]
 name = "protide-mcp"
-description = "MCP stdio server for Protide - exposes HTTP execution as AI-callable tools"
+description = "MCP stdio server for Protide that lets AI tools run HTTP requests"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
@@ -13,6 +13,9 @@ path = "src/main.rs"
 protide-core = { path = "../protide-core" }
 serde = { workspace = true }
 serde_json = { workspace = true }
+
+[dev-dependencies]
+protide-core = { path = "../protide-core", features = ["test-support"] }
 
 [lints]
 workspace = true

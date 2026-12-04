@@ -1,123 +1,42 @@
+//! Sending requests: HTTP and GraphQL with their scripts, and the
+//! WebSocket and Socket.IO sessions.
+
 pub mod cancel;
+mod error;
 pub(crate) mod http;
+/// Loopback HTTP server for tests in this crate and, through the
+/// `test-support` feature, in the crates that depend on it.
+#[cfg(any(test, feature = "test-support"))]
+pub mod mock_http_server;
+#[cfg(test)]
+mod mock_sio_server;
+#[cfg(test)]
+mod mock_ws_server;
 pub mod ring_buffer;
 pub mod sio;
 mod sio_codec;
 mod sio_handshake;
 mod sio_session;
 #[cfg(test)]
-mod sio_test_server;
-#[cfg(test)]
 mod sio_tests;
-#[cfg(test)]
-pub(crate) mod test_server;
 mod tls;
+mod types;
 pub mod ws;
-#[cfg(test)]
-mod ws_test_server;
 
 use std::collections::HashMap;
-use std::time::Duration;
-
-use http_parser::VariableExtraction;
 
 use crate::chaining;
 use crate::scripting::ScriptEngine;
 use crate::scripting::context::{RequestData, ResponseData as ScriptResponseData};
 use crate::scripting::results::TestResult;
 
-pub use cancel::{CANCELLED, CancelToken, run_cancellable};
-pub use http::{run_http, status_text};
-
-/// Body of an HTTP request
-#[derive(Debug, Clone)]
-pub enum ExecutionBody {
-    None,
-    Text(String),
-    Multipart(Vec<FormPart>),
-    Binary(Vec<u8>),
-}
-
-impl ExecutionBody {
-    pub fn as_text(&self) -> Option<String> {
-        match self {
-            ExecutionBody::Text(s) => Some(s.clone()),
-            _ => None,
-        }
-    }
-}
-
-#[derive(Debug, Clone)]
-pub struct FormPart {
-    pub name: String,
-    pub value: FormPartValue,
-}
-
-#[derive(Debug, Clone)]
-pub enum FormPartValue {
-    Text(String),
-    File(std::path::PathBuf),
-}
-
-/// Protocol mode for the request
-#[derive(Debug, Clone)]
-pub enum ExecutionMode {
-    Http,
-    GraphQL {
-        query: String,
-        variables: String,
-        operation_name: Option<String>,
-    },
-}
-
-/// Everything needed to execute a request - all values already env-substituted by the UI
-pub struct ExecutionRequest {
-    pub method: String,
-    pub url: String,
-    pub headers: Vec<(String, String)>,
-    pub body: ExecutionBody,
-    pub mode: ExecutionMode,
-    pub pre_script: String,
-    pub post_script: String,
-    pub tests: String,
-    /// Active environment variables for script context
-    pub env_vars: HashMap<String, String>,
-    pub variable_extractions: Vec<VariableExtraction>,
-    pub timeout_secs: u64,
-    pub verify_ssl: bool,
-    /// Send Chrome's browser headers (User-Agent, Accept, sec-ch-ua and the
-    /// rest), with explicit user headers winning. Headers only: the TLS and
-    /// HTTP/2 fingerprint stay reqwest's own.
-    pub impersonate_browser: bool,
-}
-
-/// Full result of executing a request
-#[derive(Debug, Clone, serde::Serialize)]
-pub struct ExecutionResult {
-    pub status: u16,
-    pub status_text: String,
-    pub headers: Vec<(String, String)>,
-    pub body: String,
-    /// Elapsed time in milliseconds
-    #[serde(serialize_with = "ser_duration_millis")]
-    pub time: Duration,
-    pub size: usize,
-    pub test_results: Vec<TestResult>,
-    pub console_output: Vec<String>,
-    pub env_changes: Vec<(String, String)>,
-    /// Variables the scripts removed. Disjoint from `env_changes`: each key
-    /// lands in whichever list its last script operation chose.
-    pub env_removals: Vec<String>,
-    pub extracted_vars: Vec<(String, String)>,
-    /// Error messages for `@set` extractions that failed (e.g. JSONPath
-    /// didn't match anything). Kept separate from `extracted_vars` so
-    /// callers can surface failures instead of them vanishing silently.
-    pub extraction_errors: Vec<String>,
-}
-
-fn ser_duration_millis<S: serde::Serializer>(d: &Duration, s: S) -> Result<S::Ok, S::Error> {
-    s.serialize_u64(d.as_millis() as u64)
-}
+pub use cancel::{CANCELLED, CancelToken, Interrupted, run_cancellable};
+pub use error::ExecutionError;
+pub use http::status_text;
+use http::{Transport, run_http};
+pub use types::{
+    ExecutionBody, ExecutionMode, ExecutionRequest, ExecutionResult, FormPart, FormPartValue,
+};
 
 /// Append `name: value` unless `headers` already has `name` (case insensitive),
 /// so an explicit user header always wins over a default.
@@ -154,6 +73,7 @@ impl EnvDelta {
         outcome.apply_env(env);
     }
 
+    /// Drop `key` from both lists, so its next operation alone counts.
     fn forget(&mut self, key: &str) {
         self.changes.retain(|(k, _)| k != key);
         self.removals.retain(|k| k != key);
@@ -161,9 +81,14 @@ impl EnvDelta {
 }
 
 /// Execute an HTTP/GraphQL request including pre/post scripts and variable extraction.
-/// Blocking - must be called from a background thread (e.g., std::thread::spawn).
-/// A `cancel` before the response arrives ends it with `Err(CANCELLED)`.
-pub fn execute(req: ExecutionRequest, cancel: &CancelToken) -> Result<ExecutionResult, String> {
+/// Blocking: call from a background thread (for example std::thread::spawn).
+/// A `cancel` before the response arrives ends it with
+/// `ExecutionError::Interrupted`, shown as [`CANCELLED`].
+pub fn execute(
+    req: ExecutionRequest,
+    cancel: &CancelToken,
+) -> Result<ExecutionResult, ExecutionError> {
+    let transport = Transport::of(&req);
     let mut url = req.url;
     let mut headers = req.headers;
     let mut body = req.body;
@@ -171,7 +96,7 @@ pub fn execute(req: ExecutionRequest, cancel: &CancelToken) -> Result<ExecutionR
     let mut env = req.env_vars;
     let mut delta = EnvDelta::default();
 
-    // 1. Pre-script: may modify url / headers / body
+    // 1. The pre script may change the URL, headers and body.
     if !req.pre_script.trim().is_empty() {
         let engine = ScriptEngine::new();
 
@@ -184,7 +109,7 @@ pub fn execute(req: ExecutionRequest, cancel: &CancelToken) -> Result<ExecutionR
 
         let outcome = engine
             .run_pre_script(&req.pre_script, &mut ctx)
-            .map_err(|e| format!("Pre-script error: {}", e))?;
+            .map_err(ExecutionError::PreScript)?;
 
         delta.absorb(&outcome, &mut env);
         console_output.extend(outcome.console_output);
@@ -207,19 +132,10 @@ pub fn execute(req: ExecutionRequest, cancel: &CancelToken) -> Result<ExecutionR
     // 2. Execute HTTP
     let raw = run_cancellable(
         cancel,
-        run_http(
-            &url,
-            &req.method,
-            &headers,
-            &body,
-            &req.mode,
-            req.timeout_secs,
-            req.verify_ssl,
-            req.impersonate_browser,
-        ),
+        run_http(&url, &req.method, &headers, &body, &req.mode, transport),
     )?;
 
-    // 3. Post-script + tests
+    // 3. The post script, then the tests.
     let mut test_results: Vec<TestResult> = Vec::new();
     if !req.post_script.trim().is_empty() || !req.tests.trim().is_empty() {
         let engine = ScriptEngine::new();
@@ -239,7 +155,7 @@ pub fn execute(req: ExecutionRequest, cancel: &CancelToken) -> Result<ExecutionR
                     delta.absorb(&outcome, &mut env);
                     console_output.extend(outcome.console_output);
                 }
-                Err(e) => console_output.push(format!("Post-script error: {}", e)),
+                Err(e) => console_output.push(format!("Post script error: {}", e)),
             }
         }
         if !req.tests.trim().is_empty() {
@@ -259,14 +175,9 @@ pub fn execute(req: ExecutionRequest, cancel: &CancelToken) -> Result<ExecutionR
     // Skipped when empty: extraction parses the whole body as JSON.
     if !req.variable_extractions.is_empty() {
         for r in chaining::extract_variables(&raw.body, &req.variable_extractions) {
-            if r.success {
-                extracted_vars.push((r.name, r.value));
-            } else {
-                extraction_errors.push(format!(
-                    "@set {}: {}",
-                    r.name,
-                    r.error.unwrap_or_else(|| "extraction failed".to_string())
-                ));
+            match r.error {
+                None => extracted_vars.push((r.name, r.value)),
+                Some(e) => extraction_errors.push(format!("@set {}: {}", r.name, e)),
             }
         }
     }
@@ -290,7 +201,9 @@ pub fn execute(req: ExecutionRequest, cancel: &CancelToken) -> Result<ExecutionR
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::execution::test_server::TestServer;
+    use crate::execution::mock_http_server::MockHttpServer;
+    use http_parser::VariableExtraction;
+    use std::time::Duration;
 
     /// A plain GET against `url` with everything optional left empty.
     fn request(url: String) -> ExecutionRequest {
@@ -315,7 +228,7 @@ mod tests {
     /// instead of silently vanishing from `extracted_vars`.
     #[test]
     fn test_failed_extraction_surfaces_in_extraction_errors() {
-        let server = TestServer::json(r#"{"items": [1, 2, 3]}"#);
+        let server = MockHttpServer::json(r#"{"items": [1, 2, 3]}"#);
 
         let req = ExecutionRequest {
             variable_extractions: vec![
@@ -341,11 +254,11 @@ mod tests {
         assert!(result.extraction_errors[0].contains("bad"));
     }
 
-    /// Everything a pre-script changes must reach the wire: URL, headers
-    /// (set and removed, case-insensitively) and body.
+    /// Everything a pre script changes must reach the wire: URL, headers
+    /// (set and removed, ignoring case) and body.
     #[test]
     fn pre_script_edits_reach_the_wire() {
-        let server = TestServer::json("{}");
+        let server = MockHttpServer::json("{}");
         let req = ExecutionRequest {
             method: "POST".to_string(),
             headers: vec![
@@ -375,23 +288,26 @@ mod tests {
         assert_eq!(sent.header("X-Drop-Me"), None);
     }
 
-    /// A pre-script that throws must abort before anything is sent - the
+    /// A pre script that throws must abort before anything is sent: the
     /// request was never fully prepared.
     #[test]
     fn failing_pre_script_aborts_before_sending() {
-        let server = TestServer::json("{}");
+        let server = MockHttpServer::json("{}");
         let req = ExecutionRequest {
             pre_script: "throw new Error('nope');".to_string(),
             ..request(server.url("/"))
         };
         let err = execute(req, &CancelToken::default()).expect_err("must not send");
-        assert!(err.contains("Pre-script"), "unhelpful error: {err}");
+        assert!(
+            matches!(err, ExecutionError::PreScript(_)),
+            "unhelpful error: {err}"
+        );
         assert!(server.requests().is_empty(), "request was sent anyway");
     }
 
     #[test]
     fn post_script_env_changes_and_tests_are_reported() {
-        let server = TestServer::json(r#"{"id":7}"#);
+        let server = MockHttpServer::json(r#"{"id":7}"#);
         let req = ExecutionRequest {
             post_script: "env.set('id', String(response.json().id));".to_string(),
             tests: "expect(response.status).toBe(200);\nexpect(response.json().id).toBe(7);"
@@ -412,7 +328,7 @@ mod tests {
     /// value the pre script set read back stale.
     #[test]
     fn post_script_sees_pre_script_env_changes() {
-        let server = TestServer::json("{}");
+        let server = MockHttpServer::json("{}");
         let req = ExecutionRequest {
             pre_script: "env.set('nonce', 'n1');".to_string(),
             post_script: "env.set('seen', env.get('nonce'));".to_string(),
@@ -432,7 +348,7 @@ mod tests {
     /// after a set still persisted the set.
     #[test]
     fn env_removals_reach_the_result_in_script_order() {
-        let server = TestServer::json("{}");
+        let server = MockHttpServer::json("{}");
         let req = ExecutionRequest {
             post_script: "env.set('a', '1'); env.remove('a'); env.remove('b'); env.set('b', '2');"
                 .to_string(),
@@ -443,13 +359,12 @@ mod tests {
         assert_eq!(result.env_changes, vec![("b".to_string(), "2".to_string())]);
     }
 
-    /// A post-response script that blows up must not fail the request (the
-    /// response is already in hand) but the error must still be reported -
-    /// otherwise a typo'd script is indistinguishable from one that did
-    /// nothing at all.
+    /// A post response script that blows up must not fail the request (the
+    /// response is already in hand) but the error must still be reported,
+    /// or a script with a typo looks the same as one that did nothing.
     #[test]
     fn broken_post_script_is_reported_without_failing_the_request() {
-        let server = TestServer::json("{}");
+        let server = MockHttpServer::json("{}");
         let req = ExecutionRequest {
             post_script: "this is ( not valid javascript".to_string(),
             ..request(server.url("/"))
@@ -462,7 +377,7 @@ mod tests {
             result
                 .console_output
                 .iter()
-                .any(|l| l.contains("Post-script error")),
+                .any(|l| l.contains("Post script error")),
             "no diagnostic in console: {:?}",
             result.console_output
         );
@@ -472,7 +387,7 @@ mod tests {
     /// report "no tests ran".
     #[test]
     fn broken_tests_script_is_reported() {
-        let server = TestServer::json("{}");
+        let server = MockHttpServer::json("{}");
         let req = ExecutionRequest {
             tests: "expect(response.nope.deep).toBe(1);".to_string(),
             ..request(server.url("/"))
@@ -495,7 +410,7 @@ mod tests {
     /// response.
     #[test]
     fn transport_failure_is_an_error() {
-        let server = TestServer::spawn(vec![String::new()]);
+        let server = MockHttpServer::spawn(vec![String::new()]);
         execute(request(server.url("/")), &CancelToken::default())
             .expect_err("closed connection must error");
     }
@@ -504,7 +419,7 @@ mod tests {
     /// before the server or the request timeout would.
     #[test]
     fn a_cancelled_request_returns_promptly() {
-        let server = TestServer::stalled();
+        let server = MockHttpServer::stalled();
         let token = CancelToken::default();
         let canceller = token.clone();
         std::thread::spawn(move || {
@@ -514,7 +429,10 @@ mod tests {
 
         let start = std::time::Instant::now();
         let err = execute(request(server.url("/")), &token).expect_err("must be cancelled");
-        assert_eq!(err, CANCELLED);
+        assert!(
+            matches!(err, ExecutionError::Interrupted(Interrupted::Cancelled)),
+            "{err}"
+        );
         assert!(
             start.elapsed() < Duration::from_secs(2),
             "took {:?}",

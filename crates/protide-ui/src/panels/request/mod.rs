@@ -117,7 +117,7 @@ use protide_core::execution::{
     CancelToken, ExecutionBody, ExecutionMode, ExecutionRequest, FormPart, FormPartValue,
     add_default_header, run_cancellable,
 };
-pub use script_trust::ScriptTrust;
+pub use script_trust::{ScriptTrust, TrustChoice};
 use std::ops::Range;
 
 /// Summary of a single type from a GraphQL schema introspection response.
@@ -161,8 +161,8 @@ pub struct RequestPanel {
     pub(super) url_scroll_offset: f32,
     /// Scroll the last painted frame applied to the URL text. Click mapping
     /// reads this rather than `url_scroll_offset`, because a click arrives
-    /// against the frame the user saw - which, if the input was not yet
-    /// focused, was painted unscrolled.
+    /// against the frame the user saw, which was painted unscrolled when the
+    /// input was not yet focused.
     pub(super) url_render_scroll: f32,
     _edit_blur_sub: Option<Subscription>,
     pub(super) response_panel: Entity<ResponsePanel>,
@@ -207,10 +207,10 @@ pub struct RequestPanel {
     pub(super) post_script_editor: Entity<InputState>,
     pub(super) tests_editor: Entity<InputState>,
     pub(super) variable_extractions: Vec<VariableExtraction>,
-    pub codegen_content: Option<String>,
-    pub codegen_language: CodegenLanguage,
-    pub codegen_editor: Entity<InputState>,
-    pub import_modal_open: bool,
+    pub(crate) codegen_content: Option<String>,
+    pub(crate) codegen_language: CodegenLanguage,
+    pub(crate) codegen_editor: Entity<InputState>,
+    pub(crate) import_modal_open: bool,
     pub(super) import_text: String,
     pub(super) import_error: Option<String>,
     pub(super) import_editor: Entity<InputState>,
@@ -226,8 +226,8 @@ pub struct RequestPanel {
     pub(super) sio_compose_h: f32,
     /// A drag of the WS or Socket.IO compose divider: start y, start height.
     pub(super) compose_drag: Option<(f32, f32)>,
-    /// Bumped on every `connect_websocket` call; lets the spawned event loop
-    /// detect it belongs to a stale (superseded) connection and no-op.
+    /// Bumped on every `connect_websocket` call, so the spawned event loop
+    /// of a superseded connection sees it is stale and does nothing.
     pub(super) ws_generation: u64,
     pub(super) grpc_message_editor: Entity<InputState>,
     pub(super) grpc_metadata: Vec<KeyValuePair>,
@@ -275,8 +275,8 @@ pub struct RequestPanel {
     /// The WebSocket log filter's text.
     pub(super) ws_filter: String,
     pub(super) sio_active_rooms: Vec<String>,
-    /// Bumped on every `connect_socketio` call; lets the spawned event loop
-    /// detect it belongs to a stale (superseded) connection and no-op.
+    /// Bumped on every `connect_socketio` call, so the spawned event loop
+    /// of a superseded connection sees it is stale and does nothing.
     pub(super) sio_generation: u64,
     sio: sio_options::SioOptions,
     pub(super) kv_col_key_w: f32,
@@ -303,8 +303,8 @@ pub struct RequestPanel {
     /// Set when the file watcher observes `current_file` change on disk
     /// while it's open here. Rendered as a visible warning on the Save
     /// button so the user can't blindly overwrite an external edit without
-    /// at least seeing it happened - cleared on the next successful save or
-    /// the next time the file is (re)loaded.
+    /// at least seeing it happened. Cleared on the next successful save or
+    /// the next load of the file.
     pub(super) external_change_pending: bool,
     pub(super) save_feedback: bool,
     pub(super) custom_method_input: String,

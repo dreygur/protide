@@ -1,11 +1,14 @@
+//! Request bodies from OpenAPI 3 request bodies and Swagger 2 body and form
+//! parameters.
+
 use http_parser::KeyValue;
 use serde_json::Value;
 
-use super::schema::{deref, get_schema_example, is_binary, properties, stated_example, value_text};
+use super::schema::{deref, get_schema_example, is_binary, properties, stated_example};
 use super::{Import, Spec, param_in, param_name, string_list};
+use crate::import::value_text;
+use crate::{CONTENT_TYPE, JSON_MIME as JSON};
 
-const CONTENT_TYPE: &str = "Content-Type";
-const JSON: &str = "application/json";
 const URLENCODED: &str = "application/x-www-form-urlencoded";
 const MULTIPART: &str = "multipart/form-data";
 const FORM_TYPES: [&str; 2] = [URLENCODED, MULTIPART];

@@ -1,3 +1,5 @@
+//! One path item: a request per operation, and warnings for what is left out.
+
 use http_parser::HttpMethod;
 use serde_json::Value;
 
@@ -14,6 +16,8 @@ const METHODS: [&str; 8] = [
 const PATH_ITEM_FIELDS: [&str; 5] = ["$ref", "summary", "description", "servers", "parameters"];
 const EXTENSION_PREFIX: &str = "x-";
 
+/// Warn about keys that are neither operations, path item fields nor
+/// extensions, since their content is dropped.
 fn warn_unknown_methods(path: &str, item: &Value, import: &mut Import) {
     let Some(fields) = item.as_object() else {
         return;
@@ -26,6 +30,7 @@ fn warn_unknown_methods(path: &str, item: &Value, import: &mut Import) {
     }
 }
 
+/// Add a request for every operation of the path item at `path`.
 pub(super) fn parse_path_item(path: &str, item: &Value, spec: &Spec, import: &mut Import) {
     let item = deref(item, spec.root);
     warn_unknown_methods(path, item, import);

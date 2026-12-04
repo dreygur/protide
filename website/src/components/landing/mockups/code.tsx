@@ -1,4 +1,4 @@
-/** Tiny syntax-coloured code renderer for the UI mockups: one span per token. */
+/** Tiny syntax coloured code renderer for the UI mockups: one span per token. */
 export const C = {
   txt: "var(--color-text-secondary)",
   str: "var(--color-method-put)",

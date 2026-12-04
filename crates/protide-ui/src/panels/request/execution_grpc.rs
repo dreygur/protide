@@ -49,7 +49,7 @@ impl RequestPanel {
         let substitute = self.substituter(cx);
         let url = substitute(&self.url);
         let metadata = sent_pairs(&self.grpc_metadata, &substitute);
-        log::info!("gRPC {} {}", url, method.full_name);
+        tracing::info!("gRPC {} {}", url, method.full_name);
 
         self.spawn_request(
             move |cancel| call_grpc(cancel, &url, &method, &message, metadata, &proto_path),

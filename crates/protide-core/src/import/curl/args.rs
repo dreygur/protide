@@ -3,6 +3,8 @@
 use std::iter::Peekable;
 use std::str::Chars;
 
+use super::super::ImportError;
+
 /// Short flags that take a value, which curl also accepts attached (`-XPOST`).
 const SHORT_WITH_VALUE: [&str; 10] = ["-X", "-H", "-d", "-F", "-u", "-A", "-e", "-b", "-o", "-m"];
 
@@ -26,7 +28,7 @@ fn ansi_c_escape(chars: &mut Peekable<Chars>) -> Option<char> {
 }
 
 /// Read the body of a `$'...'` string, up to its closing quote.
-fn ansi_c_string(chars: &mut Peekable<Chars>, out: &mut String) -> Result<(), String> {
+fn ansi_c_string(chars: &mut Peekable<Chars>, out: &mut String) -> Result<(), ImportError> {
     while let Some(ch) = chars.next() {
         match ch {
             '\'' => return Ok(()),
@@ -34,7 +36,7 @@ fn ansi_c_string(chars: &mut Peekable<Chars>, out: &mut String) -> Result<(), St
             _ => out.push(ch),
         }
     }
-    Err("Unterminated $'...' quote".to_string())
+    Err(ImportError::UnterminatedQuote("$'...'"))
 }
 
 /// `-XPOST` becomes `-X`, `POST`; other arguments pass through.
@@ -56,7 +58,7 @@ fn split_attached(args: Vec<String>) -> Vec<String> {
 }
 
 /// Parse cURL command into arguments, handling quotes
-pub(super) fn parse_curl_args(input: &str) -> Result<Vec<String>, String> {
+pub(super) fn parse_curl_args(input: &str) -> Result<Vec<String>, ImportError> {
     let mut args = Vec::new();
     let mut current = String::new();
     let mut in_single_quote = false;
@@ -99,10 +101,10 @@ pub(super) fn parse_curl_args(input: &str) -> Result<Vec<String>, String> {
     }
 
     if in_single_quote {
-        return Err("Unterminated single quote".to_string());
+        return Err(ImportError::UnterminatedQuote("single"));
     }
     if in_double_quote {
-        return Err("Unterminated double quote".to_string());
+        return Err(ImportError::UnterminatedQuote("double"));
     }
 
     Ok(split_attached(args))

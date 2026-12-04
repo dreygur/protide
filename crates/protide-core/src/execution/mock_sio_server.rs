@@ -37,11 +37,11 @@ pub(crate) struct SioRecording {
 impl SioRecording {
     /// First upgrade header value for `name` (case insensitive).
     pub(crate) fn header(&self, name: &str) -> Option<&str> {
-        super::test_server::find_header(&self.headers, name)
+        super::mock_http_server::find_header(&self.headers, name)
     }
 }
 
-pub(crate) struct SioTestServer {
+pub(crate) struct MockSioServer {
     base: String,
     recording: Arc<Mutex<SioRecording>>,
 }
@@ -77,9 +77,9 @@ fn reply_to(sio: &str, rec: &Mutex<SioRecording>) -> Option<String> {
 
 /// Records the upgrade request headers. A type rather than a closure, as the
 /// callback's error type is tungstenite's and the trait fixes its size.
-struct HeaderRecorder(Arc<Mutex<SioRecording>>);
+struct MockHeaderRecorder(Arc<Mutex<SioRecording>>);
 
-impl Callback for HeaderRecorder {
+impl Callback for MockHeaderRecorder {
     fn on_request(self, req: &Request, resp: Response) -> Result<Response, ErrorResponse> {
         self.0.lock().expect("recording lock").headers = req
             .headers()
@@ -107,7 +107,7 @@ async fn serve(
     let Ok(Ok((stream, _))) = tokio::time::timeout(SOCKET_TIMEOUT, listener.accept()).await else {
         return;
     };
-    let recorder = HeaderRecorder(Arc::clone(&rec));
+    let recorder = MockHeaderRecorder(Arc::clone(&rec));
     let Ok(Ok(mut ws)) = tokio::time::timeout(
         SOCKET_TIMEOUT,
         tokio_tungstenite::accept_hdr_async(stream, recorder),
@@ -142,7 +142,7 @@ async fn serve(
     }
 }
 
-impl SioTestServer {
+impl MockSioServer {
     pub(crate) fn spawn() -> Self {
         Self::start(Script::default())
     }

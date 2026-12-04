@@ -1,14 +1,11 @@
 //! The sidebar views: the workspace file tree, request history and
 //! environments, one at a time, plus the title bar environment picker.
 
-use log::{error, info, warn};
+use tracing::{error, info, warn};
 
 use crate::main_window::{MainWindow, SidebarView};
-use gpui::{
-    Context, Entity, EventEmitter, FocusHandle, Pixels, Point, Subscription, WeakEntity, prelude::*,
-};
+use gpui::{Context, Entity, EventEmitter, Pixels, Point, Subscription, WeakEntity, prelude::*};
 use std::fs;
-use std::ops::Range;
 use std::path::PathBuf;
 use std::rc::Rc;
 
@@ -22,9 +19,10 @@ use crate::components::icons::{
     ICON_SETTINGS, ICON_SM, ICON_TIMER, ICON_TRASH, icon,
 };
 use crate::components::tooltip_text;
-use crate::components::{ActionRow, SELECTION_ALPHA, TextView, icon_btn, text_view};
+use crate::components::{ActionRow, icon_btn};
 use crate::last_paths;
 use crate::theme;
+use gpui_component::input::InputState;
 use http_parser::Protocol;
 use protide_core::models::{Environment, EnvironmentState};
 
@@ -34,7 +32,6 @@ mod file_create;
 mod history;
 mod import_write;
 mod init;
-mod input_mouse;
 mod render;
 mod render_context_menu;
 mod render_env;
@@ -49,6 +46,8 @@ mod render_tree;
 mod render_tree_row;
 #[cfg(test)]
 mod tests_gpui;
+#[cfg(test)]
+mod tests_inputs;
 mod tree_nav;
 mod tree_ops;
 mod tree_scan;
@@ -131,27 +130,20 @@ pub struct ExplorerPanel {
     pub(super) collection_items: Vec<CollectionItem>,
     pub(super) env_state: EnvironmentState,
     pub(super) env_dropdown_open: bool,
+    /// The cell whose input has the keyboard.
     pub(super) active_edit: Option<EnvEditTarget>,
-    pub(super) edit_selection: Range<usize>,
-    pub(super) edit_focus: FocusHandle,
     pub(super) new_env_name: String,
     pub(super) show_new_env_input: bool,
-    pub(super) edit_undo_stack: std::collections::VecDeque<(EnvEditTarget, String, Range<usize>)>,
-    pub(super) edit_redo_stack: std::collections::VecDeque<(EnvEditTarget, String, Range<usize>)>,
-    pub(super) edit_is_selecting: bool,
-    pub(super) edit_input_origins: std::collections::HashMap<EnvEditTarget, f32>,
-    pub(super) edit_scroll_offsets: std::collections::HashMap<EnvEditTarget, f32>,
-    pub(super) edit_input_widths: std::collections::HashMap<EnvEditTarget, f32>,
-    pub(super) _edit_blur_sub: Option<Subscription>,
+    /// One input per env cell and for the new environment name, made on first draw.
+    pub(super) cell_inputs: std::collections::HashMap<EnvEditTarget, Entity<InputState>>,
+    /// The rename field's input, made on the first rename.
+    pub(super) rename_input: Option<Entity<InputState>>,
+    pub(super) input_subs: Vec<Subscription>,
     pub(super) selected_item: Option<PathBuf>,
     /// Request row selected under `selected_item` when that file lists several
     pub(super) selected_request: Option<usize>,
     pub(super) context_menu: Option<(PathBuf, Point<Pixels>)>,
     pub(super) renaming_item: Option<PathBuf>,
-    pub(super) rename_text: String,
-    pub(super) rename_selection: std::ops::Range<usize>,
-    pub(super) rename_is_selecting: bool,
-    pub(super) rename_input_origin: f32,
     pub(super) env_col_key_w: f32,
     pub(super) env_col_drag: Option<(f32, f32)>,
     pub(super) env_row_drag: Option<(usize, f32)>,
@@ -161,7 +153,7 @@ pub struct ExplorerPanel {
     pub(super) history_scroll: gpui::ScrollHandle,
     /// Over each history row's URL and status
     pub(super) history_selection: crate::components::selection::TextSelection,
-    /// Paths written by incoming P2P sync - skip broadcasting back to avoid echo
+    /// Paths written by incoming P2P sync, not broadcast back so they do not echo
     pub sync_skip_paths: std::collections::HashSet<PathBuf>,
 }
 

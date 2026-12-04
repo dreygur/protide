@@ -76,12 +76,11 @@ impl RequestPanel {
         draft: &crate::session::RequestDraft,
         cx: &mut Context<Self>,
     ) {
-        // Switch protocol mode
         self.request_mode = RequestMode::from_session_key(&draft.protocol);
         // Clamp: a session file can carry a tab index that does not exist in the
-        // restored protocol (hand-edited, truncated, or written by a build with a
-        // different tab set). An out-of-range index leaves the editor showing an
-        // empty pane with no tab highlighted.
+        // restored protocol (edited by hand, truncated, or written by a build with
+        // a different tab set). An index past the last tab leaves the editor
+        // showing an empty pane with no tab highlighted.
         self.active_tab = draft
             .active_tab
             .min(self.request_mode.tab_labels().len().saturating_sub(1));

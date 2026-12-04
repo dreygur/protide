@@ -16,7 +16,8 @@ const LOCATIONS: [(ApiKeyLocation, &str, &str, &str); 2] = [
     ),
 ];
 
-pub(super) fn render_apikey_location_selector(
+/// The segmented Header / Query Param control for where the API key goes.
+pub(super) fn apikey_location_picker(
     location: ApiKeyLocation,
     cx: &mut gpui::Context<super::RequestPanel>,
 ) -> gpui::Div {

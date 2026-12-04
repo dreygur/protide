@@ -58,8 +58,8 @@ export default function Hero() {
           className="mx-auto mb-10 max-w-2xl text-lg leading-relaxed text-[var(--color-text-secondary)]"
           style={animDelay(160)}
         >
-          A GPU-accelerated desktop API client built with Rust. HTTP, GraphQL, WebSocket, gRPC, tRPC,
-          and Socket.IO - all from a single{" "}
+          A GPU accelerated desktop API client built with Rust. HTTP, GraphQL, WebSocket, gRPC, tRPC,
+          and Socket.IO, all from a single{" "}
           <code
             className="px-1.5 py-0.5 text-base"
             style={{ background: "var(--color-bg-elevated)", color: "var(--color-accent)" }}
@@ -95,7 +95,7 @@ export default function Hero() {
         >
           <Image
             src={asset("/screenshot.png")}
-            alt="Protide - API testing tool screenshot"
+            alt="Screenshot of Protide, the API testing tool"
             width={1280}
             height={800}
             className="w-full"

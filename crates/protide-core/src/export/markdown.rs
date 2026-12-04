@@ -4,10 +4,12 @@ use std::path::Path;
 
 use http_parser::Request;
 
-use super::BodyKind;
 use super::walk::{read_requests, skipped_note, visible_entries};
-
-const DEFAULT_TITLE: &str = "API Collection";
+use super::{BodyKind, ExportError, collection_title};
+/// Top level folders and requests sit under the `#` title.
+const FIRST_LEVEL: usize = 2;
+/// Markdown has no heading deeper than `######`.
+const DEEPEST_LEVEL: usize = 6;
 
 /// Longest run of backticks in `content`.
 fn longest_backtick_run(content: &str) -> usize {
@@ -44,6 +46,19 @@ fn code_fence(content: &str) -> String {
     "`".repeat((longest_backtick_run(content) + 1).max(3))
 }
 
+/// A bold label and `text` in a fenced block, unless `text` is blank.
+fn push_fenced(md: &mut String, label: &str, lang: &str, text: Option<&str>) {
+    let Some(trimmed) = text.map(str::trim).filter(|t| !t.is_empty()) else {
+        return;
+    };
+    let fence = code_fence(trimmed);
+    md.push_str(&format!(
+        "**{label}**\n\n{fence}{lang}\n{trimmed}\n{fence}\n\n"
+    ));
+}
+
+/// One section per request of an .http file, named after the file when the
+/// request has no `@name`.
 fn append_http_request(md: &mut String, name: &str, requests: &[Request], heading_level: usize) {
     let hashes = "#".repeat(heading_level);
 
@@ -84,43 +99,37 @@ fn append_http_request(md: &mut String, name: &str, requests: &[Request], headin
             md.push('\n');
         }
 
-        if let Some(body) = &req.body {
-            let trimmed = body.trim();
-            if !trimmed.is_empty() {
-                md.push_str("**Request Body**\n\n");
-                let lang = BodyKind::of(trimmed).fence_lang();
-                let fence = code_fence(trimmed);
-                md.push_str(&format!("{}{}\n{}\n{}\n\n", fence, lang, trimmed, fence));
-            }
-        }
-
-        if let Some(tests) = &req.scripts.tests {
-            let trimmed = tests.trim();
-            if !trimmed.is_empty() {
-                md.push_str("**Test Scripts**\n\n");
-                let fence = code_fence(trimmed);
-                md.push_str(&format!("{}javascript\n{}\n{}\n\n", fence, trimmed, fence));
-            }
-        }
+        let body = req.body.as_deref();
+        let lang = BodyKind::of(body.unwrap_or_default()).fence_lang();
+        push_fenced(md, "Request Body", lang, body);
+        push_fenced(
+            md,
+            "Test Scripts",
+            "javascript",
+            req.scripts.tests.as_deref(),
+        );
 
         md.push_str("---\n");
     }
 }
 
+/// Append `dir` in folder order: a folder becomes a heading one level
+/// deeper, an .http file its requests.
 fn collect_dir(
     root: &Path,
     dir: &Path,
     md: &mut String,
     heading_level: usize,
     skipped: &mut Vec<String>,
-) -> Result<(), String> {
+) -> Result<(), ExportError> {
     let hashes = "#".repeat(heading_level);
     for entry in visible_entries(dir)? {
         let path = entry.path();
         let name = entry.file_name().to_string_lossy().to_string();
         if path.is_dir() {
             md.push_str(&format!("\n{} {}\n\n", hashes, name));
-            collect_dir(root, &path, md, (heading_level + 1).min(6), skipped)?;
+            let deeper = (heading_level + 1).min(DEEPEST_LEVEL);
+            collect_dir(root, &path, md, deeper, skipped)?;
         } else if let Some(requests) = read_requests(root, &path, skipped) {
             let request_name = path.file_stem().and_then(|s| s.to_str()).unwrap_or(&name);
             append_http_request(md, request_name, &requests, heading_level);
@@ -131,11 +140,8 @@ fn collect_dir(
 
 /// Walk a collection root directory and generate Markdown documentation.
 /// Each .http file becomes a documented request; folders become sections.
-pub fn export_collection_markdown(root: &Path) -> Result<String, String> {
-    let collection_name = root
-        .file_name()
-        .and_then(|n| n.to_str())
-        .unwrap_or(DEFAULT_TITLE);
+pub fn export_collection_markdown(root: &Path) -> Result<String, ExportError> {
+    let collection_name = collection_title(root);
 
     let mut md = String::new();
     md.push_str(&format!("# {}\n\n", collection_name));
@@ -145,7 +151,7 @@ pub fn export_collection_markdown(root: &Path) -> Result<String, String> {
     ));
 
     let mut skipped = Vec::new();
-    collect_dir(root, root, &mut md, 2, &mut skipped)?;
+    collect_dir(root, root, &mut md, FIRST_LEVEL, &mut skipped)?;
     if let Some(note) = skipped_note(&skipped) {
         md.push_str(&format!("\n{note}\n"));
     }
@@ -249,7 +255,7 @@ expect(response.json().token).toBeTruthy();
             .lines()
             .find(|l| l.contains("X-Note"))
             .expect("header row present");
-        // A well-formed, properly-escaped 2-column row has exactly 3 raw
+        // A correctly escaped row of two columns has exactly 3 raw
         // (unescaped) '|' chars: leading, the column separator, and
         // trailing. The pipe embedded in the value must be escaped as `\|`
         // and therefore not counted as a raw delimiter.
@@ -268,7 +274,7 @@ expect(response.json().token).toBeTruthy();
 
     #[test]
     fn test_body_with_code_fence_does_not_break_export_document() {
-        // A request body that itself contains a triple-backtick sequence
+        // A request body that itself contains a run of three backticks
         // must not prematurely close the Markdown fenced code block used to
         // render it. The exporter should widen the fence so the body's
         // embedded "```" lines stay inside the code block as plain text.
@@ -278,8 +284,8 @@ expect(response.json().token).toBeTruthy();
 
         // The body's embedded "```" lines must be preserved verbatim inside
         // the (now longer) fence, and there must be exactly one opening and
-        // one closing fence delimiter (found via 4-backtick markers), not
-        // extra open/close transitions from the embedded triple-backticks.
+        // one closing fence delimiter (found via markers of 4 backticks), not
+        // extra open or close transitions from the embedded three backticks.
         let body_start = md.find("**Request Body**").expect("body section present");
         let body_section = &md[body_start..];
         assert!(
@@ -292,7 +298,7 @@ expect(response.json().token).toBeTruthy();
             "embedded ``` line must remain inside the code block: {:?}",
             body_section
         );
-        // Exactly 2 fence markers (open + close) of 4-backtick length.
+        // Exactly 2 fence markers, open and close, each 4 backticks long.
         assert_eq!(body_section.matches("````").count(), 2);
     }
 

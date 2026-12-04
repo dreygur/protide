@@ -1,3 +1,5 @@
+//! One OpenAPI operation as a request: params, body, auth and URL.
+
 use http_parser::{HttpMethod, KeyValue, Request, RequestMeta};
 use serde_json::Value;
 
@@ -11,6 +13,7 @@ const ACCEPT: &str = "Accept";
 const COOKIE: &str = "Cookie";
 const SERVERS: &str = "servers";
 
+/// The string field `key` of `node`, if it is one.
 fn text(node: &Value, key: &str) -> Option<String> {
     node.get(key).and_then(Value::as_str).map(str::to_string)
 }
@@ -49,6 +52,7 @@ fn record_path_vars(path: &str, params: &[&Value], root: &Value, import: &mut Im
     }
 }
 
+/// The request for one operation, and the folder its first tag names.
 pub(super) fn parse_operation(
     path: &str,
     method: HttpMethod,

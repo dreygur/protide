@@ -6,6 +6,9 @@ use tower_lsp::lsp_types::*;
 const SCHEME_SEP: &str = "://";
 /// Opens a `{{variable}}`; its name is case sensitive.
 const VAR_OPEN: &str = "{{";
+const SEPARATOR: &str = "###";
+const CONTENT_TYPE: &str = "content-type";
+const JSON_MEDIA_TYPE: &str = "application/json";
 
 /// Which part of a request block a line is in, as the lexer reads it.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -20,8 +23,104 @@ enum Region {
     After,
 }
 
+/// Split `Name: value` into `(colon offset, name)`, but only for lines that
+/// really are headers.
+///
+/// A colon alone is not enough: request lines (`GET https://x.com`) and bare
+/// URLs contain one too, and title casing everything before it rewrote `GET`
+/// to `Get` and `https://x.com` to `Https://x.com`, corrupting the request on
+/// every "Format Document".
+fn header_name_at(trimmed: &str) -> Option<(usize, &str)> {
+    let colon = trimmed.find(':')?;
+    let name = &trimmed[..colon];
+    (is_header_name(name) && !trimmed[colon..].starts_with(SCHEME_SEP)).then_some((colon, name))
+}
+
+fn normalize_header(name: &str) -> String {
+    name.split('-')
+        .map(|part| {
+            let mut chars = part.chars();
+            match chars.next() {
+                None => String::new(),
+                Some(c) => c.to_uppercase().collect::<String>() + &chars.as_str().to_lowercase(),
+            }
+        })
+        .collect::<Vec<_>>()
+        .join("-")
+}
+
+fn line_edit(line: u32, end_char: u32, new_text: String) -> TextEdit {
+    TextEdit {
+        range: Range {
+            start: Position { line, character: 0 },
+            end: Position {
+                line,
+                character: end_char,
+            },
+        },
+        new_text,
+    }
+}
+
+/// The edit title casing the header `name` on `line`, if it changes anything.
+/// `colon` is the colon's offset after the indent.
+fn header_case_edit(i: usize, line: &str, colon: usize, name: &str) -> Option<TextEdit> {
+    let normalized = normalize_header(name);
+    // Title casing would rename the variable, so such names stay.
+    if normalized == name || name.contains(VAR_OPEN) {
+        return None;
+    }
+    let trimmed = line.trim_start();
+    let indent = &line[..line.len() - trimmed.len()];
+    let rest = &trimmed[colon..];
+    let text = format!("{indent}{normalized}{rest}");
+    Some(line_edit(i as u32, line.len() as u32, text))
+}
+
+/// Whether a header says its body is JSON, so the body may be pretty printed.
+fn declares_json(name: &str, value: &str) -> bool {
+    name.eq_ignore_ascii_case(CONTENT_TYPE) && value.to_lowercase().contains(JSON_MEDIA_TYPE)
+}
+
+fn flush_body(lines: &[&str], body_lines: &[usize], is_json: bool, edits: &mut Vec<TextEdit>) {
+    if !is_json || body_lines.is_empty() {
+        return;
+    }
+    let raw: String = body_lines
+        .iter()
+        .map(|&i| lines[i])
+        .collect::<Vec<_>>()
+        .join("\n");
+    let Ok(val) = serde_json::from_str::<serde_json::Value>(&raw) else {
+        return;
+    };
+    let pretty = serde_json::to_string_pretty(&val).unwrap_or(raw);
+    let pretty_lines: Vec<&str> = pretty.lines().collect();
+
+    for (offset, &body_ln) in body_lines.iter().enumerate() {
+        let new_text = pretty_lines.get(offset).copied().unwrap_or("").to_string();
+        let old_text = lines[body_ln];
+        if new_text != old_text {
+            edits.push(line_edit(body_ln as u32, old_text.len() as u32, new_text));
+        }
+    }
+    // Lines the pretty form has beyond the original go after the last one.
+    if pretty_lines.len() > body_lines.len() {
+        let last = body_lines.last().copied().unwrap_or(0) as u32;
+        let extra: String = pretty_lines[body_lines.len()..].join("\n");
+        let at = Position {
+            line: last + 1,
+            character: 0,
+        };
+        edits.push(TextEdit {
+            range: Range { start: at, end: at },
+            new_text: format!("{extra}\n"),
+        });
+    }
+}
+
 /// Header name casing and JSON bodies pretty printed, as line edits.
-pub fn format_document(content: &str) -> Vec<TextEdit> {
+pub(crate) fn format_document(content: &str) -> Vec<TextEdit> {
     let mut edits = Vec::new();
     let lines: Vec<&str> = content.lines().collect();
 
@@ -32,7 +131,7 @@ pub fn format_document(content: &str) -> Vec<TextEdit> {
     for (i, &line) in lines.iter().enumerate() {
         let trimmed = line.trim_start();
 
-        if trimmed.starts_with("###") {
+        if trimmed.starts_with(SEPARATOR) {
             flush_body(&lines, &body_lines, is_json, &mut edits);
             body_lines.clear();
             region = Region::Before;
@@ -71,113 +170,15 @@ pub fn format_document(content: &str) -> Vec<TextEdit> {
             continue;
         }
 
-        // Normalize header name casing
         if let Some((colon, name)) = header_name_at(trimmed) {
-            let normalized = normalize_header(name);
-            // Title casing would rename the variable, so such names stay.
-            if normalized != name && !name.contains(VAR_OPEN) {
-                let indent = line.len() - trimmed.len();
-                let rest = &trimmed[colon..];
-                edits.push(line_edit(
-                    i as u32,
-                    line.len() as u32,
-                    format!("{}{normalized}{rest}", &line[..indent]),
-                ));
-            }
-            if name.to_lowercase() == "content-type"
-                && trimmed[colon + 1..]
-                    .to_lowercase()
-                    .contains("application/json")
-            {
-                is_json = true;
-            }
+            edits.extend(header_case_edit(i, line, colon, name));
+            is_json |= declares_json(name, &trimmed[colon + 1..]);
         }
     }
 
-    // Flush last block
+    // The last block has no `###` after it to flush it.
     flush_body(&lines, &body_lines, is_json, &mut edits);
     edits
-}
-
-fn flush_body(lines: &[&str], body_lines: &[usize], is_json: bool, edits: &mut Vec<TextEdit>) {
-    if !is_json || body_lines.is_empty() {
-        return;
-    }
-    let raw: String = body_lines
-        .iter()
-        .map(|&i| lines[i])
-        .collect::<Vec<_>>()
-        .join("\n");
-    let Ok(val) = serde_json::from_str::<serde_json::Value>(&raw) else {
-        return;
-    };
-    let pretty = serde_json::to_string_pretty(&val).unwrap_or(raw);
-    let pretty_lines: Vec<&str> = pretty.lines().collect();
-
-    for (offset, &body_ln) in body_lines.iter().enumerate() {
-        let new_text = pretty_lines.get(offset).copied().unwrap_or("").to_string();
-        let old_text = lines[body_ln];
-        if new_text != old_text {
-            edits.push(line_edit(body_ln as u32, old_text.len() as u32, new_text));
-        }
-    }
-    // If pretty has more lines than original, append them after last body line
-    if pretty_lines.len() > body_lines.len() {
-        let last = body_lines.last().copied().unwrap_or(0) as u32;
-        let extra: String = pretty_lines[body_lines.len()..].join("\n");
-        edits.push(TextEdit {
-            range: Range {
-                start: Position {
-                    line: last + 1,
-                    character: 0,
-                },
-                end: Position {
-                    line: last + 1,
-                    character: 0,
-                },
-            },
-            new_text: format!("{extra}\n"),
-        });
-    }
-}
-
-/// Split `Name: value` into `(colon offset, name)`, but only for lines that
-/// really are headers.
-///
-/// A colon alone is not enough: request lines (`GET https://…`) and bare URLs
-/// contain one too, and title-casing everything before it rewrote `GET` to
-/// `Get` and `https://…` to `Https://…`, corrupting the request on every
-/// "Format Document".
-fn header_name_at(trimmed: &str) -> Option<(usize, &str)> {
-    let colon = trimmed.find(':')?;
-    let name = &trimmed[..colon];
-    (is_header_name(name) && !trimmed[colon..].starts_with(SCHEME_SEP)).then_some((colon, name))
-}
-
-fn normalize_header(name: &str) -> String {
-    name.split('-')
-        .map(|part| {
-            let mut chars = part.chars();
-            match chars.next() {
-                None => String::new(),
-                Some(c) => c.to_uppercase().collect::<String>() + &chars.as_str().to_lowercase(),
-            }
-        })
-        .collect::<Vec<_>>()
-        .join("-")
-}
-
-fn line_edit(line: u32, end_char: u32, new_text: String) -> TextEdit {
-    TextEdit {
-        range: Range {
-            start: Position { line, character: 0 },
-            end: Position {
-                line,
-                character: end_char,
-            },
-        },
-        new_text,
-    }
 }
 
 #[cfg(test)]
@@ -230,11 +231,10 @@ mod tests {
         assert!(out.contains("  X-Api-Key: Bearer ABC"), "got {out:?}");
     }
 
-    // ── REGRESSION: the formatter must not rewrite request lines ─────────────
-    // Any line containing a colon used to be treated as a header, so the
-    // request line's own colon (in "https://") made the formatter title-case
-    // the method: "GET https://x" became "Get https://x", corrupting every
-    // request in the file on a single "Format Document".
+    /// REGRESSION: any line containing a colon used to be treated as a header,
+    /// so the request line's own colon (in "https://") made the formatter
+    /// title case the method: "GET https://x" became "Get https://x",
+    /// corrupting every request in the file on a single "Format Document".
     #[test]
     fn the_request_line_is_never_rewritten() {
         for line in [
@@ -268,10 +268,10 @@ Content-Type: application/json
         assert!(out.contains("\"b\": 2"), "got {out:?}");
     }
 
-    // ── REGRESSION: annotations above the request must not hide the body ─────
-    // A blank line used to open the "body" region unconditionally, so the
-    // blank line between `# @name` and the request swallowed the whole block
-    // and nothing in it was ever formatted.
+    /// REGRESSION: annotations above the request hid the body. A blank line
+    /// used to open the "body" region unconditionally, so the blank line
+    /// between `# @name` and the request swallowed the whole block and
+    /// nothing in it was ever formatted.
     #[test]
     fn a_block_introduced_by_annotations_is_still_formatted() {
         let content = "\

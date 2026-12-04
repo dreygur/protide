@@ -1,6 +1,11 @@
+//! Examples and properties from OpenAPI schemas, following local `$ref`s
+//! without looping on recursive ones.
+
 use std::collections::HashSet;
 
 use serde_json::{Map, Value};
+
+use crate::import::value_text;
 
 const NULL_TYPE: &str = "null";
 const COMBINATORS: [&str; 2] = ["oneOf", "anyOf"];
@@ -42,14 +47,6 @@ pub(super) fn stated_example(node: &Value) -> Option<&Value> {
     node.get("const")
         .or_else(|| node.get("example"))
         .or_else(|| node.get("examples").and_then(first_example))
-}
-
-/// A value as request text: strings verbatim, anything else as JSON.
-pub(super) fn value_text(value: &Value) -> String {
-    match value {
-        Value::String(s) => s.clone(),
-        other => other.to_string(),
-    }
 }
 
 /// The type a schema names; a 3.1 type array yields its first non null entry.

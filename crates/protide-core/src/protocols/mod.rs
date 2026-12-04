@@ -2,3 +2,4 @@
 
 pub mod grpc;
 pub mod trpc;
+mod trpc_error;

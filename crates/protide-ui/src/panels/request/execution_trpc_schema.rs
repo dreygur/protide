@@ -1,7 +1,9 @@
 use super::super::request_types::{PendingEditor, TrpcPlaygroundProc, TrpcProcKind};
 use super::*;
 use gpui::Context;
-use protide_core::protocols::trpc::{TrpcSchemaProc, fetch_trpc_schema_raw, parse_trpc_schema};
+use protide_core::protocols::trpc::{
+    TrpcError, TrpcSchemaProc, fetch_trpc_schema_raw, parse_trpc_schema,
+};
 
 /// A schema procedure as the playground lists it.
 fn playground_proc(proc: TrpcSchemaProc) -> TrpcPlaygroundProc {
@@ -34,7 +36,7 @@ impl RequestPanel {
                 last_paths::save_last_dir("trpc_schema", &path);
                 match std::fs::read_to_string(&path)
                     .map_err(|e| e.to_string())
-                    .and_then(|s| parse_trpc_schema(&s))
+                    .and_then(|s| parse_trpc_schema(&s).map_err(|e| e.to_string()))
                 {
                     Ok(procs) => {
                         this.merge_trpc_procs(procs);
@@ -77,7 +79,7 @@ impl RequestPanel {
     /// hand the procedures to `apply`; an error shows under the playground.
     fn load_trpc_schema(
         &mut self,
-        fetch: impl FnOnce() -> Result<String, String> + Send + 'static,
+        fetch: impl FnOnce() -> Result<String, TrpcError> + Send + 'static,
         apply: fn(&mut Self, Vec<TrpcSchemaProc>),
         cx: &mut Context<Self>,
     ) {
@@ -86,10 +88,13 @@ impl RequestPanel {
         cx.notify();
         cx.spawn(
             async move |this: gpui::WeakEntity<Self>, cx: &mut gpui::AsyncApp| {
-                let result =
-                    run_blocking(cx, move || fetch().and_then(|raw| parse_trpc_schema(&raw)))
-                        .await
-                        .unwrap_or_else(|_| Err("tRPC schema thread panicked".to_string()));
+                let result = run_blocking(cx, move || {
+                    fetch()
+                        .and_then(|raw| parse_trpc_schema(&raw))
+                        .map_err(|e| e.to_string())
+                })
+                .await
+                .unwrap_or_else(|_| Err("tRPC schema thread panicked".to_string()));
                 cx.update(|cx| {
                     let _ = this.update(cx, |panel, cx| {
                         panel.trpc_pg_schema_loading = false;

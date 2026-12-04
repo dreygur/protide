@@ -41,8 +41,8 @@ pub(crate) fn render_json_row(
     let depth = row.depth;
     let wrap_mode = layout.wrap;
 
-    // Gutter: right-aligned line number
-    // In wrap mode: top-padded so the number aligns with the first text line.
+    // Gutter: the line number, aligned right
+    // In wrap mode: padded at the top so the number aligns with the first text line.
     let gutter = if wrap_mode {
         div()
             .w(px(GUTTER_W))
@@ -69,7 +69,7 @@ pub(crate) fn render_json_row(
             .child(SharedString::from(line_num.to_string()))
     };
 
-    // Indent-guide pillars: one per depth level.
+    // Indent guide pillars: one per depth level.
     // In wrap mode each pillar uses self_stretch() so it fills the full (variable) row height,
     // and the 1px inner line uses h_full() to span that stretched height.
     let guides: Vec<gpui::AnyElement> = (0..depth)
@@ -89,7 +89,7 @@ pub(crate) fn render_json_row(
         })
         .collect();
 
-    // Chevron column - top-aligned in wrap mode so it sits next to the first text line
+    // Chevron column: aligned to the top in wrap mode so it sits next to the first text line
     let is_open = matches!(&row.kind, RowKind::Open { .. });
     let is_folded = matches!(&row.kind, RowKind::Folded { .. });
     let chevron = {
@@ -123,7 +123,7 @@ pub(crate) fn render_json_row(
     let can_click = click_path.is_some();
 
     // Outer row: variable height in wrap mode, fixed in perf mode.
-    // items_start keeps gutter/chevron top-aligned; guide pillars override via self_stretch().
+    // items_start keeps the gutter and chevron at the top; guide pillars override via self_stretch().
     let row_div = if wrap_mode {
         paint
             .track(div())

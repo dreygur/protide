@@ -103,8 +103,7 @@ impl ExplorerPanel {
                 "Rename",
                 c.text_secondary,
                 |this, path, window, cx| {
-                    this.start_rename_item(path, cx);
-                    this.edit_focus.focus(window, cx);
+                    this.start_rename_item(path, window, cx);
                 },
             ))
             .child(item(

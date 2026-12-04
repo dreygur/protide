@@ -3,7 +3,8 @@ use super::*;
 use gpui::{Context, Window};
 
 impl RequestPanel {
-    pub fn open_import_modal(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    /// Open the import dialog empty, whatever an earlier import left in it.
+    pub(super) fn open_import_modal(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.import_modal_open = true;
         self.import_text.clear();
         self.import_error = None;
@@ -12,7 +13,8 @@ impl RequestPanel {
         cx.notify();
     }
 
-    pub fn close_import_modal(&mut self, cx: &mut Context<Self>) {
+    /// Close the import dialog and drop its text and error.
+    pub(super) fn close_import_modal(&mut self, cx: &mut Context<Self>) {
         self.import_modal_open = false;
         self.import_text.clear();
         self.import_error = None;
@@ -108,7 +110,7 @@ impl RequestPanel {
                 }
             }
             Err(e) => {
-                self.import_error = Some(e);
+                self.import_error = Some(e.to_string());
             }
         }
         cx.notify();

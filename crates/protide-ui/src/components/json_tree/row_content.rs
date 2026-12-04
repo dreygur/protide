@@ -71,7 +71,7 @@ pub(super) fn render_json_row_content(
 
     match &row.kind {
         RowKind::Leaf { key, val, path } => {
-            // Display text is pre-computed at flatten time - no allocs on the render path.
+            // Display text is computed at flatten time, so the render path allocates nothing.
             let (txt, col, is_str): (SharedString, _, bool) = match val {
                 PrimVal::Null => (SharedString::new_static("null"), c_secondary, false),
                 PrimVal::Bool(b) => (

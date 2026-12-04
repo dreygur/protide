@@ -1,19 +1,23 @@
-//! Session persistence - saves and restores workspace state across app restarts.
+//! Session persistence: saves and restores workspace state across app restarts.
 //! File: ~/.config/protide/session.json
 
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD as BASE64;
-use log::warn;
 use protide_core::sync::GroupSecret;
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
+use tracing::warn;
 
 use crate::json_store;
 
+/// Keychain service every secret is stored under.
 const KEYCHAIN_SERVICE: &str = "protide";
 /// File name in the config folder.
 const FILE: &str = "session.json";
+/// Keychain entry holding this node's sync group secret. Workspace keys are
+/// absolute paths, so this never collides with a draft secret.
+const GROUP_SECRET_KEY: &str = "sync#group_secret";
 
 type SecretSlot = fn(&mut RequestDraft) -> &mut String;
 
@@ -25,7 +29,7 @@ const SECRET_FIELDS: [(&str, SecretSlot); 4] = [
     ("sio_auth", |d| &mut d.sio_auth),
 ];
 
-/// Top-level session saved to disk.
+/// The whole session saved to disk.
 ///
 /// Every struct here is `#[serde(default)]`: a session file written by a
 /// different build of Protide is missing whatever fields that build did not
@@ -36,7 +40,7 @@ const SECRET_FIELDS: [(&str, SecretSlot); 4] = [
 pub struct SessionState {
     /// Workspace that was open when the app last closed.
     pub current_workspace: Option<PathBuf>,
-    /// Per-workspace entries, keyed by the workspace directory path (as a string).
+    /// One entry per workspace, keyed by the workspace directory path (as a string).
     pub workspaces: HashMap<String, WorkspaceEntry>,
     /// Keychain keys whose read failed at load. Saving leaves them alone
     /// while empty: writing nothing back would delete the stored secret.
@@ -56,20 +60,18 @@ pub struct WorkspaceEntry {
     pub draft: Option<RequestDraft>,
     /// Which tree folders were expanded.
     pub expanded_folders: Vec<PathBuf>,
-    /// Name of the active environment (used to re-select on restore).
+    /// Name of the active environment (chosen again on restore).
     pub active_env: Option<String>,
 }
 
-/// All request-editor state that can be serialised and restored.
+/// All request editor state that can be serialised and restored.
 #[derive(Serialize, Deserialize, Default, Clone)]
 #[serde(default)]
 pub struct RequestDraft {
-    // ── Protocol & navigation ─────────────────────────────────────────────────
     /// "http" | "graphql" | "websocket" | "grpc" | "trpc" | "socketio"
     pub protocol: String,
     pub active_tab: usize,
 
-    // ── HTTP common ───────────────────────────────────────────────────────────
     pub url: String,
     pub method: String,
     pub headers: Vec<HeaderEntry>,
@@ -77,7 +79,6 @@ pub struct RequestDraft {
     /// "json" | "xml" | "raw" | "form" | "binary"
     pub body_type: String,
 
-    // ── Auth ──────────────────────────────────────────────────────────────────
     /// "none" | "bearer" | "basic" | "apikey"
     pub auth_type: String,
     /// Secret fields are read from older session files (so they migrate) but
@@ -93,25 +94,21 @@ pub struct RequestDraft {
     /// "header" | "query"
     pub api_key_location: String,
 
-    // ── GraphQL ───────────────────────────────────────────────────────────────
     pub graphql_query: String,
     pub graphql_variables: String,
     pub graphql_operation_name: String,
 
-    // ── gRPC ─────────────────────────────────────────────────────────────────
     pub grpc_message: String,
     pub grpc_proto_path: Option<PathBuf>,
     pub grpc_service: Option<String>,
     pub grpc_method_name: Option<String>,
 
-    // ── tRPC ─────────────────────────────────────────────────────────────────
     pub trpc_procedure: String,
     pub trpc_params: String,
 
     /// The WebSocket message editor's text.
     pub ws_message: String,
 
-    // ── Socket.IO ────────────────────────────────────────────────────────────
     pub sio_namespace: String,
     pub sio_event_name: String,
     pub sio_payload: String,
@@ -134,8 +131,6 @@ pub struct HeaderEntry {
     pub value: String,
     pub enabled: bool,
 }
-
-// ── Disk I/O ──────────────────────────────────────────────────────────────────
 
 /// A store that could not be read, such as a locked keychain.
 #[derive(Debug)]
@@ -225,13 +220,24 @@ fn stash(state: &mut SessionState, store: &dyn SecretStore) {
     state.unreadable = unreadable;
 }
 
-/// Keychain entry holding this node's sync group secret. Workspace keys are
-/// absolute paths, so this never collides with a draft secret.
-const GROUP_SECRET_KEY: &str = "sync#group_secret";
-
+/// The stored group secret. A failed read or a corrupt entry is logged and
+/// treated as none, so sync starts a fresh group rather than not at all.
 fn read_group_secret(store: &dyn SecretStore) -> Option<GroupSecret> {
-    let bytes = BASE64.decode(store.get(GROUP_SECRET_KEY).ok()??).ok()?;
-    <[u8; 32]>::try_from(bytes).ok().map(GroupSecret)
+    let encoded = match store.get(GROUP_SECRET_KEY) {
+        Ok(encoded) => encoded?,
+        Err(Unreadable) => {
+            tracing::warn!("could not read the sync group secret from the keychain");
+            return None;
+        }
+    };
+    let bytes = BASE64
+        .decode(encoded)
+        .inspect_err(|e| tracing::warn!("sync group secret is not base64: {e}"))
+        .ok()?;
+    <[u8; 32]>::try_from(bytes)
+        .inspect_err(|bytes| tracing::warn!("sync group secret has {} bytes, not 32", bytes.len()))
+        .ok()
+        .map(GroupSecret)
 }
 
 fn write_group_secret(store: &dyn SecretStore, secret: &GroupSecret) {
@@ -529,8 +535,8 @@ mod tests {
     }
 
     // FIXED: none of these structs used to carry `#[serde(default)]`, so a
-    // session file written by any build with a different field set - an older
-    // Protide, or a newer one after a field is added - failed to deserialize
+    // session file written by any build with a different field set (an older
+    // Protide, or a newer one after a field is added) failed to deserialize
     // outright. `load()`'s `unwrap_or_default()` then silently discarded the
     // user's *entire* session (workspace, open file, unsaved draft) because of
     // one absent field. These tests pin the tolerant behaviour.

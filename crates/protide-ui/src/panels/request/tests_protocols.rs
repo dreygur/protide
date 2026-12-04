@@ -1,6 +1,7 @@
 //! GraphQL, gRPC and tRPC: the fields, counts and results each mode shows.
 
 use gpui::{AppContext as _, Entity, TestAppContext, VisualTestContext};
+use protide_core::execution::mock_http_server::{MockHttpServer, RecordedRequest, STALL_HOLD};
 use protide_core::execution::{CANCELLED, ExecutionBody};
 
 use crate::panels::request::{GqlSchemaType, GraphqlSchemaState, RequestPanel};
@@ -78,7 +79,7 @@ async fn the_metadata_tab_counts_metadata_not_headers(cx: &mut TestAppContext) {
     p.read_with(cx, |p, _| assert_eq!(p.tab_count("Metadata"), 2));
 }
 
-/// REGRESSION: "Filter types…" was drawn but nothing could type into it.
+/// REGRESSION: "Filter types" was drawn but nothing could type into it.
 #[gpui::test]
 async fn typing_in_the_schema_filter_narrows_the_types(cx: &mut TestAppContext) {
     let (p, cx) = panel(cx);
@@ -194,38 +195,20 @@ async fn a_result_arriving_after_cancel_is_dropped(cx: &mut TestAppContext) {
     });
 }
 
-/// How long a test waits on the mock server.
+/// How long a test waits for the mock server to see a request.
 const MOCK_WAIT: std::time::Duration = std::time::Duration::from_secs(5);
 
-/// A one shot HTTP server on a free local port. It answers `200 {}` and
-/// hands back the raw request it read.
-fn mock_server() -> (String, std::sync::mpsc::Receiver<String>) {
-    use std::io::{Read, Write};
-    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-    listener.set_nonblocking(true).unwrap();
-    let url = format!("http://{}", listener.local_addr().unwrap());
-    let (tx, rx) = std::sync::mpsc::channel();
-    std::thread::spawn(move || {
-        let deadline = std::time::Instant::now() + MOCK_WAIT;
-        let mut stream = loop {
-            match listener.accept() {
-                Ok((stream, _)) => break stream,
-                Err(_) if std::time::Instant::now() < deadline => {
-                    std::thread::sleep(std::time::Duration::from_millis(5))
-                }
-                Err(_) => return,
-            }
-        };
-        stream.set_nonblocking(false).ok();
-        stream.set_read_timeout(Some(MOCK_WAIT)).ok();
-        let mut buf = [0u8; 16 * 1024];
-        let read = stream.read(&mut buf).unwrap_or(0);
-        tx.send(String::from_utf8_lossy(&buf[..read]).into_owned())
-            .ok();
-        let reply = "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: 2\r\nConnection: close\r\n\r\n{}";
-        stream.write_all(reply.as_bytes()).ok();
-    });
-    (url, rx)
+/// The first request `server` received, waiting up to [`MOCK_WAIT`] because
+/// the panel sends it from a background thread.
+fn arrived(server: &MockHttpServer) -> RecordedRequest {
+    let deadline = std::time::Instant::now() + MOCK_WAIT;
+    loop {
+        if let Some(request) = server.requests().into_iter().next() {
+            return request;
+        }
+        assert!(std::time::Instant::now() < deadline, "the request arrived");
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
 }
 
 /// Requests here run on real threads, so the scheduler must allow the
@@ -255,37 +238,37 @@ fn query_key(p: &mut TestPanel) {
 async fn the_console_logs_the_url_as_written(cx: &mut TestAppContext) {
     let (p, cx) = panel(cx);
     let console = with_console(&p, cx);
-    let (url, rx) = mock_server();
+    let server = MockHttpServer::json("{}");
     real_threads(cx);
     p.update(cx, |p, cx| {
-        p.url = format!("{url}/x");
+        p.url = server.url("/x");
         query_key(p);
         p.send_request(cx);
     });
     cx.run_until_parked();
-    rx.recv_timeout(MOCK_WAIT).expect("the request arrived");
+    arrived(&server);
 
     console.read_with(cx, |c, _| {
         let entry = c.entries.back().expect("the response is logged");
-        assert_eq!(entry.url, format!("{url}/x"));
+        assert_eq!(entry.url, server.url("/x"));
     });
 }
 
 #[gpui::test]
 async fn a_trpc_call_sends_the_api_key_query(cx: &mut TestAppContext) {
     let (p, cx) = panel(cx);
-    let (url, rx) = mock_server();
+    let server = MockHttpServer::json("{}");
     real_threads(cx);
     p.update(cx, |p, cx| {
         p.set_request_mode(RequestMode::Trpc, cx);
-        p.url = format!("{url}/trpc/");
+        p.url = server.url("/trpc/");
         p.trpc_procedure = "user.list".into();
         query_key(p);
         p.send_trpc(cx);
     });
     cx.run_until_parked();
-    let request = rx.recv_timeout(MOCK_WAIT).expect("the request arrived");
-    assert!(request.contains("key=s3cret"), "{request}");
+    let request = arrived(&server);
+    assert!(request.target.contains("key=s3cret"), "{}", request.target);
 }
 
 #[gpui::test]
@@ -293,21 +276,18 @@ async fn a_data_run_sends_the_auth_tab(cx: &mut TestAppContext) {
     let tmp = TempDir::new("data-run-auth");
     let csv = tmp.write("rows.csv", "id\n1\n");
     let (p, cx) = panel(cx);
-    let (url, rx) = mock_server();
+    let server = MockHttpServer::json("{}");
     real_threads(cx);
     p.update(cx, |p, cx| {
-        p.url = format!("{url}/x");
+        p.url = server.url("/x");
         p.auth_type = AuthType::Bearer;
         p.bearer_token = "t0k".into();
         p.data.csv_path = Some(csv);
         p.run_with_csv(cx);
     });
     cx.run_until_parked();
-    let request = rx.recv_timeout(MOCK_WAIT).expect("the request arrived");
-    assert!(
-        request.to_lowercase().contains("authorization: bearer t0k"),
-        "{request}"
-    );
+    let request = arrived(&server);
+    assert_eq!(request.header("authorization"), Some("Bearer t0k"));
 }
 
 #[gpui::test]
@@ -368,21 +348,20 @@ async fn code_is_not_offered_for_live_connections_or_grpc(cx: &mut TestAppContex
 #[gpui::test]
 async fn the_schema_fetch_sends_the_headers_and_auth(cx: &mut TestAppContext) {
     let (p, cx) = panel(cx);
-    let (url, rx) = mock_server();
+    let server = MockHttpServer::json("{}");
     real_threads(cx);
     p.update(cx, |p, cx| {
         p.set_request_mode(RequestMode::GraphQL, cx);
-        p.url = url;
+        p.url = server.url("/");
         p.headers = vec![pair("x-team")];
         p.auth_type = AuthType::Bearer;
         p.bearer_token = "t0k".into();
         p.fetch_graphql_schema(cx);
     });
     cx.run_until_parked();
-    let request = rx.recv_timeout(MOCK_WAIT).expect("the request arrived");
-    let request = request.to_lowercase();
-    assert!(request.contains("authorization: bearer t0k"), "{request}");
-    assert!(request.contains("x-team: v"), "{request}");
+    let request = arrived(&server);
+    assert_eq!(request.header("authorization"), Some("Bearer t0k"));
+    assert_eq!(request.header("x-team"), Some("v"));
 }
 
 #[gpui::test]
@@ -398,7 +377,7 @@ async fn an_unpicked_file_row_is_left_out_of_a_multipart_body(cx: &mut TestAppCo
             ..FormField::default()
         };
         p.form_data = vec![file("picked", Some("a.bin")), file("empty", None)];
-        let body = p.build_execution_body(false, &HttpMethod::Post, "", &|s: &str| s.to_string());
+        let body = p.build_execution_body(&HttpMethod::Post, "", &|s: &str| s.to_string());
         let ExecutionBody::Multipart(parts) = body else {
             panic!("expected multipart");
         };
@@ -470,7 +449,7 @@ async fn run_settings_reads_the_settings_tab(cx: &mut TestAppContext) {
 async fn a_finished_response_emits_one_event(cx: &mut TestAppContext) {
     let (p, cx) = panel(cx);
     with_console(&p, cx);
-    let (url, rx) = mock_server();
+    let server = MockHttpServer::json("{}");
     real_threads(cx);
     let events = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
     let seen = events.clone();
@@ -481,11 +460,11 @@ async fn a_finished_response_emits_one_event(cx: &mut TestAppContext) {
         .detach()
     });
     p.update(cx, |p, cx| {
-        p.url = format!("{url}/x");
+        p.url = server.url("/x");
         p.send_request(cx);
     });
     cx.run_until_parked();
-    rx.recv_timeout(MOCK_WAIT).expect("the request arrived");
+    arrived(&server);
     cx.run_until_parked();
 
     let events = events.borrow();
@@ -497,35 +476,29 @@ async fn a_finished_response_emits_one_event(cx: &mut TestAppContext) {
         ..
     } = &events[0];
     assert_eq!((*status, method.as_str()), (200, "GET"));
-    assert_eq!(sent, &format!("{url}/x"));
+    assert_eq!(sent, &server.url("/x"));
 }
 
 #[gpui::test]
 async fn a_data_run_uses_the_settings_timeout(cx: &mut TestAppContext) {
-    const HOLD: std::time::Duration = std::time::Duration::from_secs(4);
     let tmp = TempDir::new("data-run-timeout");
     let csv = tmp.write("rows.csv", "id\n1\n");
-    // Accepts the request and never answers it.
-    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-    let url = format!("http://{}", listener.local_addr().unwrap());
-    std::thread::spawn(move || {
-        if let Ok((stream, _)) = listener.accept() {
-            std::thread::sleep(HOLD);
-            drop(stream);
-        }
-    });
+    let server = MockHttpServer::stalled();
     let (p, cx) = panel(cx);
     real_threads(cx);
     p.update_in(cx, |p, window, cx| {
         p.timeout_input
             .update(cx, |input, cx| input.set_value("1", window, cx));
-        p.url = format!("{url}/x");
+        p.url = server.url("/x");
         p.data.csv_path = Some(csv);
         p.run_with_csv(cx);
     });
     let started = std::time::Instant::now();
     cx.run_until_parked();
-    assert!(started.elapsed() < HOLD, "the run waited past the timeout");
+    assert!(
+        started.elapsed() < STALL_HOLD,
+        "the run waited past the timeout"
+    );
     p.read_with(cx, |p, _| {
         assert!(
             p.data
@@ -577,35 +550,37 @@ async fn a_running_data_run_draws_its_button(cx: &mut TestAppContext) {
 #[gpui::test]
 async fn the_trpc_schema_fetch_sends_the_headers_and_auth(cx: &mut TestAppContext) {
     let (p, cx) = panel(cx);
-    let (url, rx) = mock_server();
+    let server = MockHttpServer::json("{}");
     real_threads(cx);
     p.update(cx, |p, cx| {
         p.set_request_mode(RequestMode::Trpc, cx);
-        p.url = url;
+        p.url = server.url("/");
         p.headers = vec![pair("x-team")];
         p.auth_type = AuthType::Bearer;
         p.bearer_token = "t0k".into();
         p.fetch_trpc_schema(cx);
     });
     cx.run_until_parked();
-    let request = rx.recv_timeout(MOCK_WAIT).expect("the request arrived");
-    let request = request.to_lowercase();
-    assert!(request.contains("authorization: bearer t0k"), "{request}");
-    assert!(request.contains("x-team: v"), "{request}");
+    let request = arrived(&server);
+    assert_eq!(request.header("authorization"), Some("Bearer t0k"));
+    assert_eq!(request.header("x-team"), Some("v"));
 }
 
 #[gpui::test]
 async fn the_trpc_schema_fetch_sends_the_api_key_query(cx: &mut TestAppContext) {
     let (p, cx) = panel(cx);
-    let (url, rx) = mock_server();
+    let server = MockHttpServer::json("{}");
     real_threads(cx);
     p.update(cx, |p, cx| {
         p.set_request_mode(RequestMode::Trpc, cx);
-        p.url = format!("{url}/trpc/");
+        p.url = server.url("/trpc/");
         query_key(p);
         p.fetch_trpc_schema(cx);
     });
     cx.run_until_parked();
-    let request = rx.recv_timeout(MOCK_WAIT).expect("the request arrived");
-    assert!(request.starts_with("GET /trpc?key=s3cret "), "{request}");
+    let request = arrived(&server);
+    assert_eq!(
+        (request.method.as_str(), request.target.as_str()),
+        ("GET", "/trpc?key=s3cret")
+    );
 }

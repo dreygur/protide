@@ -1,70 +1,19 @@
+//! One HTTP or GraphQL request on the wire, without scripts.
+
 use std::time::{Duration, Instant};
 
-use super::{ExecutionBody, ExecutionMode, FormPartValue, add_default_header};
-
-/// Raw HTTP response before scripting/extraction
-#[derive(Debug)]
-pub struct RawResponse {
-    pub status: u16,
-    pub status_text: String,
-    pub headers: Vec<(String, String)>,
-    pub body: String,
-    pub time: Duration,
-    pub size: usize,
-}
-
-/// `(url, headers, body)` as resolved for the wire by [`resolve_request`].
-type ResolvedRequest = (String, Vec<(String, String)>, ExecutionBody);
-
-/// Resolve URL, headers, and body for the given execution mode.
-/// GraphQL wraps the query into a JSON body and injects Content-Type.
-/// Errors if `variables` is non-empty but not valid JSON (empty defaults to `{}`).
-fn resolve_request(
-    url: &str,
-    headers: &[(String, String)],
-    body: &ExecutionBody,
-    mode: &ExecutionMode,
-) -> Result<ResolvedRequest, String> {
-    match mode {
-        ExecutionMode::GraphQL {
-            query,
-            variables,
-            operation_name,
-        } => {
-            let vars: serde_json::Value = if variables.trim().is_empty() {
-                serde_json::json!({})
-            } else {
-                serde_json::from_str(variables)
-                    .map_err(|e| format!("Invalid GraphQL variables JSON: {}", e))?
-            };
-            let mut gql_body = serde_json::json!({
-                "query": query,
-                "variables": vars,
-            });
-            if let Some(op) = operation_name
-                && !op.is_empty()
-            {
-                gql_body["operationName"] = serde_json::Value::String(op.clone());
-            }
-            let mut hdrs = headers.to_vec();
-            add_default_header(&mut hdrs, "Content-Type", "application/json");
-            Ok((
-                url.to_string(),
-                hdrs,
-                ExecutionBody::Text(gql_body.to_string()),
-            ))
-        }
-        ExecutionMode::Http => Ok((url.to_string(), headers.to_vec(), body.clone())),
-    }
-}
+use super::{
+    ExecutionBody, ExecutionError, ExecutionMode, ExecutionRequest, FormPart, FormPartValue,
+    add_default_header,
+};
+use crate::{CONTENT_TYPE, JSON_MIME};
 
 /// Sent when neither the user nor the browser profile sets a User-Agent;
 /// some APIs reject requests without one.
 const USER_AGENT: &str = concat!("Protide/", env!("CARGO_PKG_VERSION"));
 
-/// Chrome 131 browser header fingerprint (Windows, en-US).
-/// Applied when `impersonate_browser` is true.  Existing user-supplied values
-/// for the same header names are preserved (user headers take precedence).
+/// Chrome 131 browser header fingerprint (Windows, en-US), applied with
+/// [`HeaderProfile::Chrome`]. A header the user sets keeps its value.
 const CHROME_PROFILE: &[(&str, &str)] = &[
     (
         "User-Agent",
@@ -89,8 +38,114 @@ const CHROME_PROFILE: &[(&str, &str)] = &[
     ("sec-fetch-user", "?1"),
 ];
 
+/// Raw HTTP response before scripting/extraction
+#[derive(Debug)]
+pub struct RawResponse {
+    /// HTTP status code.
+    pub status: u16,
+    /// Reason phrase for `status`.
+    pub status_text: String,
+    /// Headers in wire order.
+    pub headers: Vec<(String, String)>,
+    /// Body as text.
+    pub body: String,
+    /// Time from send to the whole body.
+    pub time: Duration,
+    /// Body size in bytes.
+    pub size: usize,
+}
+
+/// Whether TLS certificates are checked.
+#[derive(Debug, Clone, Copy)]
+pub(crate) enum TlsCheck {
+    Verify,
+    /// Accept any certificate, for self signed test servers.
+    Skip,
+}
+
+/// Which default headers a request carries.
+#[derive(Debug, Clone, Copy)]
+pub(crate) enum HeaderProfile {
+    /// Only the user's headers and a Protide User-Agent.
+    Own,
+    /// Chrome's browser headers under the user's own.
+    Chrome,
+}
+
+/// How a request travels, apart from what it says.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct Transport {
+    pub timeout_secs: u64,
+    pub tls: TlsCheck,
+    pub profile: HeaderProfile,
+}
+
+impl Transport {
+    /// The transport `req` asks for.
+    pub(crate) fn of(req: &ExecutionRequest) -> Self {
+        Self {
+            timeout_secs: req.timeout_secs,
+            tls: if req.verify_ssl {
+                TlsCheck::Verify
+            } else {
+                TlsCheck::Skip
+            },
+            profile: if req.impersonate_browser {
+                HeaderProfile::Chrome
+            } else {
+                HeaderProfile::Own
+            },
+        }
+    }
+}
+
+/// `(url, headers, body)` as resolved for the wire by [`resolve_request`].
+type ResolvedRequest = (String, Vec<(String, String)>, ExecutionBody);
+
+/// Resolve URL, headers, and body for the given execution mode.
+/// GraphQL wraps the query into a JSON body and injects Content-Type.
+/// Errors if `variables` holds text that is not valid JSON; blank sends `{}`.
+fn resolve_request(
+    url: &str,
+    headers: &[(String, String)],
+    body: &ExecutionBody,
+    mode: &ExecutionMode,
+) -> Result<ResolvedRequest, ExecutionError> {
+    match mode {
+        ExecutionMode::GraphQL {
+            query,
+            variables,
+            operation_name,
+        } => {
+            let vars: serde_json::Value = if variables.trim().is_empty() {
+                serde_json::json!({})
+            } else {
+                serde_json::from_str(variables).map_err(ExecutionError::GraphQlVariables)?
+            };
+            let mut gql_body = serde_json::json!({
+                "query": query,
+                "variables": vars,
+            });
+            if let Some(op) = operation_name
+                && !op.is_empty()
+            {
+                gql_body["operationName"] = serde_json::Value::String(op.clone());
+            }
+            let mut hdrs = headers.to_vec();
+            add_default_header(&mut hdrs, CONTENT_TYPE, JSON_MIME);
+            Ok((
+                url.to_string(),
+                hdrs,
+                ExecutionBody::Text(gql_body.to_string()),
+            ))
+        }
+        ExecutionMode::Http => Ok((url.to_string(), headers.to_vec(), body.clone())),
+    }
+}
+
 /// Build the header list for a request with the Chrome browser profile prepended.
-/// User-supplied headers override matching profile entries so explicit values win.
+/// The user's own headers override matching profile entries, so explicit
+/// values win.
 fn apply_browser_profile(user_headers: &[(String, String)]) -> Vec<(String, String)> {
     let mut result: Vec<(String, String)> = CHROME_PROFILE
         .iter()
@@ -125,48 +180,75 @@ fn error_chain(err: &(dyn std::error::Error + 'static)) -> String {
 
 /// Describe a failed send. A builder error means the URL could not be used,
 /// which reqwest reports only as "builder error".
-fn describe_send_error(err: &reqwest::Error, url: &str) -> String {
+fn describe_send_error(err: &reqwest::Error, url: &str) -> ExecutionError {
     if err.is_builder() {
-        format!("Invalid URL '{}': {}", url, error_chain(err))
+        ExecutionError::InvalidUrl {
+            url: url.to_string(),
+            detail: error_chain(err),
+        }
     } else {
-        error_chain(err)
+        ExecutionError::Send(error_chain(err))
     }
 }
 
-/// Execute an HTTP (or GraphQL-over-HTTP) request. Dropping the future
+/// The multipart form for `parts`. A file that can't be opened aborts the
+/// request: dropping the part would send a request that looks successful
+/// but is missing the attachment.
+async fn build_form(parts: &[FormPart]) -> Result<reqwest::multipart::Form, ExecutionError> {
+    let mut form = reqwest::multipart::Form::new();
+    for part in parts {
+        form = match &part.value {
+            FormPartValue::Text(v) => form.text(part.name.clone(), v.clone()),
+            FormPartValue::File(path) => {
+                let file_part = reqwest::multipart::Part::file(path)
+                    .await
+                    .map_err(|source| ExecutionError::Attach {
+                        path: path.clone(),
+                        source,
+                    })?;
+                form.part(part.name.clone(), file_part)
+            }
+        };
+    }
+    Ok(form)
+}
+
+/// Execute an HTTP (or GraphQL over HTTP) request. Dropping the future
 /// closes its connection, which is how a request is cancelled.
-pub async fn run_http(
+pub(crate) async fn run_http(
     url: &str,
     method: &str,
     headers: &[(String, String)],
     body: &ExecutionBody,
     mode: &ExecutionMode,
-    timeout_secs: u64,
-    verify_ssl: bool,
-    impersonate_browser: bool,
-) -> Result<RawResponse, String> {
+    transport: Transport,
+) -> Result<RawResponse, ExecutionError> {
     let start = Instant::now();
     let (resolved_url, mut resolved_headers, resolved_body) =
         resolve_request(url, headers, body, mode)?;
 
-    if impersonate_browser {
+    if let HeaderProfile::Chrome = transport.profile {
         resolved_headers = apply_browser_profile(&resolved_headers);
     }
     add_default_header(&mut resolved_headers, "User-Agent", USER_AGENT);
 
-    let req_method = reqwest::Method::from_bytes(method.as_bytes())
-        .map_err(|e| format!("Invalid HTTP method '{}': {}", method, e))?;
+    let req_method =
+        reqwest::Method::from_bytes(method.as_bytes()).map_err(|e| ExecutionError::Method {
+            method: method.to_string(),
+            reason: e.to_string(),
+        })?;
 
     let client = reqwest::Client::builder()
-        .timeout(Duration::from_secs(timeout_secs))
-        .danger_accept_invalid_certs(!verify_ssl)
+        .timeout(Duration::from_secs(transport.timeout_secs))
+        .danger_accept_invalid_certs(matches!(transport.tls, TlsCheck::Skip))
         .build()
-        .map_err(|e| error_chain(&e))?;
+        .map_err(|e| ExecutionError::Client(error_chain(&e)))?;
     let mut req_builder = client.request(req_method, &resolved_url);
 
     let is_multipart = matches!(resolved_body, ExecutionBody::Multipart(_));
     for (key, value) in &resolved_headers {
-        if is_multipart && key.eq_ignore_ascii_case("content-type") {
+        // reqwest writes the multipart type itself, with its boundary.
+        if is_multipart && key.eq_ignore_ascii_case(CONTENT_TYPE) {
             continue;
         }
         req_builder = req_builder.header(key.as_str(), value.as_str());
@@ -181,25 +263,7 @@ pub async fn run_http(
             req_builder = req_builder.body(bytes.clone());
         }
         ExecutionBody::Multipart(parts) => {
-            let mut form = reqwest::multipart::Form::new();
-            for part in parts {
-                match &part.value {
-                    FormPartValue::Text(v) => {
-                        form = form.text(part.name.clone(), v.clone());
-                    }
-                    FormPartValue::File(path) => {
-                        // A file that can't be opened must abort the request:
-                        // silently dropping the part would send a request that
-                        // looks successful but is missing the attachment.
-                        let file_part =
-                            reqwest::multipart::Part::file(path).await.map_err(|e| {
-                                format!("Failed to attach file '{}': {}", path.display(), e)
-                            })?;
-                        form = form.part(part.name.clone(), file_part);
-                    }
-                }
-            }
-            req_builder = req_builder.multipart(form);
+            req_builder = req_builder.multipart(build_form(parts).await?);
         }
     }
 
@@ -213,12 +277,17 @@ pub async fn run_http(
     let resp_headers: Vec<(String, String)> = response
         .headers()
         .iter()
-        .map(|(k, v)| (k.to_string(), v.to_str().unwrap_or("").to_string()))
+        .map(|(k, v)| {
+            (
+                k.to_string(),
+                String::from_utf8_lossy(v.as_bytes()).into_owned(),
+            )
+        })
         .collect();
     let body_str = response
         .text()
         .await
-        .map_err(|e| format!("Failed to read response body: {}", error_chain(&e)))?;
+        .map_err(|e| ExecutionError::Body(error_chain(&e)))?;
     let size = body_str.len();
 
     Ok(RawResponse {
@@ -242,7 +311,7 @@ pub fn status_text(status: u16) -> &'static str {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::execution::test_server::{STALL_HOLD, TestServer, json_response, response};
+    use crate::execution::mock_http_server::{MockHttpServer, STALL_HOLD, json_response, response};
     use crate::execution::{CancelToken, FormPart, run_cancellable};
     use crate::test_support::TempDir;
 
@@ -260,26 +329,32 @@ mod tests {
             headers,
             body,
             &ExecutionMode::Http,
-            5,
-            true,
-            false,
+            transport(5, HeaderProfile::Own),
         ))
     }
 
-    /// Run `work` to completion; nothing in these tests cancels.
-    fn block<T>(work: impl Future<Output = Result<T, String>>) -> Result<T, String> {
-        run_cancellable(&CancelToken::default(), work)
+    /// Verified TLS, `timeout_secs` and `profile`.
+    fn transport(timeout_secs: u64, profile: HeaderProfile) -> Transport {
+        Transport {
+            timeout_secs,
+            tls: TlsCheck::Verify,
+            profile,
+        }
+    }
+
+    /// Run `work` to completion; nothing in these tests cancels. The error
+    /// comes back as the text the user would see.
+    fn block<T>(work: impl Future<Output = Result<T, ExecutionError>>) -> Result<T, String> {
+        run_cancellable(&CancelToken::default(), work).map_err(|e| e.to_string())
     }
 
     fn hdr(k: &str, v: &str) -> (String, String) {
         (k.to_string(), v.to_string())
     }
 
-    // ── Request line, headers, query ─────────────────────────────────────────
-
     #[test]
     fn sends_method_target_and_headers_verbatim() {
-        let server = TestServer::json("{}");
+        let server = MockHttpServer::json("{}");
         let headers = vec![hdr("X-Custom", "abc"), hdr("Accept", "application/json")];
         send(
             &server.url("/users/1"),
@@ -299,12 +374,12 @@ mod tests {
 
     #[test]
     fn sends_a_default_user_agent_unless_the_user_set_one() {
-        let server = TestServer::json("{}");
+        let server = MockHttpServer::json("{}");
         send(&server.url("/"), "GET", &[], &ExecutionBody::None).expect("send");
         let expected = format!("Protide/{}", env!("CARGO_PKG_VERSION"));
         assert_eq!(server.only_request().header("User-Agent"), Some(&*expected));
 
-        let server = TestServer::json("{}");
+        let server = MockHttpServer::json("{}");
         let headers = vec![hdr("user-agent", "mine/1")];
         send(&server.url("/"), "GET", &headers, &ExecutionBody::None).expect("send");
         assert_eq!(
@@ -313,11 +388,11 @@ mod tests {
         );
     }
 
-    /// Query strings are the transport for API-key-in-query auth, so they must
-    /// reach the wire byte-for-byte, percent-encoding and all.
+    /// Query strings carry API keys for query auth, so they must reach the
+    /// wire byte for byte, percent encoding and all.
     #[test]
     fn preserves_query_string_and_percent_encoding() {
-        let server = TestServer::json("{}");
+        let server = MockHttpServer::json("{}");
         let target = "/search?api_key=k%2Fey%3D&q=hello%20world&empty=&flag";
         send(&server.url(target), "GET", &[], &ExecutionBody::None).expect("send");
         assert_eq!(server.only_request().target, target);
@@ -327,7 +402,7 @@ mod tests {
     /// not collapsed to the last one.
     #[test]
     fn sends_repeated_headers_once_each() {
-        let server = TestServer::json("{}");
+        let server = MockHttpServer::json("{}");
         let headers = vec![hdr("X-Tag", "one"), hdr("X-Tag", "two")];
         send(&server.url("/"), "GET", &headers, &ExecutionBody::None).expect("send");
         assert_eq!(server.only_request().header_values("X-Tag"), ["one", "two"]);
@@ -338,7 +413,7 @@ mod tests {
     /// mangled or dropped, so the failure is visible to the user.
     #[test]
     fn passes_unsubstituted_variable_placeholder_through() {
-        let server = TestServer::json("{}");
+        let server = MockHttpServer::json("{}");
         let headers = vec![hdr("Authorization", "Bearer {{token}}")];
         send(&server.url("/"), "GET", &headers, &ExecutionBody::None).expect("send");
         assert_eq!(
@@ -410,11 +485,9 @@ mod tests {
         assert_eq!(error_chain(&err), "send failed: io: connection refused");
     }
 
-    // ── Bodies ───────────────────────────────────────────────────────────────
-
     #[test]
     fn sends_text_body_with_length_and_content_type() {
-        let server = TestServer::json("{}");
+        let server = MockHttpServer::json("{}");
         let headers = vec![hdr("Content-Type", "application/json")];
         let body = ExecutionBody::Text(r#"{"name":"Ada"}"#.to_string());
         send(&server.url("/users"), "POST", &headers, &body).expect("send");
@@ -426,11 +499,11 @@ mod tests {
         assert_eq!(req.header("Content-Length"), Some("14"));
     }
 
-    /// A UTF-8 body must be length-prefixed in bytes, not characters, or the
+    /// A UTF-8 body's length must count bytes, not characters, or the
     /// server truncates it.
     #[test]
     fn sends_multibyte_body_with_byte_length() {
-        let server = TestServer::json("{}");
+        let server = MockHttpServer::json("{}");
         let body = ExecutionBody::Text("{\"t\":\"héllo — 日本\"}".to_string());
         send(&server.url("/"), "POST", &[], &body).expect("send");
 
@@ -444,7 +517,7 @@ mod tests {
 
     #[test]
     fn sends_binary_body_verbatim() {
-        let server = TestServer::json("{}");
+        let server = MockHttpServer::json("{}");
         let body = ExecutionBody::Binary(b"\x01\x02rawbytes".to_vec());
         send(&server.url("/"), "PUT", &[], &body).expect("send");
         assert_eq!(server.only_request().body, "\u{1}\u{2}rawbytes");
@@ -452,17 +525,17 @@ mod tests {
 
     #[test]
     fn none_body_sends_no_payload() {
-        let server = TestServer::json("{}");
+        let server = MockHttpServer::json("{}");
         send(&server.url("/"), "POST", &[], &ExecutionBody::None).expect("send");
         assert_eq!(server.only_request().body, "");
     }
 
-    /// Multipart bodies must carry the generated boundary; a user-supplied
-    /// Content-Type has to be dropped or the boundary parameter is lost and
+    /// Multipart bodies must carry the generated boundary; a Content-Type
+    /// the user set has to be dropped or the boundary parameter is lost and
     /// the server can't parse the payload.
     #[test]
     fn multipart_overrides_user_content_type_and_sends_parts() {
-        let server = TestServer::json("{}");
+        let server = MockHttpServer::json("{}");
         let dir = TempDir::new("protide_http_multipart");
         let file = dir.write("note.txt", b"file-contents");
 
@@ -508,11 +581,9 @@ mod tests {
         assert!(err.contains("nope.bin"), "unhelpful error: {err}");
     }
 
-    // ── GraphQL mode ─────────────────────────────────────────────────────────
-
     #[test]
     fn graphql_wraps_query_and_injects_json_content_type() {
-        let server = TestServer::json(r#"{"data":{}}"#);
+        let server = MockHttpServer::json(r#"{"data":{}}"#);
         let mode = ExecutionMode::GraphQL {
             query: "query Q { me { id } }".to_string(),
             variables: r#"{"id":1}"#.to_string(),
@@ -524,9 +595,7 @@ mod tests {
             &[],
             &ExecutionBody::None,
             &mode,
-            5,
-            true,
-            false,
+            transport(5, HeaderProfile::Own),
         ))
         .expect("send");
 
@@ -572,7 +641,10 @@ mod tests {
             },
         )
         .expect_err("invalid variables must error");
-        assert!(err.contains("GraphQL variables"), "unhelpful error: {err}");
+        assert!(
+            matches!(err, ExecutionError::GraphQlVariables(_)),
+            "unhelpful error: {err}"
+        );
     }
 
     /// An explicit Content-Type (e.g. `application/graphql+json`) must win
@@ -627,11 +699,9 @@ mod tests {
         assert_eq!(body.as_text().as_deref(), Some("raw"));
     }
 
-    // ── Browser impersonation ────────────────────────────────────────────────
-
     #[test]
     fn browser_profile_is_applied_but_user_headers_win() {
-        let server = TestServer::json("{}");
+        let server = MockHttpServer::json("{}");
         let headers = vec![hdr("user-agent", "protide-test/1.0")];
         block(run_http(
             &server.url("/"),
@@ -639,9 +709,7 @@ mod tests {
             &headers,
             &ExecutionBody::None,
             &ExecutionMode::Http,
-            5,
-            true,
-            true,
+            transport(5, HeaderProfile::Chrome),
         ))
         .expect("send");
 
@@ -653,7 +721,7 @@ mod tests {
 
     #[test]
     fn browser_profile_is_absent_when_not_impersonating() {
-        let server = TestServer::json("{}");
+        let server = MockHttpServer::json("{}");
         send(&server.url("/"), "GET", &[], &ExecutionBody::None).expect("send");
         assert_eq!(server.only_request().header("sec-ch-ua-mobile"), None);
     }
@@ -671,12 +739,10 @@ mod tests {
         assert_eq!(merged.len(), CHROME_PROFILE.len());
     }
 
-    // ── Response metadata ────────────────────────────────────────────────────
-
     #[test]
     fn reports_status_headers_body_and_size() {
         let body = r#"{"ok":true}"#;
-        let server = TestServer::spawn(vec![response(
+        let server = MockHttpServer::spawn(vec![response(
             201,
             &[("Content-Type", "application/json"), ("X-Trace", "t-1")],
             body,
@@ -701,7 +767,7 @@ mod tests {
     /// the body must still be delivered so the user can read the error.
     #[test]
     fn error_status_is_returned_with_body_not_as_error() {
-        let server = TestServer::spawn(vec![response(500, &[], "boom")]);
+        let server = MockHttpServer::spawn(vec![response(500, &[], "boom")]);
         let resp = send(&server.url("/"), "GET", &[], &ExecutionBody::None).expect("send");
         assert_eq!(resp.status, 500);
         assert_eq!(resp.status_text, "Internal Server Error");
@@ -713,7 +779,7 @@ mod tests {
     #[test]
     fn a_truncated_body_is_an_error() {
         let head = "HTTP/1.1 200 OK\r\nContent-Length: 100\r\nConnection: close\r\n\r\nshort";
-        let server = TestServer::spawn(vec![head.to_string()]);
+        let server = MockHttpServer::spawn(vec![head.to_string()]);
         send(&server.url("/"), "GET", &[], &ExecutionBody::None)
             .expect_err("a body shorter than its Content-Length must error");
     }
@@ -732,7 +798,7 @@ mod tests {
         )
         .into_bytes();
         reply.extend_from_slice(&body);
-        let server = TestServer::spawn_raw(vec![reply]);
+        let server = MockHttpServer::spawn_raw(vec![reply]);
 
         let resp = block(run_http(
             &server.url("/"),
@@ -740,9 +806,7 @@ mod tests {
             &[],
             &ExecutionBody::None,
             &ExecutionMode::Http,
-            5,
-            true,
-            true,
+            transport(5, HeaderProfile::Chrome),
         ))
         .expect("send");
         assert_eq!(resp.body, "hello");
@@ -750,7 +814,7 @@ mod tests {
 
     #[test]
     fn connection_closed_without_response_is_an_error() {
-        let server = TestServer::spawn(vec![String::new()]);
+        let server = MockHttpServer::spawn(vec![String::new()]);
         send(&server.url("/"), "GET", &[], &ExecutionBody::None)
             .expect_err("closed connection must error");
     }
@@ -759,7 +823,7 @@ mod tests {
     /// configured timeout rather than hanging the request thread.
     #[test]
     fn honours_request_timeout() {
-        let server = TestServer::stalled();
+        let server = MockHttpServer::stalled();
         let start = Instant::now();
         let err = block(run_http(
             &server.url("/"),
@@ -767,9 +831,7 @@ mod tests {
             &[],
             &ExecutionBody::None,
             &ExecutionMode::Http,
-            1,
-            true,
-            false,
+            transport(1, HeaderProfile::Own),
         ))
         .expect_err("must time out");
         // Finishing before the server gives up proves the 1 s timeout cut
@@ -781,11 +843,9 @@ mod tests {
         );
     }
 
-    // ── Redirects ────────────────────────────────────────────────────────────
-
     #[test]
     fn follows_redirect_to_final_response() {
-        let server = TestServer::spawn(vec![
+        let server = MockHttpServer::spawn(vec![
             response(302, &[("Location", "/final")], ""),
             json_response(r#"{"done":true}"#),
         ]);
@@ -803,8 +863,8 @@ mod tests {
     /// would hand the user's token to whatever host the server names.
     #[test]
     fn does_not_forward_authorization_across_origins() {
-        let target = TestServer::json(r#"{"leak":"check"}"#);
-        let origin = TestServer::spawn(vec![response(
+        let target = MockHttpServer::json(r#"{"leak":"check"}"#);
+        let origin = MockHttpServer::spawn(vec![response(
             302,
             &[("Location", target.url("/final").as_str())],
             "",

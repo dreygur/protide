@@ -92,7 +92,8 @@ pub(super) fn setup_env_js(
     Ok(())
 }
 
-/// Set up `request` object; adds mutation methods for pre-request scripts.
+/// Set up `request` object; adds the methods that change it for the pre
+/// request script.
 pub(super) fn setup_request_js(
     ctx: &Ctx<'_>,
     request: &RequestData,

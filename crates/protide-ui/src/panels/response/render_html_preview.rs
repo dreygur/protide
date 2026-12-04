@@ -206,25 +206,16 @@ pub(super) fn extract_blocks(html: &str) -> Vec<HtmlLine> {
     }
     flush(&mut lines, &mut current, &current_style);
 
-    // Deduplicate consecutive blank-looking lines
-    let mut result = Vec::with_capacity(lines.len());
-    let mut prev_empty = false;
-    for line in lines {
-        let empty = line.text.trim().is_empty();
-        if empty && prev_empty {
-            continue;
-        }
-        prev_empty = empty;
-        if !line.text.trim().is_empty() {
-            result.push(line);
-        }
-    }
-    result
+    // Block gaps come from the layout, so lines holding only whitespace go.
+    lines
+        .into_iter()
+        .filter(|line| !line.text.trim().is_empty())
+        .collect()
 }
 
 impl ResponsePanel {
     /// Render the Preview tab: strip `<script>`/`<style>` and lay out HTML blocks
-    /// as native GPUI elements with per-style typography.
+    /// as native GPUI elements, each style with its own typography.
     pub(super) fn render_html_preview(&self, body: &str, cx: &Context<Self>) -> gpui::AnyElement {
         let theme = theme::current(cx);
         let blocks = extract_blocks(body);

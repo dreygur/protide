@@ -6,9 +6,9 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 
-use log::warn;
 use serde::Serialize;
 use serde::de::DeserializeOwned;
+use tracing::warn;
 
 /// Folder inside the OS config folder that holds every file.
 const APP_DIR: &str = "protide";
@@ -38,12 +38,21 @@ pub(crate) fn config_file(name: &str) -> Option<PathBuf> {
 }
 
 /// The value at `file`. A missing, unreadable or malformed file yields the
-/// default, never an error and never a panic.
+/// default, never an error and never a panic. Only a missing file goes
+/// unlogged: it is the normal first run.
 pub(crate) fn load<T: DeserializeOwned + Default>(file: &Path) -> T {
-    std::fs::read_to_string(file)
-        .ok()
-        .and_then(|text| serde_json::from_str(&text).ok())
-        .unwrap_or_default()
+    let text = match std::fs::read_to_string(file) {
+        Ok(text) => text,
+        Err(e) if e.kind() == io::ErrorKind::NotFound => return T::default(),
+        Err(e) => {
+            warn!("could not read {}: {e}", file.display());
+            return T::default();
+        }
+    };
+    serde_json::from_str(&text).unwrap_or_else(|e| {
+        warn!("ignoring malformed {}: {e}", file.display());
+        T::default()
+    })
 }
 
 /// A temp path beside `file`, unique per call, so two saves running at once

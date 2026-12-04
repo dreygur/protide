@@ -14,6 +14,7 @@ use std::path::PathBuf;
 /// File name of the store inside the app config dir.
 const TRUST_FILE: &str = "trusted_scripts.json";
 
+/// The key a script is trusted under: any change to its text changes it.
 fn script_hash(script: &str) -> String {
     blake3::hash(script.as_bytes()).to_hex().to_string()
 }

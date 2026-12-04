@@ -1,269 +1,181 @@
-use crate::components::edit_keys::{EditCommand, edit_command, typed_text};
-use gpui::{ClipboardItem, Context, KeyDownEvent};
-use std::ops::Range;
-
-fn char_to_byte(s: &str, char_idx: usize) -> usize {
-    s.char_indices()
-        .nth(char_idx)
-        .map(|(b, _)| b)
-        .unwrap_or(s.len())
-}
-
-pub(super) fn ordered(selection: &Range<usize>) -> Range<usize> {
-    selection.start.min(selection.end)..selection.start.max(selection.end)
-}
-
-/// The bytes of `s` a char based selection covers, in either direction.
-pub(super) fn selected_bytes(s: &str, selection: &Range<usize>) -> Range<usize> {
-    let chars = ordered(selection);
-    char_to_byte(s, chars.start)..char_to_byte(s, chars.end)
-}
-
-/// A caret motion in a one line field.
-#[derive(Clone, Copy)]
-enum Caret {
-    Left,
-    Right,
-    Start,
-    End,
-}
-
-impl Caret {
-    fn from_key(key: &str) -> Option<Self> {
-        match key {
-            "left" => Some(Self::Left),
-            "right" => Some(Self::Right),
-            _ => None,
-        }
-    }
-
-    fn from_command(command: EditCommand) -> Option<Self> {
-        match command {
-            EditCommand::LineStart => Some(Self::Start),
-            EditCommand::LineEnd => Some(Self::End),
-            _ => None,
-        }
-    }
-}
-
-/// Move the caret of a char based `selection` over `text`. Shift extends
-/// the selection; without it, Left or Right on a selection collapses it to
-/// that edge, as every desktop text field does. Shared by the rename field
-/// and the environment cells so the two cannot disagree.
-fn move_caret(text: &str, selection: &mut Range<usize>, motion: Caret, shift: bool) {
-    let len = text.chars().count();
-    let span = ordered(selection);
-    let collapse = !shift && !span.is_empty();
-    let edge = match motion {
-        Caret::Left if collapse => span.start,
-        Caret::Right if collapse => span.end,
-        Caret::Left => selection.end.saturating_sub(1),
-        Caret::Right => (selection.end + 1).min(len),
-        Caret::Start => 0,
-        Caret::End => len,
-    };
-    selection.end = edge;
-    if !shift {
-        selection.start = edge;
-    }
-}
-
-/// What Backspace removes: the selection, or the char before the caret.
-fn backspace_span(selection: &Range<usize>) -> Option<Range<usize>> {
-    let span = ordered(selection);
-    match (span.is_empty(), span.start) {
-        (false, _) => Some(span),
-        (true, 0) => None,
-        (true, at) => Some(at - 1..at),
-    }
-}
+//! The explorer's text inputs: one `InputState` per environment cell and for
+//! the new environment name, plus the rename field. Their events write the
+//! environment, and Enter or Escape ends the edit.
 
 use super::*;
+use gpui::{App, Context, Entity, Focusable, Window};
+use gpui_component::input::{InputEvent, InputState};
 
-impl ExplorerPanel {
-    fn rename_replace_selection(&mut self, insert: &str, cx: &mut Context<Self>) {
-        let start = ordered(&self.rename_selection).start;
-        let bytes = selected_bytes(&self.rename_text, &self.rename_selection);
-        self.rename_text.replace_range(bytes, insert);
-        let pos = start + insert.chars().count();
-        self.rename_selection = pos..pos;
-        cx.notify();
+/// How an edit ends.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum EditEnd {
+    /// Enter: create the environment or apply the rename.
+    Commit,
+    /// Escape: drop the new environment or the rename.
+    Cancel,
+}
+
+/// Characters a pasted value may carry that an environment cell drops.
+const LINE_BREAKS: [char; 2] = ['\n', '\r'];
+
+/// The text of `input` with any line breaks taken out (a single line input
+/// still accepts them from a paste), the caret kept after the same text.
+fn one_line(input: &Entity<InputState>, window: &mut Window, cx: &mut App) -> String {
+    let (text, cursor) = {
+        let state = input.read(cx);
+        (state.value().to_string(), state.cursor())
+    };
+    if !text.contains(LINE_BREAKS) {
+        return text;
     }
+    let caret = cursor - text[..cursor].matches(LINE_BREAKS).count();
+    let flat = text.replace(LINE_BREAKS, "");
+    let value = flat.clone();
+    input.update(cx, |state, cx| {
+        state.replace_all(value, window, cx);
+        state.set_selected_range(caret..caret, cx);
+    });
+    flat
+}
 
-    fn handle_rename_command(&mut self, command: EditCommand, shift: bool, cx: &mut Context<Self>) {
-        match command {
-            EditCommand::SelectAll => {
-                self.rename_selection = 0..self.rename_text.chars().count();
-            }
-            EditCommand::Copy | EditCommand::Cut => {
-                let bytes = selected_bytes(&self.rename_text, &self.rename_selection);
-                if bytes.is_empty() {
-                    return;
-                }
-                let copied = self.rename_text[bytes].to_string();
-                cx.write_to_clipboard(ClipboardItem::new_string(copied));
-                if command == EditCommand::Cut {
-                    self.rename_replace_selection("", cx);
-                }
-            }
-            EditCommand::Paste => {
-                if let Some(item) = cx.read_from_clipboard()
-                    && let Some(paste) = item.text()
-                {
-                    self.rename_replace_selection(&paste.replace('\n', ""), cx);
-                }
-            }
-            EditCommand::Undo | EditCommand::Redo => {}
-            EditCommand::LineStart | EditCommand::LineEnd => {
-                if let Some(motion) = Caret::from_command(command) {
-                    move_caret(&self.rename_text, &mut self.rename_selection, motion, shift);
-                }
-            }
-        }
-        cx.notify();
-    }
-
-    fn handle_rename_key(&mut self, event: &KeyDownEvent, cx: &mut Context<Self>) {
-        let shift = event.keystroke.modifiers.shift;
-        if let Some(command) = edit_command(&event.keystroke) {
-            self.handle_rename_command(command, shift, cx);
-            return;
-        }
-        let key = event.keystroke.key.as_str();
-        if let Some(motion) = Caret::from_key(key) {
-            move_caret(&self.rename_text, &mut self.rename_selection, motion, shift);
-            cx.notify();
-            return;
-        }
-        match key {
-            "escape" => self.cancel_rename(cx),
-            "enter" => self.complete_rename(cx),
-            "backspace" => {
-                if let Some(span) = backspace_span(&self.rename_selection) {
-                    self.rename_selection = span;
-                    self.rename_replace_selection("", cx);
-                }
-            }
-            _ => {
-                if let Some(text) = typed_text(&event.keystroke) {
-                    self.rename_replace_selection(text, cx);
-                }
-            }
-        }
-    }
-
-    fn move_env_caret(&mut self, target: EnvEditTarget, motion: Caret, shift: bool) {
-        let text = self.get_edit_text(target);
-        move_caret(&text, &mut self.edit_selection, motion, shift);
-        self.update_env_scroll(target);
-    }
-
-    fn handle_env_command(
-        &mut self,
-        target: EnvEditTarget,
-        command: EditCommand,
-        shift: bool,
-        cx: &mut Context<Self>,
-    ) {
-        match command {
-            EditCommand::SelectAll => {
-                self.edit_selection = 0..self.get_edit_text(target).chars().count();
-            }
-            EditCommand::Copy | EditCommand::Cut => {
-                let text = self.get_edit_text(target);
-                let bytes = selected_bytes(&text, &self.edit_selection);
-                if bytes.is_empty() {
-                    return;
-                }
-                cx.write_to_clipboard(ClipboardItem::new_string(text[bytes].to_string()));
-                if command == EditCommand::Cut {
-                    self.insert_text(target, "", cx);
-                }
-            }
-            EditCommand::Paste => {
-                if let Some(item) = cx.read_from_clipboard()
-                    && let Some(paste) = item.text()
-                {
-                    self.insert_text(target, &paste.replace('\n', ""), cx);
-                }
-            }
-            EditCommand::Undo => self.edit_undo(cx),
-            EditCommand::Redo => self.edit_redo(cx),
-            EditCommand::LineStart | EditCommand::LineEnd => {
-                if let Some(motion) = Caret::from_command(command) {
-                    self.move_env_caret(target, motion, shift);
-                }
-            }
-        }
-        cx.notify();
-    }
-
-    pub(super) fn handle_edit_key(&mut self, event: &KeyDownEvent, cx: &mut Context<Self>) {
-        if self.renaming_item.is_some() {
-            self.handle_rename_key(event, cx);
-            return;
-        }
-        let Some(target) = self.active_edit else {
-            return;
-        };
-        let shift = event.keystroke.modifiers.shift;
-        if let Some(command) = edit_command(&event.keystroke) {
-            self.handle_env_command(target, command, shift, cx);
-            return;
-        }
-
-        let key = event.keystroke.key.as_str();
-        if let Some(motion) = Caret::from_key(key) {
-            self.move_env_caret(target, motion, shift);
-            cx.notify();
-            return;
-        }
-        match key {
-            "escape" => {
-                if target == EnvEditTarget::NewEnvName {
-                    self.cancel_new_env(cx);
-                } else {
-                    self.stop_editing(cx);
-                }
-            }
-            "enter" => {
-                if target == EnvEditTarget::NewEnvName {
-                    self.create_new_env(cx);
-                } else {
-                    self.stop_editing(cx);
-                }
-            }
-            "backspace" => {
-                if let Some(span) = backspace_span(&self.edit_selection) {
-                    self.edit_selection = span;
-                    self.insert_text(target, "", cx);
-                }
-            }
-            _ => {
-                if let Some(text) = typed_text(&event.keystroke) {
-                    self.insert_text(target, text, cx);
-                }
-            }
+impl EnvEditTarget {
+    fn placeholder(self) -> &'static str {
+        match self {
+            Self::VarKey(_) => "Key",
+            Self::VarValue(_) => "Value",
+            Self::NewEnvName => "Environment name",
         }
     }
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
+impl ExplorerPanel {
+    /// A single line input showing `placeholder`, its events handed to
+    /// `on_event`.
+    fn new_input(
+        &mut self,
+        placeholder: &'static str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+        on_event: impl Fn(&mut Self, &Entity<InputState>, &InputEvent, &mut Window, &mut Context<Self>)
+        + 'static,
+    ) -> Entity<InputState> {
+        let input = cx.new(|cx| InputState::new(window, cx).placeholder(placeholder));
+        let subscription = cx.subscribe_in(&input, window, on_event);
+        self.input_subs.push(subscription);
+        input
+    }
 
-    // FIXED: the env cells moved the caret one char left of a selection
-    // instead of collapsing it, unlike the rename field.
-    #[test]
-    fn left_or_right_collapses_a_selection_to_its_edge() {
-        // A backward selection: dragged from 4 to 1.
-        let mut selection = Range { start: 4, end: 1 };
-        move_caret("abcdef", &mut selection, Caret::Left, false);
-        assert_eq!(selection, 1..1);
-        let mut selection = 1..4;
-        move_caret("abcdef", &mut selection, Caret::Right, false);
-        assert_eq!(selection, 4..4);
-        move_caret("abcdef", &mut selection, Caret::Left, true);
-        assert_eq!(selection, Range { start: 4, end: 3 });
+    /// The input over `target`, made on first use. While the user is not
+    /// typing in it, it shows the environment's text, which other edits
+    /// (reorder, delete, sync) may have changed.
+    pub(super) fn cell_input(
+        &mut self,
+        target: EnvEditTarget,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Entity<InputState> {
+        let input = match self.cell_inputs.get(&target) {
+            Some(input) => input.clone(),
+            None => {
+                let input = self.new_input(
+                    target.placeholder(),
+                    window,
+                    cx,
+                    move |this, input, event, window, cx| {
+                        this.on_cell_event(target, input, event, window, cx);
+                    },
+                );
+                self.cell_inputs.insert(target, input.clone());
+                input
+            }
+        };
+        let text = self.get_edit_text(target);
+        let typing = input.read(cx).focus_handle(cx).is_focused(window);
+        if !typing && input.read(cx).value() != text {
+            input.update(cx, |state, cx| state.set_value(text, window, cx));
+        }
+        input
+    }
+
+    fn on_cell_event(
+        &mut self,
+        target: EnvEditTarget,
+        input: &Entity<InputState>,
+        event: &InputEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        match event {
+            InputEvent::Change => {
+                let text = one_line(input, window, cx);
+                self.set_edit_text(target, text, cx);
+                cx.notify();
+            }
+            InputEvent::Focus => {
+                self.active_edit = Some(target);
+                cx.notify();
+            }
+            // Focus moving to another cell may land before this blur.
+            InputEvent::Blur if self.active_edit == Some(target) => self.stop_editing(cx),
+            InputEvent::Blur => {}
+            InputEvent::PressEnter { .. } => {
+                self.end_edit(EditEnd::Commit, window, cx);
+            }
+        }
+    }
+
+    /// Open the rename field on `name`, focused with all of it selected.
+    pub(super) fn open_rename_input(
+        &mut self,
+        name: String,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let input = match &self.rename_input {
+            Some(input) => input.clone(),
+            None => {
+                let input = self.new_input("", window, cx, |this, _, event, window, cx| {
+                    if let InputEvent::PressEnter { .. } = event {
+                        this.end_edit(EditEnd::Commit, window, cx);
+                    }
+                });
+                self.rename_input = Some(input.clone());
+                input
+            }
+        };
+        let len = name.len();
+        input.update(cx, |state, cx| {
+            state.set_value(name, window, cx);
+            state.set_selected_range(0..len, cx);
+            state.focus(window, cx);
+        });
+    }
+
+    /// The rename field's text, trimmed.
+    pub(super) fn rename_value(&self, cx: &Context<Self>) -> String {
+        self.rename_input
+            .as_ref()
+            .map(|input| input.read(cx).value().trim().to_string())
+            .unwrap_or_default()
+    }
+
+    /// End the rename or the edit in progress the way `end` says and let go
+    /// of the keyboard. False when nothing was being edited.
+    pub(super) fn end_edit(
+        &mut self,
+        end: EditEnd,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        match (self.renaming_item.is_some(), self.active_edit, end) {
+            (true, _, EditEnd::Commit) => self.complete_rename(cx),
+            (true, _, EditEnd::Cancel) => self.cancel_rename(cx),
+            (false, Some(EnvEditTarget::NewEnvName), EditEnd::Commit) => self.create_new_env(cx),
+            (false, Some(EnvEditTarget::NewEnvName), EditEnd::Cancel) => self.cancel_new_env(cx),
+            (false, Some(_), _) => self.stop_editing(cx),
+            (false, None, _) => return false,
+        }
+        window.blur();
+        true
     }
 }

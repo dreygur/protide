@@ -20,6 +20,15 @@ pub(super) struct Pump<T, P> {
     pub on_end: fn(&mut P, &mut Context<P>),
 }
 
+/// Hand `command` to a live connection's thread. A send fails only once that
+/// thread has ended, so the command has nowhere to go; it is logged, not lost
+/// without a trace.
+pub(super) fn send_command<T>(tx: &mpsc::Sender<T>, command: T) {
+    if tx.send(command).is_err() {
+        tracing::warn!("The live connection has ended; a command was dropped");
+    }
+}
+
 impl RequestPanel {
     /// Feed `events` to the panel in batches until the connection closes.
     /// Batches are cut after a close event, and each yields so a frame can

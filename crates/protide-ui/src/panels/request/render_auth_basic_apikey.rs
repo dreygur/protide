@@ -4,7 +4,7 @@ use gpui::{Context, IntoElement, ParentElement, Styled, div, px};
 
 use super::super::request_types::{ApiKeyLocation, EditTarget};
 use super::RequestPanel;
-use super::render_auth_apikey_location::render_apikey_location_selector;
+use super::render_auth_apikey_location::apikey_location_picker;
 use super::render_auth_content::{auth_card, auth_card_head};
 use crate::components::icons::{ICON_KEY, ICON_USER};
 
@@ -70,7 +70,7 @@ impl RequestPanel {
                         true,
                         cx,
                     ))
-                    .child(render_apikey_location_selector(location, cx)),
+                    .child(apikey_location_picker(location, cx)),
             )
             .into_any_element()
     }

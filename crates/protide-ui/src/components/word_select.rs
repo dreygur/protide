@@ -1,11 +1,12 @@
-//! Double-click word selection over **character** (codepoint) indices.
+//! Double click word selection over **character** (codepoint) indices.
 //!
 //! The indices these return are counted in characters, matching `index_for_x`,
 //! `normalized_selection` and the selection ranges every caller stores.
 
 use unicode_segmentation::UnicodeSegmentation;
 
-/// Check if character is a word character (alphanumeric or underscore)
+/// Whether `c` belongs to a word a double click selects: letters, digits
+/// and underscore, as identifiers are spelled.
 pub fn is_word_char(c: char) -> bool {
     c.is_alphanumeric() || c == '_'
 }
@@ -25,9 +26,9 @@ fn char_classes(text: &str) -> Vec<bool> {
     classes
 }
 
-/// Character span a double-click at `pos` selects.
+/// Character span a double click at `pos` selects.
 ///
-/// The character under the cursor picks the class - word or separator - and the
+/// The character under the cursor picks the class (word or separator) and the
 /// span grows in *both* directions over that same class. Clicking a separator
 /// therefore selects the run of separators (the VS Code / Zed convention), not
 /// a neighbouring word.
@@ -49,12 +50,12 @@ fn word_span(text: &str, pos: usize) -> std::ops::Range<usize> {
     start..end
 }
 
-/// Find the start of the span a double-click at the given position selects
+/// Find the start of the span a double click at the given position selects
 pub fn find_word_start(text: &str, pos: usize) -> usize {
     word_span(text, pos).start
 }
 
-/// Find the end of the span a double-click at the given position selects
+/// Find the end of the span a double click at the given position selects
 pub fn find_word_end(text: &str, pos: usize) -> usize {
     word_span(text, pos).end
 }
@@ -73,7 +74,7 @@ mod tests {
         }
     }
 
-    /// Word span selected by a double-click at char index `pos`.
+    /// Word span selected by a double click at char index `pos`.
     fn word_at(text: &str, pos: usize) -> String {
         let (s, e) = (find_word_start(text, pos), find_word_end(text, pos));
         assert!(s <= e, "inverted word span {s}..{e} for {text:?} @ {pos}");
@@ -93,7 +94,7 @@ mod tests {
     #[test]
     fn word_boundaries_are_char_indices_not_byte_indices() {
         // Both functions index by character, so their results must be counted in
-        // characters; treating them as byte offsets would slice mid-character.
+        // characters; treating them as byte offsets would slice inside a character.
         let text = "日本語 hello";
         assert_eq!(find_word_start(text, 1), 0);
         assert_eq!(
@@ -106,18 +107,18 @@ mod tests {
     }
 
     // REGRESSION: `find_word_start` walked *backwards* to the previous word while
-    // `find_word_end` walked *forwards* to the next one, so a double-click on any
-    // non-word character selected the preceding word, the separators, *and* the
+    // `find_word_end` walked *forwards* to the next one, so a double click on any
+    // character outside a word selected the preceding word, the separators, *and* the
     // following word - on "https://api.example.com" clicking the ':' selected
     // "https://api".
     //
     // FIXED: both now delegate to `word_span`, which classifies the character
     // under the cursor and grows in both directions over that one class.
     //
-    // The semantics below were *chosen*, not derived: a double-click on a
+    // The semantics below were *chosen*, not derived: a double click on a
     // separator selects the run of separators, matching VS Code and Zed. The
     // alternatives (select the following word, or the preceding one) are equally
-    // self-consistent; this is the one the product picked.
+    // consistent with itself; this is the one the product picked.
     #[test]
     fn a_double_click_on_a_separator_selects_only_one_word() {
         assert_eq!(word_at("a  bb", 1), "  ");
@@ -156,15 +157,15 @@ mod tests {
     }
 
     // REGRESSION: word selection classified bare codepoints, so a decomposed
-    // grapheme (base letter + combining mark) was split - the mark is not
-    // alphanumeric, so the word ended before it and a double-click on "café"
+    // grapheme (base letter + combining mark) was split: the mark is not
+    // alphanumeric, so the word ended before it and a double click on "café"
     // spelled as "cafe\u{0301}" copied "cafe", silently dropping the accent.
     // Precomposed "café" (U+00E9) was always fine.
     //
     // FIXED: `char_classes` classifies per grapheme cluster (via
     // unicode-segmentation) and gives every character of a cluster the class of
     // the cluster's base, so a run can never end inside a cluster. The returned
-    // indices stay codepoint-based, which is what all callers count in.
+    // indices stay based on codepoints, which is what all callers count in.
     #[test]
     fn a_double_click_selects_a_whole_grapheme_cluster() {
         assert_eq!(word_at("cafe\u{0301} x", 1), "cafe\u{0301}");

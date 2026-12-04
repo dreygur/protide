@@ -23,7 +23,7 @@ const GET = "var(--color-method-get)";
 export default function RequestMockup() {
   return (
     <div className="overflow-hidden border border-[var(--color-border)] bg-[var(--color-bg-secondary)] font-mono text-xs shadow-2xl">
-      {/* URL bar: h=48px — mode + method + url + send */}
+      {/* URL bar (h=48px): mode + method + url + send */}
       <div className="flex h-12 items-center gap-2 border-b border-[var(--color-border)] bg-[var(--color-bg-primary)] px-3">
         <div className="flex h-7 w-[88px] shrink-0 cursor-default items-center justify-between gap-1 border border-[var(--color-border)] bg-[var(--color-bg-secondary)] px-2">
           <span className="text-[12px] font-medium text-[var(--color-text-primary)]">HTTP</span>

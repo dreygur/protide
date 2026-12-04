@@ -62,7 +62,7 @@ impl ConsoleEntry {
         }
     }
 
-    /// Build a team-event entry (peer joined/left, sync status)
+    /// An entry for a team event: a peer joined or left, or the sync status changed.
     pub fn team(message: impl Into<String>) -> Self {
         Self::message(
             LogLevel::Info,
@@ -181,8 +181,8 @@ mod classification_tests {
 
     #[test]
     fn error_details_omit_the_fields_that_are_absent() {
-        // status 0 means "never got a response" - printing "Status: 0" would be
-        // a lie, and an absent error/hint must not leave empty labels behind.
+        // Status 0 means "never got a response", so printing "Status: 0" would
+        // be a lie, and an absent error/hint must not leave empty labels behind.
         let details = request_entry(0, None).error_details();
         assert!(!details.contains("Status:"), "{details}");
         assert!(!details.contains("Error:"), "{details}");

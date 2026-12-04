@@ -1,9 +1,11 @@
+use super::env_input::EditEnd;
 use super::*;
 use crate::theme::{sizes, text};
 use gpui::{
-    AnyElement, Context, Div, FontWeight, IntoElement, KeyDownEvent, MouseButton, MouseMoveEvent,
-    MouseUpEvent, ParentElement, Render, Styled, Window, canvas, deferred, div, px,
+    AnyElement, Context, Div, FontWeight, IntoElement, MouseButton, MouseMoveEvent, MouseUpEvent,
+    ParentElement, Render, Styled, Window, canvas, deferred, div, px,
 };
+use gpui_component::input;
 
 /// The 36px title row of a sidebar view. Caller adds the title and tools.
 pub(super) fn aside_header(cx: &Context<ExplorerPanel>) -> Div {
@@ -26,7 +28,9 @@ impl Render for ExplorerPanel {
         let theme = theme::current(cx);
         let view: AnyElement = match self.view {
             SidebarView::History => self.render_history_view(cx).into_any_element(),
-            SidebarView::Environments => self.render_environments_view(cx).into_any_element(),
+            SidebarView::Environments => {
+                self.render_environments_view(window, cx).into_any_element()
+            }
             // API Explorer is DocsPanel's view; the window shows that panel instead.
             SidebarView::Collections | SidebarView::ApiExplorer => {
                 self.render_collections_view(window, cx).into_any_element()
@@ -39,7 +43,12 @@ impl Render for ExplorerPanel {
             .flex()
             .flex_col()
             .bg(theme.colors.bg_secondary)
-            .track_focus(&self.edit_focus)
+            // An input lets Escape through when it has nothing of its own to drop.
+            .on_action(cx.listener(|this, _: &input::Escape, window, cx| {
+                if !this.end_edit(EditEnd::Cancel, window, cx) {
+                    cx.propagate();
+                }
+            }))
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(|this, _, _, cx| {
@@ -63,9 +72,6 @@ impl Render for ExplorerPanel {
                 .left_0()
                 .size_full()
             })
-            .on_key_down(cx.listener(|this, event: &KeyDownEvent, _, cx| {
-                this.handle_edit_key(event, cx);
-            }))
             .child(view)
             .when(self.env_col_drag.is_some(), |el| {
                 el.child(

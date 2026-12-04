@@ -4,6 +4,9 @@
 mod build;
 mod collect;
 pub mod data_driven;
+mod error;
+
+pub use error::RunError;
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -11,7 +14,7 @@ use std::path::{Path, PathBuf};
 use async_channel::Sender;
 use http_parser::Request;
 
-use crate::execution::{self, CancelToken, ExecutionResult};
+use crate::execution::{self, CancelToken, ExecutionError, ExecutionResult};
 use crate::scripting::trust::TrustStore;
 use build::build_execution_request;
 use collect::{Found, collect_requests};
@@ -42,15 +45,20 @@ pub enum RunProgress {
 /// Result for a single request in the collection run.
 #[derive(Debug, Clone)]
 pub struct RequestRunResult {
+    /// The name the run lists it under.
     pub name: String,
+    /// The `.http` file it came from.
     pub path: PathBuf,
-    pub result: Result<ExecutionResult, String>,
+    /// The response, or why there is none.
+    pub result: Result<ExecutionResult, RunError>,
 }
 
 /// Transport settings every request of a run uses.
 #[derive(Debug, Clone)]
 pub struct RunSettings {
+    /// Cap on each request, in seconds.
     pub timeout_secs: u64,
+    /// Whether TLS certificates are checked.
     pub verify_ssl: bool,
 }
 
@@ -65,20 +73,32 @@ impl Default for RunSettings {
 
 /// Configuration for a collection run.
 pub struct RunConfig {
+    /// Folder whose requests run, subfolders included.
     pub collection_path: PathBuf,
+    /// Variables the first request sees; later ones see earlier changes.
     pub env_vars: HashMap<String, String>,
+    /// End the run at the first request that errors or fails a test.
     pub stop_on_failure: bool,
     /// Scripts the user agreed to run; any other script refuses its request.
     pub trust: TrustStore,
     /// Cancelling it ends the run: the request in flight is dropped and no
     /// further request starts.
     pub stop: CancelToken,
+    /// Transport settings for every request.
     pub settings: RunSettings,
+}
+
+/// Send a progress `event`, logging rather than failing when the listener
+/// is gone: the run finishes either way.
+fn report<T>(tx: &Sender<T>, event: T) {
+    if tx.send_blocking(event).is_err() {
+        tracing::debug!("run progress dropped: nobody is listening");
+    }
 }
 
 /// Refuse a request read from `path` whose scripts the user has not
 /// trusted. A run has no one to ask, so it fails instead of prompting.
-fn check_trusted(req: &Request, path: &Path, trust: &TrustStore) -> Result<(), String> {
+fn check_trusted(req: &Request, path: &Path, trust: &TrustStore) -> Result<(), RunError> {
     let scripts = &req.scripts;
     let texts = [&scripts.pre_script, &scripts.post_script, &scripts.tests];
     if trust
@@ -87,10 +107,9 @@ fn check_trusted(req: &Request, path: &Path, trust: &TrustStore) -> Result<(), S
     {
         return Ok(());
     }
-    Err(format!(
-        "Untrusted script in {}: open the request and send it once to review and trust it",
-        path.display()
-    ))
+    Err(RunError::Untrusted {
+        path: path.to_path_buf(),
+    })
 }
 
 /// Fold one finished request's variable changes into the run's env.
@@ -109,35 +128,32 @@ fn run_one(
     found: &Found,
     env: &HashMap<String, String>,
     config: &RunConfig,
-) -> Result<ExecutionResult, String> {
-    let req = found.request.as_ref().map_err(String::clone)?;
+) -> Result<ExecutionResult, RunError> {
+    let req = found.request.as_ref().map_err(RunError::clone)?;
     check_trusted(req, &found.path, &config.trust)?;
     let exec_req = build_execution_request(req, env, &config.settings)?;
     let stop = config.stop.clone();
-    std::thread::spawn(move || execution::execute(exec_req, &stop))
+    let result = std::thread::spawn(move || execution::execute(exec_req, &stop))
         .join()
-        .unwrap_or_else(|_| Err("Request thread panicked".to_string()))
+        .unwrap_or(Err(ExecutionError::Panicked))?;
+    Ok(result)
 }
 
 /// Run all requests in a collection directory sequentially (blocking).
-/// Call from a background thread; progress is sent over `tx`. Every send
-/// ignores a closed channel: the listener going away is no reason to fail.
+/// Call from a background thread; progress is sent over `tx`.
 pub fn run_collection(config: RunConfig, tx: Sender<RunProgress>) {
     let requests = collect_requests(&config.collection_path);
     let total = requests.len();
     let mut env = config.env_vars.clone();
     let names = requests.iter().map(|found| found.name.clone()).collect();
-    let _ = tx.send_blocking(RunProgress::Queued { names });
+    report(&tx, RunProgress::Queued { names });
 
     for (index, found) in requests.into_iter().enumerate() {
         if config.stop.is_cancelled() {
             break;
         }
-        let _ = tx.send_blocking(RunProgress::Starting {
-            index,
-            total,
-            name: found.name.clone(),
-        });
+        let name = found.name.clone();
+        report(&tx, RunProgress::Starting { index, total, name });
 
         let result = run_one(&found, &env, &config);
         if let Ok(res) = &result {
@@ -150,21 +166,21 @@ pub fn run_collection(config: RunConfig, tx: Sender<RunProgress>) {
 
         let Found { name, path, .. } = found;
         let result = RequestRunResult { name, path, result };
-        let _ = tx.send_blocking(RunProgress::Completed { index, result });
+        report(&tx, RunProgress::Completed { index, result });
 
         if config.stop_on_failure && failed {
             break;
         }
     }
 
-    let _ = tx.send_blocking(RunProgress::Done);
+    report(&tx, RunProgress::Done);
 }
 
 #[cfg(test)]
 mod tests {
     use super::build::substitute;
     use super::*;
-    use crate::execution::test_server::{TestServer, json_response};
+    use crate::execution::mock_http_server::{MockHttpServer, json_response};
     use crate::test_support::TempDir;
 
     #[test]
@@ -184,16 +200,15 @@ mod tests {
     }
 
     /// Regression test: `substitute()` must perform substitution in a single
-    /// pass over the original string rather than N sequential whole-string
-    /// `.replace()` calls. If a chained variable's value (e.g. one set via
-    /// `@set` from a prior response in the chain, such as an API-returned
-    /// template string) itself contains literal `{{other_var}}`-shaped text,
-    /// that text must be used verbatim and must NOT be expanded again by a
-    /// later key's pass. Previously this depended on `HashMap` iteration
-    /// order (which key's pass ran "later"), making it a real
-    /// chain-consumer-visible bug: a request later in the chain could end up
-    /// sending a corrupted/leaked value instead of the literal extracted
-    /// string.
+    /// pass over the original string rather than N sequential `.replace()`
+    /// calls over the whole string. If a chained variable's value (for
+    /// example one set via `@set` from a prior response, such as a template
+    /// string an API returned) itself contains literal text shaped like
+    /// `{{other_var}}`, that text must be used verbatim and must NOT be
+    /// expanded again by a later key's pass. Previously this depended on
+    /// `HashMap` iteration order (which key's pass ran "later"), a real bug
+    /// for anyone reading the chain: a request later in it could send a
+    /// corrupted or leaked value instead of the literal extracted string.
     #[test]
     fn test_substitute_does_not_cascade_into_value_containing_variable_syntax() {
         let mut env = HashMap::new();
@@ -202,7 +217,7 @@ mod tests {
 
         let result = substitute("Authorization: Bearer {{token}}", &env);
         // {{token}}'s literal value "{{secret}}" must be used verbatim, not
-        // re-expanded into the "secret" variable's value.
+        // expanded again into the "secret" variable's value.
         assert_eq!(result, "Authorization: Bearer {{secret}}");
     }
 
@@ -236,12 +251,15 @@ mod tests {
         }
     }
 
+    /// Each request's result, its error as the text the user sees.
     fn run(dir: &Path, trust: TrustStore) -> Vec<Result<ExecutionResult, String>> {
         let (tx, rx) = async_channel::unbounded();
         run_collection(config(dir, trust), tx);
         std::iter::from_fn(|| rx.try_recv().ok())
             .filter_map(|event| match event {
-                RunProgress::Completed { result, .. } => Some(result.result),
+                RunProgress::Completed { result, .. } => {
+                    Some(result.result.map_err(|e| e.to_string()))
+                }
                 _ => None,
             })
             .collect()
@@ -249,7 +267,7 @@ mod tests {
 
     #[test]
     fn a_value_set_by_one_request_reaches_the_next() {
-        let server = TestServer::spawn(vec![
+        let server = MockHttpServer::spawn(vec![
             json_response(r#"{"token":"abc"}"#),
             json_response("{}"),
         ]);

@@ -74,10 +74,10 @@ const ROWS: Row[] = [
 ];
 
 const POINTS = [
-  "Folders are collections - open any folder as a workspace",
+  "Folders are collections: open any folder as a workspace",
   "Commit and diff requests in Git like any other code",
   "Environment variables with {{variable}} substitution",
-  "Per-environment config: development, production, or your own",
+  "Config per environment: development, production, or your own",
   "Import from Postman, Bruno, OpenAPI, or cURL commands",
 ];
 
@@ -190,7 +190,7 @@ export default function Collections() {
           <div className="order-1 lg:order-2">
             <SectionHeader
               title="Collections that live in your filesystem"
-              subtitle="No proprietary formats, no cloud lock-in. Your requests are plain .http files in folders."
+              subtitle="No proprietary formats, no cloud lock in. Your requests are plain .http files in folders."
               align="left"
               label="Collections"
             />

@@ -1,10 +1,10 @@
 //! Adversarial corpus for the .http parser.
 //!
-//! `.http` files are a trust boundary: they are hand-written, but they also
+//! `.http` files are a trust boundary: people write them by hand, but they also
 //! arrive from third parties through the Postman/Bruno/OpenAPI importers and
 //! through collaboration sync. The property under test throughout this module
 //! is therefore blunt: **no input may panic, and no input may fail to
-//! terminate.** Where an input has one obviously-correct parse, the resulting
+//! terminate.** Where an input has one obviously correct parse, the resulting
 //! AST is asserted too; where the format is genuinely ambiguous, the chosen
 //! interpretation is pinned with a comment explaining why it is the right one.
 
@@ -13,7 +13,7 @@ use crate::{HttpMethod, ParseError, Protocol, Request, parse};
 use pretty_assertions::assert_eq;
 
 /// Structural fingerprint of a parse result. `Request` has no `PartialEq`, so
-/// equivalence between two inputs is asserted on the pretty-printed AST, which
+/// equivalence between two inputs is asserted on the pretty printed AST, which
 /// also gives a readable diff when it fails.
 fn shape(requests: &[Request]) -> String {
     format!("{requests:#?}")
@@ -22,10 +22,6 @@ fn shape(requests: &[Request]) -> String {
 fn ok(content: &str) -> Vec<Request> {
     parse(content).unwrap_or_else(|e| panic!("expected {content:?} to parse, got error: {e}"))
 }
-
-// ---------------------------------------------------------------------------
-// Degenerate and empty documents
-// ---------------------------------------------------------------------------
 
 #[test]
 fn degenerate_documents_produce_no_requests() {
@@ -66,10 +62,6 @@ fn a_separator_title_is_not_mistaken_for_a_request() {
     assert!(requests.is_empty());
 }
 
-// ---------------------------------------------------------------------------
-// Truncated constructs
-// ---------------------------------------------------------------------------
-
 #[test]
 fn a_request_line_without_a_url_is_an_error_not_a_panic() {
     for input in [
@@ -101,7 +93,7 @@ fn a_separator_where_the_url_belongs_is_a_clean_error() {
 #[test]
 fn a_header_without_a_colon_is_treated_as_body_content() {
     // There is no third option: the line is not a header and not a URL, so the
-    // only non-lossy thing to do is keep it as body text.
+    // only way to lose nothing is to keep it as body text.
     let requests = ok("GET https://api.test/x\nNotAHeaderAtAll\n");
     assert_eq!(requests.len(), 1);
     assert!(requests[0].headers.is_empty());
@@ -133,7 +125,7 @@ fn an_unterminated_body_is_captured_verbatim() {
 #[test]
 fn truncated_annotations_are_ignored_rather_than_failing() {
     // An annotation keyword with no value must leave the field unset instead
-    // of erroring - half-typed files are the normal state of an open editor.
+    // of erroring: a file open in an editor is usually half typed.
     let requests = ok(
         "# @name\n# @description\n# @proto\n# @depends\n# @protocol\n# @\n# @unknown-annotation\nGET https://api.test/x\n",
     );
@@ -159,7 +151,7 @@ fn set_without_an_expression_records_no_extraction() {
 
 #[test]
 fn set_with_an_empty_expression_still_records_the_name() {
-    // The extraction is kept so the UI can show the half-written rule; the
+    // The extraction is kept so the UI can show the unfinished rule; the
     // empty JSONPath fails at extraction time rather than at parse time.
     let requests = ok("GET https://api.test/x\n\n# @set token =\n");
     let extractions = &requests[0].meta.variable_extractions;
@@ -203,11 +195,7 @@ fn every_known_protocol_alias_resolves() {
     }
 }
 
-// ---------------------------------------------------------------------------
-// Line endings
-// ---------------------------------------------------------------------------
-
-/// A document exercising every construct, used for line-ending equivalence.
+/// A document using every construct, parsed with each kind of line ending.
 const SAMPLE: &str = "### Create User\n\
 # @name create-user\n\
 # @description Creates a user\n\
@@ -240,7 +228,7 @@ fn crlf_parses_identically_to_lf() {
 
 #[test]
 fn mixed_line_endings_parse_identically_to_pure_lf() {
-    // Every other terminator is a CRLF - the state a file reaches after being
+    // Every other terminator is a CRLF, the state a file reaches after being
     // edited on two platforms, or after a sloppy merge.
     let mixed: String = SAMPLE
         .split_inclusive('\n')
@@ -265,26 +253,23 @@ fn a_missing_final_newline_changes_nothing() {
 
 #[test]
 fn lone_carriage_returns_terminate_without_panicking() {
-    // Classic-Mac CR-only files are not supported: `str::lines` splits on \n
-    // and on \r\n only, so a CR-only document is one logical line. That is the
-    // deliberate choice - a bare \r inside a request body must survive
-    // verbatim - so the guarantee here is only that it parses and terminates.
+    // Files ending lines with a lone CR (classic Mac) are not supported:
+    // `str::lines` splits on \n and on \r\n only, so such a document is one
+    // logical line. That is deliberate, because a bare \r inside a request
+    // body must survive verbatim, so the guarantee here is only that it parses
+    // and terminates.
     let cr_only = "GET https://api.test/x\rAccept: */*\r";
     let requests = ok(cr_only);
     assert_eq!(requests.len(), 1);
     assert!(
         requests[0].url.contains('\r'),
-        "a CR-only file collapses into a single line"
+        "a file of lone CRs collapses into a single line"
     );
 
     // A bare \r in the middle of an otherwise LF document must not disturb it.
     let requests = ok("GET https://api.test/x\nX-Odd: a\rb\n");
     assert_eq!(requests[0].get_header("X-Odd"), Some("a\rb"));
 }
-
-// ---------------------------------------------------------------------------
-// Byte-order mark
-// ---------------------------------------------------------------------------
 
 #[test]
 fn a_leading_bom_is_ignored() {
@@ -311,15 +296,11 @@ fn a_bom_in_the_middle_of_a_file_stays_in_the_text() {
     assert_eq!(requests[0].get_header("X-Mark"), Some("a\u{feff}b"));
 }
 
-// ---------------------------------------------------------------------------
-// Multi-byte UTF-8
-//
-// Every byte offset in the lexer comes from `find(':')` or `find('=')` and is
-// then incremented by one. Those are one-byte ASCII delimiters, so the +1 is
-// always on a char boundary - these tests pin that down, because getting it
-// wrong is a slice panic on the very first non-ASCII file a user opens.
-// ---------------------------------------------------------------------------
-
+/// Every byte offset in the lexer comes from `find(':')` or `find('=')` and is
+/// then incremented by one. Those delimiters are single ASCII bytes, so the
+/// +1 is always on a char boundary. The multibyte tests below pin that down,
+/// because getting it wrong is a slice panic on the very first file holding
+/// text beyond ASCII that a user opens.
 #[test]
 fn multibyte_urls_survive_intact() {
     let url = "https://例え.テスト/パス/セグメント?q=🚀&flag=🇯🇵#フラグメント";
@@ -329,7 +310,7 @@ fn multibyte_urls_survive_intact() {
 
 #[test]
 fn multibyte_header_names_and_values_round_trip() {
-    // `is_alphanumeric` is Unicode-aware, so a Cyrillic or CJK key is accepted
+    // `is_alphanumeric` knows Unicode, so a Cyrillic or CJK key is accepted
     // as a header name here and rejected later by the HTTP client. Keeping it
     // in the AST is what lets the editor show the user what they typed.
     let requests = ok("GET https://api.test/x\n\
@@ -346,8 +327,8 @@ X-Ünïcödé: café ☕\n");
 
 #[test]
 fn a_non_alphanumeric_key_is_not_a_header() {
-    // Emoji and a full-width colon both fail the key test, so these lines are
-    // body text rather than silently-corrupted headers.
+    // Emoji and a full width colon both fail the key test, so these lines are
+    // body text rather than silently corrupted headers.
     for line in ["🚀: launch", "名前：値", "a b: c"] {
         let requests = ok(&format!("GET https://api.test/x\n{line}\n"));
         assert!(
@@ -401,10 +382,6 @@ fn a_lone_multibyte_line_does_not_derail_the_parse() {
         assert_eq!(requests[0].body.as_deref(), Some(line));
     }
 }
-
-// ---------------------------------------------------------------------------
-// Line and column reporting
-// ---------------------------------------------------------------------------
 
 #[test]
 fn line_numbers_are_unaffected_by_multibyte_content() {
@@ -468,7 +445,7 @@ fn the_lexer_tags_every_token_with_its_source_line() {
 
 #[test]
 fn a_hash_count_of_three_or_more_is_always_a_separator() {
-    // 1-2 hashes introduce a comment/annotation, 3+ introduce a separator.
+    // One or two hashes open a comment or annotation, three or more a separator.
     // The boundary matters: `### @name x` is a separator titled "@name x".
     let requests = ok("### @name ignored\nGET https://api.test/x\n");
     assert_eq!(requests[0].meta.name, None);
@@ -497,9 +474,9 @@ fn an_at_sign_that_does_not_open_the_comment_is_not_an_annotation() {
 
 #[test]
 fn a_colon_shaped_comment_in_the_header_block_is_a_disabled_header() {
-    // Deliberate, and load-bearing: it is how a header toggled off in the UI
-    // round-trips through save/load. The cost is that a `Key: value`-shaped
-    // note written among the headers is captured as a disabled header, which
+    // Deliberate, and other behaviour rests on it: it is how a header toggled
+    // off in the UI survives a save and load. The cost is that a note shaped
+    // like `Key: value` written among the headers is captured as a disabled header, which
     // is why only the header block is scanned this way.
     let requests =
         ok("GET https://api.test/x\nAccept: */*\n# TODO: revisit\n# Ключ: значение\n\n{\"a\":1}\n");
@@ -549,10 +526,10 @@ fn a_header_shaped_line_after_the_body_started_stays_in_the_body() {
 #[test]
 fn a_hash_line_always_closes_the_body() {
     // Sharp edge, documented rather than fixed: `#` is structural everywhere,
-    // so a body that legitimately contains a `#`-prefixed line (a shell
-    // script, a YAML document) is cut short there. The follow-on text then
+    // so a body that legitimately holds a line opening with `#` (a shell
+    // script, a YAML document) is cut short there. The text after it then
     // stands where a request line is expected, which is a clean error rather
-    // than a panic or a hang - which is the property this test defends.
+    // than a panic or a hang, the property this test defends.
     let err = parse("POST https://api.test/x\nContent-Type: text/plain\n\n#!/bin/sh\necho hi\n")
         .unwrap_err();
     assert!(
@@ -561,26 +538,26 @@ fn a_hash_line_always_closes_the_body() {
     );
 }
 
-/// REGRESSION: a scheme-prefixed URL on a line of its own used to match the
-/// header rule first - `find(':')` split `https://api.test/x` into key `https`
-/// and value `//api.test/x` - so the lexer's standalone-URL branch was
-/// unreachable and `Parser::parse_request`'s `Token::Url` arm was dead code.
+/// REGRESSION: a URL with a scheme on a line of its own used to match the
+/// header rule first (`find(':')` split `https://api.test/x` into key `https`
+/// and value `//api.test/x`), so the lexer's branch for a URL on its own line
+/// was unreachable and the `Token::Url` arm of `Parser::read_url` was dead code.
 /// Inside a header block this was silent: a bare URL line became a header named
 /// after its scheme and would have gone out on the wire.
 ///
 /// FIXED: `URL_SCHEMES` is tested before the header rule. Only the scheme test
-/// moved - the `{{var}}` URL form still has to be decided *after* the header
+/// moved: the `{{var}}` URL form still has to be decided *after* the header
 /// rule, or `Authorization: Bearer {{token}}` would lex as a URL.
 #[test]
 fn a_url_on_its_own_line_is_recognised_as_the_url() {
-    // The request-line spelling the parser clearly intends to accept:
-    // `Parser::parse_request` has a `Token::Url` arm reached only from here.
+    // The request line spelling the parser clearly intends to accept:
+    // `Parser::read_url` has a `Token::Url` arm reached only from here.
     assert_eq!(ok("GET\nhttps://api.test/x\n")[0].url, "https://api.test/x");
     assert_eq!(ok("GET\nws://api.test/sock\n")[0].url, "ws://api.test/sock");
 
-    // The silent-corruption case: a stray URL line among the headers used to
+    // The silent corruption case: a stray URL line among the headers used to
     // become a header named `https` and go out on the wire. It is now a loud
-    // parse error - malformed input the user can see and fix, rather than a
+    // parse error, malformed input the user can see and fix, rather than a
     // request that quietly carries a header they never wrote.
     let err = parse("GET https://api.test/x\nAccept: */*\nhttps://api.test/y\n")
         .expect_err("a stray URL line among headers must not parse silently");
@@ -591,9 +568,9 @@ fn a_url_on_its_own_line_is_recognised_as_the_url() {
 }
 
 /// A header value containing a variable must keep lexing as a header. This is
-/// what stops the fix above from being "test the URL rule first" - that rule
+/// what stops the fix above from being "test the URL rule first": that rule
 /// also matches any line containing `{{`, so hoisting it wholesale would turn
-/// every variable-bearing header into a URL.
+/// every header holding a variable into a URL.
 #[test]
 fn a_header_whose_value_holds_a_variable_is_still_a_header() {
     let requests = ok("GET https://api.test/x\nAuthorization: Bearer {{token}}\n");
@@ -607,9 +584,9 @@ fn a_header_whose_value_holds_a_variable_is_still_a_header() {
 /// keep JSON bodies out, so `{{base_url}}/users` on its own line lexed as body
 /// text and the request failed to parse.
 ///
-/// FIXED: the guard is now positional. The lexer tracks *URL position* - it has
-/// just emitted a bare `Token::Method` with no URL on its line - and only there
-/// is a `{{`-prefixed line a URL. A body is never in URL position, so a raw
+/// FIXED: the guard is now positional. The lexer tracks *URL position* (it has
+/// just emitted a bare `Token::Method` with no URL on its line), and only there
+/// is a line opening with `{{` a URL. A body is never in URL position, so a raw
 /// body that is nothing but `{{payload}}` still lexes as body (pinned by
 /// `a_body_that_is_only_a_variable_stays_a_body` below).
 #[test]
@@ -656,10 +633,6 @@ fn a_form_body_with_a_variable_stays_a_body() {
     assert_eq!(requests[0].body.as_deref(), Some(body));
 }
 
-// ---------------------------------------------------------------------------
-// Script blocks
-// ---------------------------------------------------------------------------
-
 #[test]
 fn an_empty_script_block_at_eof_yields_an_empty_script() {
     let requests = ok("GET https://api.test/x\n\n# @tests\n");
@@ -699,10 +672,7 @@ fn a_script_marker_with_no_request_is_an_error_not_a_panic() {
     assert!(parse("# @tests\nexpect(1).toBe(1);\n").is_err());
 }
 
-// ---------------------------------------------------------------------------
-// Pathological sizes - these assert termination, not speed
-// ---------------------------------------------------------------------------
-
+/// The size tests assert termination, not speed.
 #[test]
 fn ten_thousand_headers_terminate() {
     let mut doc = String::from("GET https://api.test/x\n");
@@ -766,10 +736,6 @@ fn thousands_of_requests_parse() {
     assert_eq!(requests[4_999].line, 5_000 * 4 - 1);
 }
 
-// ---------------------------------------------------------------------------
-// Annotation edge cases and error line reporting
-// ---------------------------------------------------------------------------
-
 /// REGRESSION: `# @set  = $.token` recorded an extraction named `""`, which
 /// downstream became an environment variable with an empty name.
 ///
@@ -782,12 +748,12 @@ fn set_with_a_blank_name_defines_nothing() {
 }
 
 /// REGRESSION: `MissingUrl` reported the line of the token the parser was
-/// holding, which at end of file is one past the last line - `parse("GET")`
-/// blamed line 2 of a one-line document, and protide-lsp turned that straight
+/// holding, which at end of file is one past the last line: `parse("GET")`
+/// blamed line 2 of a document one line long, and protide-lsp turned that straight
 /// into a diagnostic range outside the file.
 ///
 /// FIXED: it blames `start_line`, the request line the URL is missing from.
-/// This also moves the non-EOF case (`GET` then a header line) off the
+/// This also moves the case with more input (`GET` then a header line) off the
 /// header's line and onto the request line, which is the point.
 #[test]
 fn a_missing_url_is_blamed_on_the_request_line() {
@@ -802,7 +768,7 @@ fn a_missing_url_is_blamed_on_the_request_line() {
 #[test]
 fn error_lines_never_underflow() {
     // Whatever line an error blames, protide-lsp subtracts one from it; a zero
-    // would wrap. Every error must therefore carry a 1-based line.
+    // would wrap. Every error must therefore carry a line counted from 1.
     for input in [
         "GET",
         "GET\n###\n",

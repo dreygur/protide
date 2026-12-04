@@ -1,21 +1,29 @@
-use log::{debug, warn};
+use std::io::{self, ErrorKind};
 use std::net::{Ipv4Addr, SocketAddr, UdpSocket};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver};
 use std::thread;
 use std::time::Duration;
+use tracing::{debug, warn};
 use url::Url;
 
+use super::error::SyncError;
 use super::types::{LiveActivity, NodeId};
 
 /// UDP port every node listens and broadcasts on unless configured
 /// otherwise.
 pub(crate) const DEFAULT_PORT: u16 = 42069;
+/// Prefix of every live packet, so stray datagrams on the port are dropped
+/// before any parsing.
 const MAGIC_PREAMBLE: &[u8] = b"PROTIDE_LIVE";
 /// Read buffer size of the listener thread. Datagrams larger than this are
 /// truncated by `recv_from` and therefore fail to decode.
 const MAX_PACKET: usize = 2048;
+/// How long the reader blocks before checking whether it should stop.
+const READ_TIMEOUT: Duration = Duration::from_secs(1);
+/// Name of the reader thread, as debuggers and crash reports show it.
+const READER_THREAD: &str = "protide-live-probe";
 
 /// The part of `url` safe to broadcast in the clear: scheme, host, port and
 /// path. Query, fragment and userinfo can carry credentials and are
@@ -29,31 +37,41 @@ fn shareable_url(url: &str) -> String {
     }
     url.set_query(None);
     url.set_fragment(None);
+    // These fail only for a URL that cannot hold credentials, which then
+    // has none to strip.
     let _ = url.set_username("");
     let _ = url.set_password(None);
     url.into()
 }
 
 /// Frame an activity as a wire packet: `MAGIC_PREAMBLE || JSON`.
-fn encode_packet(activity: &LiveActivity) -> Result<Vec<u8>, String> {
-    let payload =
-        serde_json::to_vec(activity).map_err(|e| format!("Failed to serialize activity: {}", e))?;
+fn encode_packet(activity: &LiveActivity) -> Result<Vec<u8>, SyncError> {
+    let payload = serde_json::to_vec(activity).map_err(|source| SyncError::Encode {
+        what: "live activity",
+        source,
+    })?;
     let mut packet = MAGIC_PREAMBLE.to_vec();
     packet.extend_from_slice(&payload);
     Ok(packet)
 }
 
-/// Parse a datagram back into a `LiveActivity`, rejecting anything that is not
-/// a well-formed Protide live packet. Never panics on hostile input.
+/// Parse a datagram back into a `LiveActivity`, rejecting anything that is
+/// not a whole Protide live packet. Never panics on hostile input.
 fn decode_packet(datagram: &[u8]) -> Option<LiveActivity> {
     let payload = datagram.strip_prefix(MAGIC_PREAMBLE)?;
     serde_json::from_slice(payload).ok()
 }
 
-/// UDP broadcast-based live activity sharing for local network collaboration.
+/// Whether a failed read is the read timeout the reader wakes on to check
+/// whether it should stop, rather than a real socket error.
+fn is_timeout(e: &io::Error) -> bool {
+    matches!(e.kind(), ErrorKind::WouldBlock | ErrorKind::TimedOut)
+}
+
+/// Live activity shared over UDP broadcast on the local network.
 ///
-/// Zero-configuration - peers on the same subnet automatically discover
-/// each other's live request activity. No servers, no accounts.
+/// Needs no setup: peers on the same subnet see each other's requests as
+/// they finish, with no server and no account.
 pub struct LiveProbe {
     socket: UdpSocket,
     /// The port bound, which is also the one broadcasts go to
@@ -67,50 +85,51 @@ pub struct LiveProbe {
 
 impl LiveProbe {
     /// Start a live probe listening and broadcasting on `port`.
-    pub fn start(node_id: NodeId, node_name: String, port: u16) -> Result<Self, String> {
-        let socket = UdpSocket::bind((Ipv4Addr::UNSPECIFIED, port))
-            .map_err(|e| format!("Failed to bind UDP socket: {}", e))?;
+    pub fn start(node_id: NodeId, node_name: String, port: u16) -> Result<Self, SyncError> {
+        let socket_err = |source| SyncError::ProbeSocket { port, source };
+        let socket = UdpSocket::bind((Ipv4Addr::UNSPECIFIED, port)).map_err(socket_err)?;
         // Port 0 asks the OS for one; keep the port actually bound.
-        let port = socket
-            .local_addr()
-            .map_err(|e| format!("Failed to read the bound port: {}", e))?
-            .port();
-
+        let port = socket.local_addr().map_err(socket_err)?.port();
+        socket.set_broadcast(true).map_err(socket_err)?;
         socket
-            .set_broadcast(true)
-            .map_err(|e| format!("Failed to set broadcast: {}", e))?;
-
-        socket
-            .set_read_timeout(Some(Duration::from_secs(1)))
-            .map_err(|e| format!("Failed to set read timeout: {}", e))?;
+            .set_read_timeout(Some(READ_TIMEOUT))
+            .map_err(socket_err)?;
 
         let (activity_tx, activity_rx) = mpsc::channel::<(SocketAddr, LiveActivity)>();
         let running = Arc::new(AtomicBool::new(true));
         let running_clone = running.clone();
 
-        let reader_socket = socket
-            .try_clone()
-            .map_err(|e| format!("Failed to clone socket: {}", e))?;
+        let reader_socket = socket.try_clone().map_err(socket_err)?;
 
         // Spawn a reader thread that listens for broadcasts. Our own
         // broadcasts loop back and are dropped.
         let own_id = node_id.0.clone();
         let reader = thread::Builder::new()
-            .name("protide-live-probe".into())
+            .name(READER_THREAD.into())
             .spawn(move || {
                 let mut buf = [0u8; MAX_PACKET];
                 while running_clone.load(Ordering::Relaxed) {
-                    let Ok((len, src)) = reader_socket.recv_from(&mut buf) else {
-                        continue;
+                    let (len, src) = match reader_socket.recv_from(&mut buf) {
+                        Ok(read) => read,
+                        Err(e) => {
+                            if !is_timeout(&e) {
+                                debug!("[LiveProbe] Read failed: {}", e);
+                            }
+                            continue;
+                        }
                     };
                     if let Some(activity) = decode_packet(&buf[..len])
                         && activity.node_id != own_id
                     {
+                        // Fails only once the probe, the receiver, is gone.
                         let _ = activity_tx.send((src, activity));
                     }
                 }
             })
-            .map_err(|e| format!("Failed to spawn reader thread: {}", e))?;
+            .map_err(|source| SyncError::SpawnThread {
+                thread: READER_THREAD,
+                source,
+            })?;
 
         Ok(Self {
             socket,
@@ -133,7 +152,7 @@ impl LiveProbe {
         time_ms: u64,
         method: &str,
         url: &str,
-    ) -> Result<(), String> {
+    ) -> Result<(), SyncError> {
         let activity = LiveActivity {
             node_id: self.node_id.0.clone(),
             node_name: self.node_name.clone(),
@@ -145,14 +164,15 @@ impl LiveProbe {
         };
 
         let packet = encode_packet(&activity)?;
+        let port = self.port;
         self.socket
-            .send_to(&packet, (Ipv4Addr::BROADCAST, self.port))
-            .map_err(|e| format!("Failed to send broadcast: {}", e))?;
-
+            .send_to(&packet, (Ipv4Addr::BROADCAST, port))
+            .map_err(|source| SyncError::Broadcast { port, source })?;
         Ok(())
     }
 
-    /// Drain received activities (non-blocking)
+    /// Activities peers broadcast since the last call, with the address
+    /// each came from. Never blocks.
     pub fn drain_activities(&self) -> Vec<(SocketAddr, LiveActivity)> {
         self.activity_rx.try_iter().collect()
     }
@@ -243,7 +263,7 @@ mod tests {
         assert_same(&decode_packet(&packet).unwrap(), &activity);
     }
 
-    /// Non-ASCII names/URLs must survive the JSON framing intact.
+    /// Names and URLs beyond ASCII must survive the JSON framing intact.
     #[test]
     fn test_packet_roundtrip_unicode() {
         let mut activity = sample("https://例え.jp/パス");
@@ -277,7 +297,7 @@ mod tests {
     }
 
     /// A valid packet chopped at any length must fail cleanly rather than
-    /// yielding a half-populated activity or panicking.
+    /// yielding a partly filled activity or panicking.
     #[test]
     fn test_decode_truncated_valid_packet_never_panics() {
         let packet = encode_packet(&sample("https://api.example.com")).unwrap();
@@ -292,7 +312,7 @@ mod tests {
     }
 
     /// Trailing bytes after the JSON payload are rejected, so a packet cannot
-    /// be padded with attacker-chosen data and still parse.
+    /// be padded with data an attacker chose and still parse.
     #[test]
     fn test_decode_rejects_trailing_garbage() {
         let mut packet = encode_packet(&sample("https://api.example.com")).unwrap();
@@ -363,7 +383,7 @@ mod tests {
         assert_eq!(ids, ["node-1"]);
     }
 
-    /// End-to-end over a loopback socket pair: the exact bytes `broadcast`
+    /// End to end over a loopback socket pair: the exact bytes `broadcast`
     /// puts on the wire are what the listener thread's decode path accepts,
     /// using the same buffer size. Loopback only - no broadcast, no fixed port.
     #[test]

@@ -2,11 +2,11 @@ import { animDelay, ArrowList, SectionHeader } from "./shared";
 import ScriptingMockup from "./mockups/ScriptingMockup";
 
 const POINTS = [
-  "Pre-request scripts for auth setup, token refresh, or dynamic headers",
-  "Post-response assertions with an expect() API and .not chaining",
-  "JSONPath extraction - pull values from responses into variables",
+  "Scripts before the request for auth setup, token refresh, or dynamic headers",
+  "Assertions after the response with an expect() API and .not chaining",
+  "JSONPath extraction: pull values from responses into variables",
   "@set annotations chain requests: use response data in the next call",
-  "Console output and per-assertion pass/fail results next to the response",
+  "Console output and pass/fail results per assertion next to the response",
 ];
 
 export default function Scripting() {
@@ -20,7 +20,7 @@ export default function Scripting() {
           <div data-animate>
             <SectionHeader
               title="Test as you go"
-              subtitle="JavaScript pre/post-request scripts let you automate, validate, and chain requests without leaving the app."
+              subtitle="JavaScript scripts before and after each request let you automate, validate, and chain requests without leaving the app."
               align="left"
               label="Scripting & Testing"
             />

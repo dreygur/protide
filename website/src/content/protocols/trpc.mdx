@@ -1,6 +1,6 @@
 ---
 title: tRPC
-description: Call tRPC queries and mutations over the HTTP adapter, with schema-assisted procedure selection.
+description: Call tRPC queries and mutations over the HTTP adapter, with procedure selection assisted by the schema.
 ---
 
 # tRPC
@@ -41,7 +41,7 @@ POST http://localhost:3000/trpc/users.create
 ```
 
 <Callout>
-Protide wraps your input in tRPC's `{"json": …}` envelope for you — write the plain input object, not
+Protide wraps your input in tRPC's `{"json": ...}` envelope for you, so write the plain input object, not
 the envelope.
 </Callout>
 
@@ -54,8 +54,8 @@ sidebar; selecting one fills in the procedure field with its full name, includin
 ## Responses are unwrapped
 
 Protide peels off the tRPC envelope before showing you the response: it unwraps a batch array,
-then reads `result.data.json`, falling back to `result.data` and then `result`. What you see — and
-what assertions run against — is the procedure's return value itself:
+then reads `result.data.json`, falling back to `result.data` and then `result`. What you see, and
+what assertions run against, is the procedure's return value itself:
 
 ```http
 # @tests

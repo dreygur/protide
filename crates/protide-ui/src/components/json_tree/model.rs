@@ -5,14 +5,16 @@ use serde_json::Value;
 
 use super::lines::without_controls;
 
+/// A value drawn on one row: a scalar, or an empty array or object, which
+/// has nothing to fold.
 #[derive(Clone, Debug)]
 pub enum PrimVal {
     Null,
     Bool(bool),
-    /// Pre-formatted display string, e.g. "42.5". Raw value == display for numbers.
+    /// Display string formatted ahead of time, e.g. "42.5". Raw value == display for numbers.
     Num(SharedString),
     /// `raw` is the original JSON string value (used for clipboard copy).
-    /// `display` is pre-sanitized and quoted: `"\"hello world\""`.
+    /// `display` is sanitized ahead of time and quoted: `"\"hello world\""`.
     Str {
         raw: String,
         display: SharedString,
@@ -21,6 +23,8 @@ pub enum PrimVal {
     EmptyObj,
 }
 
+/// What one row of the flattened tree draws. Every kind but `Close`
+/// carries its fold path, the key folds and expansions are stored under.
 #[derive(Clone, Debug)]
 pub enum RowKind {
     Leaf {
@@ -44,6 +48,7 @@ pub enum RowKind {
     },
 }
 
+/// One row of the flattened tree, at its nesting depth.
 #[derive(Clone, Debug)]
 pub struct JsonRow {
     pub depth: usize,
@@ -137,6 +142,9 @@ pub(crate) fn toggle_fold(
     Some((start, old?, block_len(rows, start)))
 }
 
+/// Appends the rows `value` draws to `rows`, so a virtual list can render
+/// any slice of a large document. A block whose path is in `collapsed` is
+/// one `Folded` row.
 pub fn flatten_json(
     value: &Value,
     depth: usize,

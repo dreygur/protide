@@ -161,7 +161,7 @@ impl MockServerPanel {
         self.start_error = port
             .and_then(|port| {
                 self.server.set_port(port);
-                self.server.start()
+                self.server.start().map_err(|e| e.to_string())
             })
             .err();
     }
@@ -251,17 +251,17 @@ impl MockServerPanel {
     pub(super) fn toggle_record_mode(&mut self, cx: &mut Context<Self>) {
         let recording = self.server.is_recording();
         if recording {
-            self.server.set_record_mode(false, None);
+            self.server.stop_recording();
             self.recording_unimported = true;
         } else {
             let target = typed(&self.record_target_input, cx);
-            self.server.set_record_mode(true, target);
+            self.server.start_recording(target);
             if !self.server.is_running() {
                 self.start_server(cx);
             }
             // Nothing records without a server; REC must not claim otherwise.
             if self.start_error.is_some() {
-                self.server.set_record_mode(false, None);
+                self.server.stop_recording();
             }
         }
         cx.notify();
@@ -289,7 +289,7 @@ mod tests {
     use gpui::{TestAppContext, VisualTestContext};
 
     /// The panel with no `MainWindow` behind it: its `upgrade()` fails, so the
-    /// modal side-effects are skipped and only the route state is exercised.
+    /// modal side effects are skipped and only the route state is exercised.
     /// Nothing here starts the server, so no port is ever bound.
     fn panel(cx: &mut TestAppContext) -> (Entity<MockServerPanel>, &mut VisualTestContext) {
         init_theme(cx);
@@ -365,8 +365,8 @@ mod tests {
 
     #[gpui::test]
     async fn an_unparseable_status_falls_back_to_200(cx: &mut TestAppContext) {
-        // The status field is free text; "abc", an empty box or an out-of-range
-        // number must not take down the panel or persist a nonsense status.
+        // The status field is free text; "abc", an empty box or a number out of
+        // range must not take down the panel or persist a nonsense status.
         let (p, cx) = panel(cx);
         let input = p.read_with(cx, |p, _| p.status_input.clone());
         for typed in ["", "abc", "99999", "-1", "2.5", "20 0"] {
@@ -487,7 +487,7 @@ mod tests {
         let (p, cx) = panel(cx);
         p.update(cx, |p, cx| {
             p.server
-                .set_record_mode(true, Some("https://upstream.test".into()));
+                .start_recording(Some("https://upstream.test".into()));
             p.toggle_record_mode(cx);
             assert!(!p.server.is_recording());
             assert!(
@@ -504,7 +504,7 @@ mod tests {
         let (p, cx) = panel(cx);
         p.update(cx, |p, cx| {
             p.server
-                .set_record_mode(true, Some("https://upstream.test".into()));
+                .start_recording(Some("https://upstream.test".into()));
             p.toggle_record_mode(cx);
             assert!(p.import_offered());
             p.import_recorded(cx);

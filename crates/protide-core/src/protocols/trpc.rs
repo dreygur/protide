@@ -1,21 +1,40 @@
-//! tRPC protocol support — tRPC v10/v11 HTTP adapter
+//! tRPC protocol support: the tRPC v10/v11 HTTP adapter.
 //!
 //! Procedure field format: "mutation.proc.name" or "query.proc.name"
 //! The prefix determines the HTTP method; the suffix is appended to the base URL.
 
 use std::time::Duration;
 
+pub use super::trpc_error::TrpcError;
+use crate::{CONTENT_TYPE, JSON_MIME};
+
+/// Characters of a reply that is not JSON shown in the error.
+const PREVIEW_CHARS: usize = 300;
+
+/// Cap on a whole tRPC call.
+const CALL_TIMEOUT: Duration = Duration::from_secs(30);
+
+/// Cap on each schema URL tried.
+const SCHEMA_TIMEOUT: Duration = Duration::from_secs(10);
+
+/// The start of `body`, cut on a character boundary: a byte slice would
+/// panic inside a multibyte character.
+fn preview(body: &str) -> String {
+    body.chars().take(PREVIEW_CHARS).collect()
+}
+
 /// Execute a tRPC call.
 ///
-/// `procedure`: "mutation.users.login" → POST base_url/users.login
-///              "query.users.get"      → GET  base_url/users.get?input={"json":params}
-///              "proc.name"            → defaults to query (GET)
+/// `procedure` picks the request:
+/// - `mutation.users.login` sends POST `base_url/users.login`
+/// - `query.users.get` sends GET `base_url/users.get?input={"json":params}`
+/// - `proc.name` with no prefix is a query (GET)
 pub async fn execute_trpc(
     base_url: &str,
     procedure: &str,
     params: &str,
     headers: Vec<(String, String)>,
-) -> Result<(String, Duration, u16), String> {
+) -> Result<(String, Duration, u16), TrpcError> {
     let start = std::time::Instant::now();
 
     let (is_mutation, proc_name) = if let Some(name) = procedure.strip_prefix("mutation.") {
@@ -29,61 +48,48 @@ pub async fn execute_trpc(
     let params_value: serde_json::Value = if params.trim().is_empty() {
         serde_json::Value::Null
     } else {
-        serde_json::from_str(params).map_err(|e| format!("Invalid params JSON: {}", e))?
+        serde_json::from_str(params).map_err(TrpcError::Params)?
     };
 
     let url = format!("{}/{}", base_url.trim_end_matches('/'), proc_name);
 
     let client = reqwest::Client::builder()
-        .timeout(Duration::from_secs(30))
+        .timeout(CALL_TIMEOUT)
         .build()
-        .map_err(|e| format!("Failed to build HTTP client: {}", e))?;
+        .map_err(TrpcError::Client)?;
 
     let response = if is_mutation {
         // tRPC v10: POST {"json": params}
         let body = serde_json::json!({"json": params_value});
         let mut req = client
             .post(&url)
-            .header("Content-Type", "application/json")
+            .header(CONTENT_TYPE, JSON_MIME)
             .json(&body);
         for (k, v) in &headers {
             req = req.header(k.as_str(), v.as_str());
         }
-        req.send()
-            .await
-            .map_err(|e| format!("Request failed: {}", e))?
+        req.send().await.map_err(TrpcError::Send)?
     } else {
         // tRPC v10: GET ?input={"json":params}
-        let input = serde_json::json!({"json": params_value});
-        let input_str =
-            serde_json::to_string(&input).map_err(|e| format!("Serialize error: {}", e))?;
-        let mut req = client.get(&url).query(&[("input", &input_str)]);
+        let input = serde_json::json!({"json": params_value}).to_string();
+        let mut req = client.get(&url).query(&[("input", &input)]);
         for (k, v) in &headers {
             req = req.header(k.as_str(), v.as_str());
         }
-        req.send()
-            .await
-            .map_err(|e| format!("Request failed: {}", e))?
+        req.send().await.map_err(TrpcError::Send)?
     };
 
     let elapsed = start.elapsed();
     let status = response.status().as_u16();
-    let body = response
-        .text()
-        .await
-        .map_err(|e| format!("Failed to read response: {}", e))?;
+    let body = response.text().await.map_err(TrpcError::Read)?;
 
-    let response_json: serde_json::Value = serde_json::from_str(&body).map_err(|e| {
-        // char-boundary-safe preview — byte slice would panic on multi-byte UTF-8
-        let preview_end = body
-            .char_indices()
-            .nth(300)
-            .map(|(i, _)| i)
-            .unwrap_or(body.len());
-        format!("Invalid JSON: {} — body: {}", e, &body[..preview_end])
-    })?;
+    let response_json: serde_json::Value =
+        serde_json::from_str(&body).map_err(|e| TrpcError::NotJson {
+            detail: e.to_string(),
+            preview: preview(&body),
+        })?;
 
-    // Unwrap batch array (server may respond as [{...}] even for non-batch requests)
+    // A server may answer [{...}] even when the request was no batch.
     let resp = if response_json.is_array() {
         response_json
             .as_array()
@@ -102,11 +108,10 @@ pub async fn execute_trpc(
             .get("message")
             .and_then(|m| m.as_str())
             .unwrap_or("Unknown error");
-        let data = inner.get("data");
-        return Err(if let Some(data) = data {
-            format!("tRPC error ({}): {} — data: {}", code, message, data)
-        } else {
-            format!("tRPC error ({}): {}", code, message)
+        return Err(TrpcError::Server {
+            code,
+            message: message.to_string(),
+            data: inner.get("data").map(serde_json::Value::to_string),
         });
     }
 
@@ -127,7 +132,9 @@ pub async fn execute_trpc(
 /// A procedure discovered by tRPC schema introspection.
 #[derive(Debug, Clone)]
 pub struct TrpcSchemaProc {
+    /// Dotted procedure path, as sent after the base URL.
     pub name: String,
+    /// Mutations are sent as POST, queries as GET.
     pub is_mutation: bool,
 }
 
@@ -150,40 +157,57 @@ fn schema_urls(base_url: &str) -> Vec<String> {
 pub fn fetch_trpc_schema_raw(
     base_url: &str,
     headers: &[(String, String)],
-) -> Result<String, String> {
+) -> Result<String, TrpcError> {
     let client = reqwest::blocking::Client::builder()
-        .timeout(Duration::from_secs(10))
+        .timeout(SCHEMA_TIMEOUT)
         .build()
-        .map_err(|e| format!("HTTP client: {}", e))?;
+        .map_err(TrpcError::Client)?;
 
     for url in &schema_urls(base_url) {
-        let mut request = client
-            .get(url.as_str())
-            .header("Accept", "application/json");
+        let mut request = client.get(url.as_str()).header("Accept", JSON_MIME);
         for (key, value) in headers {
             request = request.header(key.as_str(), value.as_str());
         }
-        let resp = request.send();
-        if let Ok(r) = resp
-            && r.status().is_success()
-        {
-            return r.text().map_err(|e| format!("Read error: {}", e));
+        // A URL that fails is not an error yet: the next one may answer.
+        match request.send() {
+            Ok(r) if r.status().is_success() => return r.text().map_err(TrpcError::Read),
+            Ok(r) => tracing::debug!("tRPC schema at {url} answered {}", r.status()),
+            Err(e) => tracing::debug!("tRPC schema at {url} failed: {e}"),
         }
     }
-    Err("No schema endpoint responded. Add procedures manually: select Q or M, type the procedure name (e.g. users.getAll), and press +.".to_string())
+    Err(TrpcError::NoSchema)
+}
+
+/// Add each procedure of the nested `router` to `procs`, skipping keys
+/// starting with `_`, which are metadata.
+fn router_procs(
+    router: &str,
+    router_obj: &serde_json::Map<String, serde_json::Value>,
+    procs: &mut Vec<TrpcSchemaProc>,
+) {
+    for (proc_name, proc_val) in router_obj.iter().filter(|(k, _)| !k.starts_with('_')) {
+        let kind = proc_val
+            .get("type")
+            .or_else(|| proc_val.get("procedureType"))
+            .and_then(|t| t.as_str())
+            .unwrap_or("query");
+        procs.push(TrpcSchemaProc {
+            name: format!("{}.{}", router, proc_name),
+            is_mutation: kind == "mutation",
+        });
+    }
 }
 
 /// Parse a tRPC schema JSON payload into a flat list of procedures.
 ///
 /// Recognises four formats (tried in order):
 ///
-/// 1. tRPC Panel — `{"procedures": {"users.login": {"procedureType": "mutation"}}}`
-/// 2. Nested router — `{"users": {"login": {"type": "mutation"}}}`
-/// 3. Flat string values — `{"users.login": "mutation"}`
-/// 4. Array — `[{"path": "users.login", "type": "mutation"}]`
-pub fn parse_trpc_schema(json: &str) -> Result<Vec<TrpcSchemaProc>, String> {
-    let val: serde_json::Value =
-        serde_json::from_str(json).map_err(|e| format!("Invalid JSON: {}", e))?;
+/// 1. tRPC Panel: `{"procedures": {"users.login": {"procedureType": "mutation"}}}`
+/// 2. Nested router: `{"users": {"login": {"type": "mutation"}}}`
+/// 3. Flat string values: `{"users.login": "mutation"}`
+/// 4. Array: `[{"path": "users.login", "type": "mutation"}]`
+pub fn parse_trpc_schema(json: &str) -> Result<Vec<TrpcSchemaProc>, TrpcError> {
+    let val: serde_json::Value = serde_json::from_str(json).map_err(TrpcError::SchemaJson)?;
 
     // Format 1: {"procedures": {"path": {"procedureType": "query|mutation"}}}
     if let Some(procs_obj) = val.get("procedures").and_then(|v| v.as_object()) {
@@ -209,30 +233,13 @@ pub fn parse_trpc_schema(json: &str) -> Result<Vec<TrpcSchemaProc>, String> {
     // Format 2: nested router object {"router": {"proc": {"type": "query|mutation"}}}
     if let Some(obj) = val.as_object() {
         let mut procs = Vec::new();
-        for (router, router_val) in obj {
-            if router.starts_with('_') {
-                continue;
-            }
-            if let Some(router_obj) = router_val.as_object() {
-                // Only treat as nested router if values are objects (not strings/nulls)
-                let has_object_vals = router_obj.values().any(|v| v.is_object());
-                if !has_object_vals {
-                    continue;
-                }
-                for (proc_name, proc_val) in router_obj {
-                    if proc_name.starts_with('_') {
-                        continue;
-                    }
-                    let kind = proc_val
-                        .get("type")
-                        .or_else(|| proc_val.get("procedureType"))
-                        .and_then(|t| t.as_str())
-                        .unwrap_or("query");
-                    procs.push(TrpcSchemaProc {
-                        name: format!("{}.{}", router, proc_name),
-                        is_mutation: kind == "mutation",
-                    });
-                }
+        for (router, router_val) in obj.iter().filter(|(k, _)| !k.starts_with('_')) {
+            // Only a router whose values are objects is nested, not one of
+            // strings or nulls.
+            if let Some(router_obj) = router_val.as_object()
+                && router_obj.values().any(|v| v.is_object())
+            {
+                router_procs(router, router_obj, &mut procs);
             }
         }
         if !procs.is_empty() {
@@ -281,17 +288,17 @@ pub fn parse_trpc_schema(json: &str) -> Result<Vec<TrpcSchemaProc>, String> {
         }
     }
 
-    Err("No recognised procedure format in schema JSON. Expected 'procedures' key, nested router object, flat string map, or array.".to_string())
+    Err(TrpcError::UnknownSchema)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::execution::test_server::{TestServer, json_response};
+    use crate::execution::mock_http_server::{MockHttpServer, json_response};
 
     #[tokio::test]
     async fn a_mutation_posts_and_unwraps_a_batched_result() {
-        let server = TestServer::spawn(vec![json_response(
+        let server = MockHttpServer::spawn(vec![json_response(
             r#"[{"result":{"data":{"json":{"token":"abc123"}}}}]"#,
         )]);
         let (body, _, status) = execute_trpc(
@@ -312,14 +319,14 @@ mod tests {
 
     #[tokio::test]
     async fn a_query_sends_its_input_and_reports_a_v10_error() {
-        let server = TestServer::spawn(vec![json_response(
+        let server = MockHttpServer::spawn(vec![json_response(
             r#"{"error":{"json":{"message":"UNAUTHORIZED","code":-32600}}}"#,
         )]);
         let err = execute_trpc(&server.url(""), "query.users.getProfile", "", Vec::new())
             .await
             .expect_err("a tRPC error is an error");
         assert!(
-            err.contains("-32600") && err.contains("UNAUTHORIZED"),
+            matches!(&err, TrpcError::Server { code: -32600, message, .. } if message == "UNAUTHORIZED"),
             "{err}"
         );
         let sent = server.only_request();
@@ -382,7 +389,7 @@ mod tests {
         let err = execute_trpc("http://127.0.0.1:1", "query.users.get", "{bad", Vec::new())
             .await
             .expect_err("invalid params must not be sent");
-        assert!(err.contains("params"), "{err}");
+        assert!(matches!(err, TrpcError::Params(_)), "{err}");
     }
 
     #[test]

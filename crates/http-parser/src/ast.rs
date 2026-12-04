@@ -29,7 +29,7 @@ pub enum HttpMethod {
     Options,
     Connect,
     Trace,
-    // Extended methods for other protocols
+    // Not HTTP methods: they pick the WebSocket and gRPC protocols.
     #[serde(rename = "WEBSOCKET")]
     WebSocket,
     #[serde(rename = "GRPC")]
@@ -67,6 +67,7 @@ impl HttpMethod {
             .find(|m| m.as_str().eq_ignore_ascii_case(s))
     }
 
+    /// The keyword as written in a .http file, which `from_str` reads back.
     pub fn as_str(&self) -> &'static str {
         match self {
             Self::Get => "GET",
@@ -84,15 +85,17 @@ impl HttpMethod {
     }
 }
 
-/// A key-value pair (for headers, params, etc.)
+/// A name and value, such as a header or a file variable.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct KeyValue {
     pub key: String,
     pub value: String,
+    /// A disabled pair is kept in the file, commented out, but never sent.
     pub enabled: bool,
 }
 
 impl KeyValue {
+    /// An enabled pair.
     pub fn new(key: impl Into<String>, value: impl Into<String>) -> Self {
         Self {
             key: key.into(),
@@ -134,9 +137,9 @@ pub struct VariableExtraction {
 /// Scripts attached to a request
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct Scripts {
-    /// Pre-request script (JavaScript)
+    /// JavaScript run before the request is sent
     pub pre_script: Option<String>,
-    /// Post-response script (JavaScript)
+    /// JavaScript run after the response arrives
     pub post_script: Option<String>,
     /// Test assertions (JavaScript)
     pub tests: Option<String>,
@@ -157,11 +160,12 @@ pub struct Request {
     pub body: Option<String>,
     /// Scripts (pre, post, tests)
     pub scripts: Scripts,
-    /// Line number where request starts (for error reporting)
+    /// Line of the request line, counted from 1; 0 for a request built in code
     pub line: usize,
 }
 
 impl Request {
+    /// A request with no headers, body, scripts or annotations.
     pub fn new(method: HttpMethod, url: String) -> Self {
         Self {
             meta: RequestMeta::default(),
@@ -191,7 +195,7 @@ impl Request {
         self.body.as_ref().is_some_and(|b| !b.trim().is_empty())
     }
 
-    /// Get a header value by name (case-insensitive)
+    /// Value of the first enabled header named `name`, in any case
     pub fn get_header(&self, name: &str) -> Option<&str> {
         self.headers
             .iter()

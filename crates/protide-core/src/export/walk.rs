@@ -5,13 +5,21 @@ use std::path::Path;
 
 use http_parser::Request;
 
-const HTTP_EXT: &str = "http";
+use super::ExportError;
+use crate::HTTP_EXT;
 
 /// Entries of `dir` without dotfiles, folders first, then by lowercase name.
-pub(super) fn visible_entries(dir: &Path) -> Result<Vec<DirEntry>, String> {
-    let mut entries: Vec<DirEntry> = fs::read_dir(dir)
-        .map_err(|e| format!("Cannot read directory {}: {}", dir.display(), e))?
-        .filter_map(|e| e.ok())
+pub(super) fn visible_entries(dir: &Path) -> Result<Vec<DirEntry>, ExportError> {
+    let read = fs::read_dir(dir).map_err(|source| ExportError::ReadDir {
+        path: dir.to_path_buf(),
+        source,
+    })?;
+    let mut entries: Vec<DirEntry> = read
+        .filter_map(|entry| {
+            entry
+                .inspect_err(|e| tracing::warn!("Skipping an entry of {}: {e}", dir.display()))
+                .ok()
+        })
         .filter(|e| !e.file_name().to_string_lossy().starts_with('.'))
         .collect();
     entries.sort_by_key(|e| {

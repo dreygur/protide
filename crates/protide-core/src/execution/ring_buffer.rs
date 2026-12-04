@@ -1,5 +1,8 @@
+//! The bounded message history behind the WebSocket and Socket.IO logs.
+
 use std::collections::VecDeque;
 
+/// Entries a buffer made with `Default` holds.
 const DEFAULT_CAPACITY: usize = 1_000;
 
 /// Bounded ring buffer for message history.
@@ -13,6 +16,7 @@ pub struct RingBuffer<T> {
 }
 
 impl<T> RingBuffer<T> {
+    /// An empty buffer holding at most `cap` entries; 0 keeps none.
     pub fn new(cap: usize) -> Self {
         Self {
             buf: VecDeque::with_capacity(cap),
@@ -21,6 +25,8 @@ impl<T> RingBuffer<T> {
         }
     }
 
+    /// Append `item`, evicting the oldest entry when full. The item still
+    /// takes a sequence number when the capacity is 0.
     pub fn push(&mut self, item: T) {
         if self.cap == 0 {
             self.first_seq += 1;
@@ -33,19 +39,23 @@ impl<T> RingBuffer<T> {
         self.buf.push_back(item);
     }
 
+    /// Drop every entry; sequence numbers carry on, never reused.
     pub fn clear(&mut self) {
         self.first_seq += self.buf.len();
         self.buf.clear();
     }
 
+    /// Whether no entry is held.
     pub fn is_empty(&self) -> bool {
         self.buf.is_empty()
     }
 
+    /// Entries held now.
     pub fn len(&self) -> usize {
         self.buf.len()
     }
 
+    /// Entries from oldest to newest.
     pub fn iter(&self) -> impl Iterator<Item = &T> {
         self.buf.iter()
     }

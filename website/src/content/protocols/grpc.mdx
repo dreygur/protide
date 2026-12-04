@@ -11,7 +11,7 @@ in the proto.
 
 ## Request shape
 
-The URL identifies the server plus the fully-qualified method path:
+The URL identifies the server plus the fully qualified method path:
 
 ```
 grpc://<host>:<port>/<package>.<Service>/<Method>
@@ -49,8 +49,8 @@ method fills in the URL path and records its streaming type.
 
 ## Metadata
 
-The metadata table sends gRPC metadata (the protocol's equivalent of headers) as key/value pairs —
-this is where an `authorization` entry goes.
+The metadata table sends gRPC metadata (the protocol's equivalent of headers) as key/value pairs.
+This is where an `authorization` entry goes.
 
 <Callout type="info">
 Protide talks gRPC over HTTP/2 directly. It does not use server reflection: a `.proto` file is

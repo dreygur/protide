@@ -12,11 +12,15 @@ use protide_ui::{
 use std::borrow::Cow;
 use std::rc::Rc;
 use std::sync::Arc;
+use tracing_subscriber::EnvFilter;
 
 const APP_ICON_PNG: &[u8] = include_bytes!("../assets/protide-logo.png");
 
+/// The bundled logo as the window icon; a decode failure only costs the icon.
 fn load_app_icon() -> Option<Arc<image::RgbaImage>> {
-    let img = image::load_from_memory(APP_ICON_PNG).ok()?;
+    let img = image::load_from_memory(APP_ICON_PNG)
+        .inspect_err(|e| tracing::warn!("could not decode the app icon: {e}"))
+        .ok()?;
     Some(Arc::new(img.to_rgba8()))
 }
 
@@ -69,9 +73,9 @@ impl AssetSource for ProtideAssets {
     }
 }
 
-/// macOS takes the Dock / app-switcher icon from the `.app` bundle's
+/// macOS takes the Dock and app switcher icon from the `.app` bundle's
 /// `CFBundleIconFile` (see `packaging/macos/`), and `WindowOptions::icon` is
-/// X11-only - so an unbundled binary (`cargo run`) shows the generic executable
+/// X11 only, so an unbundled binary (`cargo run`) shows the generic executable
 /// icon unless we hand the image to NSApplication ourselves.
 #[cfg(target_os = "macos")]
 fn set_dock_icon() {
@@ -90,7 +94,11 @@ fn set_dock_icon() {
 
 fn main() -> Result<()> {
     // Default to info level; override with RUST_LOG=debug cargo run
-    env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("info")).init();
+    let filter = EnvFilter::try_from_default_env().unwrap_or_else(|_| EnvFilter::new("info"));
+    tracing_subscriber::fmt()
+        .with_env_filter(filter)
+        .with_writer(std::io::stderr)
+        .init();
 
     gpui_platform::application()
         .with_assets(ProtideAssets)
@@ -150,7 +158,7 @@ fn main() -> Result<()> {
                 titlebar: Some(gpui::TitlebarOptions {
                     title: Some("Protide".into()),
                     // macOS draws its own titlebar on top of ours unless this is
-                    // transparent - opaque here means two stacked title bars.
+                    // transparent; opaque here means two stacked title bars.
                     appears_transparent: true,
                     // Vertically centered in the title bar; the lights are 12px tall.
                     traffic_light_position: Some(gpui::point(
@@ -179,9 +187,9 @@ fn main() -> Result<()> {
                 {
                     protide_ui::session::save_group_secret(&secret);
                 }
-                if let Err(e) = engine.init() {
-                    log::warn!("Sync failed to start: {e}");
-                }
+                // A backend that fails to start reports it on the event
+                // stream, where the console shows it.
+                engine.init();
                 engine
             });
 

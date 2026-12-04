@@ -43,13 +43,13 @@ expect(response.status).toBe(200);
 
 | Expression | Selects |
 | --- | --- |
-| `$.id` | Top-level `id` |
+| `$.id` | Top level `id` |
 | `$.data.country.name` | Nested field |
 | `$.0.email` | `email` of the first array element |
 | `$.items[0].sku` | Bracket indexing |
 | `$.token` | A login token |
 
-Several extractions per request are fine — repeat the annotation:
+Several extractions per request are fine; repeat the annotation:
 
 ```http
 # @set access_token = $.token
@@ -63,8 +63,8 @@ fails with an explanatory error rather than storing an empty value.
 
 ## `env.set()` in a script
 
-When the value needs computing — decoding, formatting, choosing between fields — use a post-response
-script instead:
+When the value needs computing (decoding, formatting, choosing between fields), use a script that
+runs after the response instead:
 
 ```http
 ### Login
@@ -97,12 +97,12 @@ Authorization: Bearer {{auth_token}}
 
 ## `# @depends`
 
-`# @depends other-request` documents the dependency. It is metadata for you and your teammates —
-Protide does not reorder or auto-run dependencies for you. To execute a whole chain in order, use the
+`# @depends other-request` documents the dependency. It is metadata for you and your teammates:
+Protide does not reorder dependencies or run them automatically for you. To execute a whole chain in order, use the
 [collection runner](/docs/scripting/runner), which walks files in filesystem order and carries
 captured variables forward.
 
-## Refreshing a token in a pre-request script
+## Refreshing a token in a script before the request
 
 ```http
 ### Any protected call

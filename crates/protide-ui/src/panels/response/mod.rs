@@ -19,9 +19,9 @@ use crate::components::json_tree::ROW_FONT;
 use crate::components::selection::TextSelection;
 use crate::theme;
 use gpui_component::input::InputState;
-use log::{debug, warn};
 use protide_core::chaining;
 use protide_core::scripting::results::TestResult;
+use tracing::{debug, warn};
 
 mod ingest;
 mod json;
@@ -63,13 +63,13 @@ pub struct ResponsePanel {
     pub(super) body_viewer: Entity<InputState>,
     /// Pending (body_text, language) to apply to body_viewer on next render (needs &mut Window)
     pub(super) body_pending: Option<(String, String)>,
-    /// Which sub-view is active in the Body tab: Pretty / Raw / Preview
+    /// Which view of the Body tab is active: Pretty / Raw / Preview
     pub(super) body_view_mode: BodyViewMode,
     /// The status row's Pretty / Raw / Preview listbox is open
     pub(super) view_menu_open: bool,
     /// Unmodified response body, used by the Raw view and Preview renderer
     pub(super) raw_body: String,
-    /// Pretty-printed body text (same language as body_viewer was last set to)
+    /// Pretty printed body text (same language as body_viewer was last set to)
     pub(super) formatted_body: String,
     /// Language id of the formatted body ("json", "xml", "html", "")
     pub(super) formatted_lang: String,
@@ -79,13 +79,13 @@ pub struct ResponsePanel {
     pub(super) json_invalid: bool,
     /// Set of collapsed JSON paths (using "/" as separator, root = "")
     pub(super) json_tree_collapsed: std::collections::HashSet<String>,
-    /// Flat pre-computed row list for the JSON tree (rebuilt on every collapse change)
+    /// Flat row list for the JSON tree, computed ahead and rebuilt on every collapse change
     pub(super) json_rows: Vec<JsonRow>,
     /// Scroll position for the JSON tree uniform_list (perf mode, >2000 rows)
     pub(super) json_scroll_handle: UniformListScrollHandle,
     /// Scroll position for the JSON tree div (wrap mode, ≤2000 rows)
     pub(super) json_scroll_handle_div: ScrollHandle,
-    /// Scroll handle for the response-content area (drives the custom scrollbar)
+    /// Scroll handle for the response content area (drives the custom scrollbar)
     pub(super) content_scroll_handle: ScrollHandle,
     /// Leaf paths of long strings the user has expanded via "show more"
     pub(super) expanded_strings: std::collections::HashSet<String>,

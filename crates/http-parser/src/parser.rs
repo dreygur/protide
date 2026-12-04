@@ -8,14 +8,59 @@ use crate::error::ParseError;
 use crate::lexer::{Lexer, ScriptType, Token, TokenSpan};
 use crate::line_kind::is_header_name;
 
+/// What `UnexpectedToken` says was expected where a request line belongs.
+const EXPECT_METHOD: &str = "HTTP method";
+/// What `UnexpectedToken` says was expected after a bare method.
+const EXPECT_URL: &str = "URL";
+
+/// Where annotations are read: scripts may only follow the body.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Place {
+    BeforeRequest,
+    AfterBody,
+}
+
+/// What stands where a request line was expected.
+enum Start {
+    /// The method and the line it is on.
+    Request(HttpMethod, usize),
+    /// A `###`: the request starts over.
+    Separator,
+    Eof,
+}
+
+fn parse_protocol(s: &str) -> Option<Protocol> {
+    match s.to_lowercase().as_str() {
+        "http" | "rest" => Some(Protocol::Http),
+        "graphql" | "gql" => Some(Protocol::GraphQL),
+        "websocket" | "ws" => Some(Protocol::WebSocket),
+        "grpc" => Some(Protocol::Grpc),
+        "socketio" | "socket.io" => Some(Protocol::SocketIO),
+        "trpc" => Some(Protocol::Trpc),
+        _ => None,
+    }
+}
+
+/// Parse a comment's text (already stripped of the leading `#`) as a
+/// disabled header line (`Key: Value`), using the same key validity rules
+/// as the lexer's real `Header` token so a disabled header reads back
+/// exactly like an enabled one. Returns `None` for comments that don't
+/// look like a header, so freeform comments are left untouched.
+fn parse_disabled_header(text: &str) -> Option<(String, String)> {
+    let (key, value) = text.split_once(':')?;
+    let key = key.trim();
+    is_header_name(key).then(|| (key.to_string(), value.trim().to_string()))
+}
+
 /// Parser for .http files
-pub struct Parser<'a> {
+pub(crate) struct Parser<'a> {
     lexer: Lexer<'a>,
     current_token: TokenSpan,
 }
 
 impl<'a> Parser<'a> {
-    pub fn new(mut lexer: Lexer<'a>) -> Self {
+    /// A parser holding the first token, so `parse` starts with one in hand.
+    pub(crate) fn new(mut lexer: Lexer<'a>) -> Self {
         let current_token = lexer.next_token();
         Self {
             lexer,
@@ -27,194 +72,25 @@ impl<'a> Parser<'a> {
         self.current_token = self.lexer.next_token();
     }
 
-    /// Line number the currently-buffered token was actually read from.
+    /// Source line of the token in hand, which the lexer read one token ago.
     fn line_number(&self) -> usize {
         self.current_token.line
     }
 
-    /// Parse the entire file into a list of requests
-    pub fn parse(&mut self) -> Result<Vec<Request>, ParseError> {
-        let mut requests = Vec::new();
-
-        // Skip leading empty lines and comments
-        self.skip_whitespace();
-
-        while self.current_token.token != Token::Eof {
-            if let Some(request) = self.parse_request()? {
-                requests.push(request);
-            }
-            self.skip_whitespace();
+    fn unexpected(&self, expected: &str) -> ParseError {
+        ParseError::UnexpectedToken {
+            line: self.line_number(),
+            expected: expected.to_string(),
+            got: format!("{:?}", self.current_token.token),
         }
-
-        Ok(requests)
     }
 
     fn skip_whitespace(&mut self) {
-        loop {
-            match &self.current_token.token {
-                Token::EmptyLine | Token::Comment(_) => self.advance(),
-                Token::RequestSeparator => self.advance(),
-                _ => break,
-            }
-        }
-    }
-
-    /// Parse a single request. A `###` where the request line was expected
-    /// restarts from scratch, discarding annotations gathered so far - as a
-    /// loop iteration, not a recursive call: input is untrusted, and a file
-    /// alternating annotations with separators would otherwise recurse once
-    /// per separator and abort the process on a stack overflow.
-    fn parse_request(&mut self) -> Result<Option<Request>, ParseError> {
-        loop {
-            let mut meta = RequestMeta::default();
-            let mut scripts = Scripts::default();
-
-            // Parse annotations, plain comments, and empty lines before the request line
-            loop {
-                match &self.current_token.token {
-                    Token::Annotation(key, value) => {
-                        let (k, v) = (key.clone(), value.clone());
-                        self.parse_annotation(&mut meta, k, v)?;
-                        self.advance();
-                    }
-                    Token::SetVariable(name, expr) => {
-                        meta.variable_extractions.push(VariableExtraction {
-                            name: name.clone(),
-                            expression: expr.clone(),
-                        });
-                        self.advance();
-                    }
-                    Token::Comment(_) | Token::EmptyLine => {
-                        self.advance();
-                    }
-                    _ => break,
-                }
-            }
-
-            // Expect HTTP method
-            let (method, start_line) = match &self.current_token.token {
-                Token::Method(m) => {
-                    let method = *m;
-                    let start_line = self.line_number();
-                    self.advance();
-                    (method, start_line)
-                }
-                Token::Eof => return Ok(None),
-                Token::RequestSeparator => {
-                    self.advance();
-                    continue;
-                }
-                _ => {
-                    return Err(ParseError::UnexpectedToken {
-                        line: self.line_number(),
-                        expected: "HTTP method".to_string(),
-                        got: format!("{:?}", self.current_token.token),
-                    });
-                }
-            };
-
-            // Parse URL (might be on same line as method or next line)
-            let url = match &self.current_token.token {
-                Token::Url(u) => {
-                    let url = u.clone();
-                    self.advance();
-                    url
-                }
-                Token::Header(_, _) | Token::EmptyLine | Token::Eof => {
-                    // Blame the request line, not the token in hand: at EOF that
-                    // token sits one line past the document, which protide-lsp
-                    // turns into a diagnostic range outside the file.
-                    return Err(ParseError::MissingUrl { line: start_line });
-                }
-                _ => {
-                    return Err(ParseError::UnexpectedToken {
-                        line: self.line_number(),
-                        expected: "URL".to_string(),
-                        got: format!("{:?}", self.current_token.token),
-                    });
-                }
-            };
-
-            // Parse headers. A commented-out header line (`# Key: Value`) that
-            // looks like a real header is treated as a disabled header, so the
-            // enabled/disabled state can round-trip through save/load. Only
-            // comments immediately within the header block are considered here,
-            // so ordinary comments elsewhere in the file are unaffected.
-            let mut headers = Vec::new();
-            loop {
-                match &self.current_token.token {
-                    Token::Header(key, value) => {
-                        headers.push(KeyValue::new(key.clone(), value.clone()));
-                        self.advance();
-                    }
-                    Token::Comment(text) => match parse_disabled_header(text) {
-                        Some((key, value)) => {
-                            headers.push(KeyValue {
-                                key,
-                                value,
-                                enabled: false,
-                            });
-                            self.advance();
-                        }
-                        None => break,
-                    },
-                    _ => break,
-                }
-            }
-
-            // Skip empty line before body
-            self.skip_empty_lines();
-
-            // Parse body
-            let mut body_lines = Vec::new();
-            while let Token::Body(line) = &self.current_token.token {
-                body_lines.push(line.clone());
-                self.advance();
-            }
-
-            let body = body_escape::unescape_body(&body_lines);
-
-            // Parse post-body annotations and scripts
-            self.skip_empty_lines();
-
-            loop {
-                match &self.current_token.token {
-                    Token::Annotation(key, value) => {
-                        self.parse_annotation(&mut meta, key.clone(), value.clone())?;
-                        self.advance();
-                    }
-                    Token::SetVariable(name, expr) => {
-                        meta.variable_extractions.push(VariableExtraction {
-                            name: name.clone(),
-                            expression: expr.clone(),
-                        });
-                        self.advance();
-                    }
-                    Token::ScriptMarker(script_type) => {
-                        let script_type = *script_type;
-                        self.advance();
-                        let script = self.parse_script_block();
-                        match script_type {
-                            ScriptType::PreScript => scripts.pre_script = Some(script),
-                            ScriptType::PostScript => scripts.post_script = Some(script),
-                            ScriptType::Tests => scripts.tests = Some(script),
-                        }
-                    }
-                    Token::EmptyLine => self.advance(),
-                    Token::Comment(_) => self.advance(),
-                    _ => break,
-                }
-            }
-
-            return Ok(Some(Request {
-                meta,
-                method,
-                url,
-                headers,
-                body,
-                scripts,
-                line: start_line,
-            }));
+        while matches!(
+            self.current_token.token,
+            Token::EmptyLine | Token::Comment(_) | Token::RequestSeparator
+        ) {
+            self.advance();
         }
     }
 
@@ -235,13 +111,10 @@ impl<'a> Parser<'a> {
             "description" => meta.description = value,
             "protocol" => {
                 if let Some(v) = value {
-                    meta.protocol =
-                        Some(
-                            parse_protocol(&v).ok_or_else(|| ParseError::InvalidProtocol {
-                                line: self.line_number(),
-                                protocol: v,
-                            })?,
-                        );
+                    let line = self.line_number();
+                    let protocol = parse_protocol(&v)
+                        .ok_or(ParseError::InvalidProtocol { line, protocol: v })?;
+                    meta.protocol = Some(protocol);
                 }
             }
             "proto" => meta.proto_path = value,
@@ -265,29 +138,153 @@ impl<'a> Parser<'a> {
         }
         lines.join("\n")
     }
-}
 
-fn parse_protocol(s: &str) -> Option<Protocol> {
-    match s.to_lowercase().as_str() {
-        "http" | "rest" => Some(Protocol::Http),
-        "graphql" | "gql" => Some(Protocol::GraphQL),
-        "websocket" | "ws" => Some(Protocol::WebSocket),
-        "grpc" => Some(Protocol::Grpc),
-        "socketio" | "socket.io" => Some(Protocol::SocketIO),
-        "trpc" => Some(Protocol::Trpc),
-        _ => None,
+    fn read_script(&mut self, scripts: &mut Scripts, script_type: ScriptType) {
+        self.advance();
+        let script = Some(self.parse_script_block());
+        match script_type {
+            ScriptType::PreScript => scripts.pre_script = script,
+            ScriptType::PostScript => scripts.post_script = script,
+            ScriptType::Tests => scripts.tests = script,
+        }
     }
-}
 
-/// Parse a comment's text (already stripped of the leading `#`) as a
-/// disabled header line (`Key: Value`), using the same key validity rules
-/// as the lexer's real `Header` token so a disabled header round-trips
-/// exactly like an enabled one. Returns `None` for comments that don't
-/// look like a header, so freeform comments are left untouched.
-fn parse_disabled_header(text: &str) -> Option<(String, String)> {
-    let (key, value) = text.split_once(':')?;
-    let key = key.trim();
-    is_header_name(key).then(|| (key.to_string(), value.trim().to_string()))
+    /// Annotations, `@set` lines, comments and blank lines; after the body,
+    /// scripts too.
+    fn read_meta(
+        &mut self,
+        meta: &mut RequestMeta,
+        scripts: &mut Scripts,
+        place: Place,
+    ) -> Result<(), ParseError> {
+        loop {
+            match &self.current_token.token {
+                Token::Annotation(key, value) => {
+                    let (key, value) = (key.clone(), value.clone());
+                    self.parse_annotation(meta, key, value)?;
+                }
+                Token::SetVariable(name, expr) => {
+                    meta.variable_extractions.push(VariableExtraction {
+                        name: name.clone(),
+                        expression: expr.clone(),
+                    });
+                }
+                Token::ScriptMarker(script_type) if place == Place::AfterBody => {
+                    let script_type = *script_type;
+                    self.read_script(scripts, script_type);
+                    continue;
+                }
+                Token::Comment(_) | Token::EmptyLine => {}
+                _ => return Ok(()),
+            }
+            self.advance();
+        }
+    }
+
+    fn read_method(&mut self) -> Result<Start, ParseError> {
+        let start = match &self.current_token.token {
+            Token::Method(m) => Start::Request(*m, self.line_number()),
+            Token::RequestSeparator => Start::Separator,
+            Token::Eof => return Ok(Start::Eof),
+            _ => return Err(self.unexpected(EXPECT_METHOD)),
+        };
+        self.advance();
+        Ok(start)
+    }
+
+    /// The URL, on the method's line or the next one.
+    fn read_url(&mut self, start_line: usize) -> Result<String, ParseError> {
+        let url = match &self.current_token.token {
+            Token::Url(u) => u.clone(),
+            // Blame the request line, not the token in hand: at EOF that
+            // token sits one line past the document, which protide-lsp
+            // turns into a diagnostic range outside the file.
+            Token::Header(_, _) | Token::EmptyLine | Token::Eof => {
+                return Err(ParseError::MissingUrl { line: start_line });
+            }
+            _ => return Err(self.unexpected(EXPECT_URL)),
+        };
+        self.advance();
+        Ok(url)
+    }
+
+    /// A header commented out as `# Key: Value` reads as a disabled header,
+    /// so whether a header is enabled survives a save and load. Only comments
+    /// inside the header block count, so comments elsewhere are unaffected.
+    fn read_headers(&mut self) -> Vec<KeyValue> {
+        let mut headers = Vec::new();
+        loop {
+            let header = match &self.current_token.token {
+                Token::Header(key, value) => KeyValue::new(key.clone(), value.clone()),
+                Token::Comment(text) => match parse_disabled_header(text) {
+                    Some((key, value)) => KeyValue {
+                        key,
+                        value,
+                        enabled: false,
+                    },
+                    None => return headers,
+                },
+                _ => return headers,
+            };
+            headers.push(header);
+            self.advance();
+        }
+    }
+
+    fn read_body(&mut self) -> Option<String> {
+        let mut body_lines = Vec::new();
+        while let Token::Body(line) = &self.current_token.token {
+            body_lines.push(line.clone());
+            self.advance();
+        }
+        body_escape::unescape_body(&body_lines)
+    }
+
+    /// Parse a single request. A `###` where the request line was expected
+    /// restarts from scratch, discarding annotations gathered so far. It is a
+    /// loop iteration, not a recursive call: input is untrusted, and a file
+    /// alternating annotations with separators would otherwise recurse once
+    /// per separator and abort the process on a stack overflow.
+    fn parse_request(&mut self) -> Result<Option<Request>, ParseError> {
+        loop {
+            let mut meta = RequestMeta::default();
+            let mut scripts = Scripts::default();
+            self.read_meta(&mut meta, &mut scripts, Place::BeforeRequest)?;
+            let (method, start_line) = match self.read_method()? {
+                Start::Request(method, line) => (method, line),
+                Start::Separator => continue,
+                Start::Eof => return Ok(None),
+            };
+            let url = self.read_url(start_line)?;
+            let headers = self.read_headers();
+            self.skip_empty_lines();
+            let body = self.read_body();
+            self.skip_empty_lines();
+            self.read_meta(&mut meta, &mut scripts, Place::AfterBody)?;
+            return Ok(Some(Request {
+                meta,
+                method,
+                url,
+                headers,
+                body,
+                scripts,
+                line: start_line,
+            }));
+        }
+    }
+
+    /// Every request in the file, or the first error.
+    pub(crate) fn parse(&mut self) -> Result<Vec<Request>, ParseError> {
+        let mut requests = Vec::new();
+        self.skip_whitespace();
+        while self.current_token.token != Token::Eof {
+            if let Some(request) = self.parse_request()? {
+                requests.push(request);
+            }
+            self.skip_whitespace();
+        }
+        Ok(requests)
+    }
 }
 
 #[cfg(test)]

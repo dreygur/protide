@@ -59,7 +59,7 @@ impl JsRuntime {
         }
     }
 
-    /// Construct with a custom deadline - intended for tests only.
+    /// Construct with a custom deadline, for tests only.
     #[cfg(test)]
     pub fn with_timeout_ms(timeout_ms: u64) -> Self {
         Self { timeout_ms }
@@ -83,7 +83,7 @@ impl JsRuntime {
         let runtime = Runtime::new()
             .map_err(|e| ScriptError::new(format!("Failed to create JS runtime: {}", e)))?;
 
-        // Install deadline-based interrupt handler. QuickJS calls this closure
+        // Install an interrupt handler on the deadline. QuickJS calls this closure
         // periodically during script execution. Returning `true` causes the engine
         // to throw an InternalError and unwind the call stack cleanly.
         runtime.set_memory_limit(SCRIPT_MEMORY_LIMIT);
@@ -111,7 +111,7 @@ impl JsRuntime {
 
             setup_utils_js(&js_ctx)?;
 
-            // Distinguish a timeout-induced interrupt from a genuine script error.
+            // Tell an interrupt from the deadline apart from a real script error.
             let eval_result = js_ctx.eval::<Value, _>(script);
             eval_result.map_err(|e| {
                 if std::time::Instant::now() >= deadline {
@@ -129,9 +129,13 @@ impl JsRuntime {
     }
 }
 
+/// Which script runs, deciding what the script may use.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum ScriptType {
+    /// Before sending: `request` can be changed.
     PreRequest,
+    /// After the response: `response` is readable.
     PostResponse,
+    /// After the response, with `expect` available.
     Tests,
 }

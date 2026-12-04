@@ -116,7 +116,7 @@ make release        # cargo build --release -p protide
 <Callout type="warning">
 Build one crate at a time (`-p protide`), which is what the `Makefile` does. Building the whole
 workspace in a single cargo invocation unifies feature flags across members and can pull in an
-optional native-TLS backend that needs system packages beyond `make deps`.
+optional native TLS backend that needs system packages beyond `make deps`.
 </Callout>
 
 ### Run the test suite
@@ -128,7 +128,7 @@ make test      # 912 tests: http-parser, protide-core, protide-ui, protide-lsp, 
 
 ## Language server
 
-The LSP server for `.http` files installs separately from crates.io-style git installs:
+The LSP server for `.http` files installs separately from crates.io style git installs:
 
 ```bash
 cargo install --git https://github.com/dreygur/protide protide-lsp
@@ -152,7 +152,7 @@ See [MCP server](/docs/tools/mcp) for the client configuration.
 | --- | --- |
 | `<config>/protide/session.json` | Last workspace, open file, editor draft, expanded folders, active environment |
 | `<config>/protide/prefs.json` | UI preferences |
-| `<config>/protide/last_paths.json` | Last-used directories for the file dialogs |
+| `<config>/protide/last_paths.json` | Last used directories for the file dialogs |
 | `<config>/protide/node_id` | Stable node identity for collaboration |
 
 `<config>` is `~/Library/Application Support` on macOS and `${XDG_CONFIG_HOME:-~/.config}` on Linux.

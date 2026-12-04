@@ -4,7 +4,7 @@ use crate::components::ui_kit::{count_chip, counted, icon_btn_sized, status_dot}
 use crate::theme::{sizes, text};
 use gpui::{
     Context, Div, FontWeight, IntoElement, MouseButton, ParentElement, SharedString, Stateful,
-    Styled, div, px,
+    Styled, Window, div, px,
 };
 
 /// Side of the environment dot.
@@ -22,12 +22,16 @@ pub(super) enum EnvRowPlace {
 impl ExplorerPanel {
     /// The Environments view: the list, then the create form or the active
     /// environment's editor, then the `{{var}}` hint.
-    pub(super) fn render_environments_view(&mut self, cx: &mut Context<Self>) -> impl IntoElement {
+    pub(super) fn render_environments_view(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
         let theme = theme::current(cx);
         let body = if self.show_new_env_input {
-            self.render_new_env_form(cx).into_any_element()
+            self.render_new_env_form(window, cx).into_any_element()
         } else if self.env_state.active_index.is_some() {
-            self.render_env_editor(cx).into_any_element()
+            self.render_env_editor(window, cx).into_any_element()
         } else {
             self.render_env_no_selection_hint(cx).into_any_element()
         };
@@ -98,9 +102,9 @@ impl ExplorerPanel {
                             .bg(c.menu_hover.opacity(0.4))
                     })
                     .hover(|s| s.bg(c.menu_hover))
-                    .on_click(cx.listener(|this, _, _, cx| {
+                    .on_click(cx.listener(|this, _, window, cx| {
                         this.env_dropdown_open = false;
-                        this.start_new_env(cx);
+                        this.start_new_env(window, cx);
                         this.show_view(SidebarView::Environments, cx);
                     }))
                     .child(icon(ICON_PLUS, ICON_MD, c.accent))

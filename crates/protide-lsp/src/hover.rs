@@ -113,7 +113,7 @@ fn find_set_expr<'a>(content: &'a str, var_name: &str) -> Option<&'a str> {
 /// code unit offset). Treating that offset as a `char` index silently picked
 /// the wrong word whenever an astral plane character (most emoji, 2 UTF-16
 /// units but 1 `char`) preceded the cursor on the same line.
-pub fn word_at(line: &str, utf16_cursor: usize) -> &str {
+pub(crate) fn word_at(line: &str, utf16_cursor: usize) -> &str {
     // `-` keeps annotations such as `@join-event` whole.
     fn is_word(c: char) -> bool {
         c.is_alphanumeric() || c == '_' || c == '@' || c == '-'
@@ -144,10 +144,10 @@ fn keyword_docs(line: &str, word: &str, start: usize) -> Option<&'static str> {
 }
 
 /// Hover for a `{{variable}}`, a method or an annotation keyword.
-pub fn hover_at(content: &str, pos: Position) -> Option<Hover> {
+pub(crate) fn hover_at(content: &str, pos: Position) -> Option<Hover> {
     let line = content.lines().nth(pos.line as usize).unwrap_or("");
 
-    // {{variable}} hover: show its @set expression or note it's an env var
+    // A variable shows its `@set` expression, else that the environment sets it.
     if let Some(var_name) = var_at_cursor(line, pos.character as usize) {
         let value = find_set_expr(content, var_name)
             .map(|expr| format!("**`{{{{{var_name}}}}}`** → `{expr}`"))
@@ -241,8 +241,6 @@ mod tests {
         let _ = hover_at("GET https://example.com\n", pos(0, 9_999));
     }
 
-    // ── word_at ──────────────────────────────────────────────────────────────
-
     #[test]
     fn word_at_returns_the_token_under_the_cursor() {
         assert_eq!(word_at("GET https://x.com", 0), "GET");
@@ -252,8 +250,8 @@ mod tests {
 
     #[test]
     fn word_at_on_the_trailing_edge_of_a_word_still_returns_that_word() {
-        // Cursor sitting immediately after "GET" - editors treat that as
-        // hovering the word, so `GET |https://…` must still document GET.
+        // Editors treat a cursor right after "GET" as hovering the word, so
+        // `GET |https://x.com` must still document GET.
         assert_eq!(word_at("GET https://x.com", 3), "GET");
     }
 

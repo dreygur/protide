@@ -43,7 +43,7 @@ impl ExplorerPanel {
     }
 
     /// Read and import `file_path`; a file that cannot be read is an error
-    /// to show like any other, not a silent no-op.
+    /// to show like any other, never silently ignored.
     pub(super) fn import_file(
         &mut self,
         file_path: &Path,
@@ -62,7 +62,7 @@ impl ExplorerPanel {
         file_path: &Path,
         cx: &mut Context<Self>,
     ) -> Result<String, String> {
-        let result = protide_core::import::import(content)?;
+        let result = protide_core::import::import(content).map_err(|e| e.to_string())?;
         let output_dir = self
             .workspace_path
             .clone()
@@ -157,7 +157,7 @@ impl ExplorerPanel {
                         }
                         Err(e) => ("Export Failed", format!("Failed to write file: {}", e)),
                     },
-                    Err(e) => ("Export Failed", e),
+                    Err(e) => ("Export Failed", e.to_string()),
                 };
                 if let Some(win) = this.main_window.upgrade() {
                     win.update(cx, |win, cx| win.show_modal(title, msg, cx));
@@ -198,7 +198,7 @@ impl ExplorerPanel {
                         }
                         Err(e) => ("Export Failed", format!("Failed to write file: {}", e)),
                     },
-                    Err(e) => ("Export Failed", e),
+                    Err(e) => ("Export Failed", e.to_string()),
                 };
                 if let Some(win) = this.main_window.upgrade() {
                     win.update(cx, |win, cx| win.show_modal(title, msg, cx));

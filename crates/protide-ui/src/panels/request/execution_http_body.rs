@@ -79,10 +79,10 @@ impl RequestPanel {
 
     /// The body to send. A binary file is not read here: the send reads it
     /// off the UI thread (see `execution_http.rs`), so this returns no body
-    /// for it.
+    /// for it. GraphQL sends its query through `ExecutionMode`, so it has no
+    /// body here either.
     pub(super) fn build_execution_body<F>(
         &self,
-        is_graphql_mode: bool,
         method: &HttpMethod,
         body_content: &str,
         substitute: &F,
@@ -90,7 +90,7 @@ impl RequestPanel {
     where
         F: Fn(&str) -> String,
     {
-        if is_graphql_mode || !sends_body(method) {
+        if self.request_mode == RequestMode::GraphQL || !sends_body(method) {
             return ExecutionBody::None;
         }
         match self.body_type {

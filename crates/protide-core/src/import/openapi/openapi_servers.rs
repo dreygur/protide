@@ -1,3 +1,5 @@
+//! A spec's servers as environments that set `baseUrl`.
+
 use serde_json::Value;
 
 use super::Import;
@@ -23,6 +25,8 @@ fn substitute_variables(url: &str, variables: Option<&Value>) -> String {
     })
 }
 
+/// An environment setting `baseUrl` to `url`, warning when the URL is
+/// relative since a request cannot be sent to it.
 fn environment(name: &str, url: &str, import: &mut Import) -> Environment {
     if !url.contains("://") {
         import.warn(format!(
@@ -34,6 +38,7 @@ fn environment(name: &str, url: &str, import: &mut Import) -> Environment {
     env
 }
 
+/// Swagger 2's one server, built from `schemes`, `host` and `basePath`.
 fn swagger2_environment(root: &Value, import: &mut Import) -> Environment {
     let base_path = root.get("basePath").and_then(Value::as_str).unwrap_or("");
     let url = match root.get("host").and_then(Value::as_str) {

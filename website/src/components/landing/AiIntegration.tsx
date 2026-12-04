@@ -83,7 +83,7 @@ export default function AiIntegration() {
             iconColor={grpc}
             title="protide-mcp"
             subtitle="MCP Server · JSON-RPC 2.0 over stdio"
-            body="Exposes a send_request tool to Claude, Cursor, and any MCP-capable assistant: method, URL, headers, body, environment variables, scripts, and assertions - executed by the same engine as the app."
+            body="Exposes a send_request tool to Claude, Cursor, and any assistant that speaks MCP: method, URL, headers, body, environment variables, scripts, and assertions, all executed by the same engine as the app."
             delay={0}
           >
             <div

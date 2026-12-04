@@ -5,21 +5,23 @@ use tower_lsp::lsp_types::*;
 
 const NAME: &str = "# @name";
 const DEPENDS: &str = "# @depends";
+const VAR_OPEN: &str = "{{";
+const VAR_CLOSE: &str = "}}";
 
 /// Width of `text` in UTF-16 code units, the unit of LSP `Position.character`.
-pub fn utf16_len(text: &str) -> u32 {
+pub(crate) fn utf16_len(text: &str) -> u32 {
     text.chars().map(char::len_utf16).sum::<usize>() as u32
 }
 
 /// Byte offset of `part`, a subslice of `line`, within `line`.
-pub fn offset_in(line: &str, part: &str) -> usize {
+pub(crate) fn offset_in(line: &str, part: &str) -> usize {
     part.as_ptr() as usize - line.as_ptr() as usize
 }
 
 /// Value of the `prefix` annotation on `trimmed`, if the line is that
 /// annotation and the value is not blank. `# @name` does not match
 /// `# @namespace`.
-pub fn parse_annotation_value<'a>(trimmed: &'a str, prefix: &str) -> Option<&'a str> {
+pub(crate) fn parse_annotation_value<'a>(trimmed: &'a str, prefix: &str) -> Option<&'a str> {
     let rest = trimmed.strip_prefix(prefix)?;
     if !rest.is_empty() && !rest.starts_with(char::is_whitespace) {
         return None;
@@ -30,7 +32,7 @@ pub fn parse_annotation_value<'a>(trimmed: &'a str, prefix: &str) -> Option<&'a 
 
 /// Names on a `# @depends a, b` line, split on commas as the parser splits
 /// them. Each is a subslice of `trimmed`.
-pub fn depends_list(trimmed: &str) -> Vec<&str> {
+pub(crate) fn depends_list(trimmed: &str) -> Vec<&str> {
     parse_annotation_value(trimmed, DEPENDS).map_or_else(Vec::new, |value| {
         value
             .split(',')
@@ -40,20 +42,20 @@ pub fn depends_list(trimmed: &str) -> Vec<&str> {
     })
 }
 
-/// Convert a UTF-16 code-unit offset (as used by LSP's `Position.character`)
-/// into a byte offset into `line`.
+/// Convert an offset in UTF-16 code units (LSP's `Position.character`) into a
+/// byte offset into `line`.
 ///
 /// LSP positions count UTF-16 code units, not bytes and not chars. Using
 /// `pos.character` directly as a byte index into a UTF-8 `&str` panics as
-/// soon as a multi-byte character appears before the cursor; using it as a
-/// char count silently misidentifies the position whenever an astral-plane
-/// character (most emoji) appears before the cursor, since those encode as
-/// two UTF-16 code units but one `char`. Walking `char_indices` and summing
-/// each character's `len_utf16()` handles both cases correctly.
+/// soon as a multibyte character appears before the cursor; using it as a
+/// char count silently misplaces the position whenever a character beyond
+/// the basic plane (most emoji) appears before the cursor, since those encode
+/// as two UTF-16 code units but one `char`. Walking `char_indices` and
+/// summing each character's `len_utf16()` handles both cases correctly.
 ///
 /// Returns `line.len()` (a valid byte offset, one past the last byte) if
 /// `utf16_offset` is at or beyond the end of the line.
-pub fn utf16_offset_to_byte_offset(line: &str, utf16_offset: usize) -> usize {
+pub(crate) fn utf16_offset_to_byte_offset(line: &str, utf16_offset: usize) -> usize {
     let mut utf16_count = 0usize;
     for (byte_idx, c) in line.char_indices() {
         if utf16_count >= utf16_offset {
@@ -66,7 +68,7 @@ pub fn utf16_offset_to_byte_offset(line: &str, utf16_offset: usize) -> usize {
 
 /// The dependency under `utf16_cursor` on a `# @depends` line, else the
 /// first one listed.
-pub fn depends_at(line: &str, utf16_cursor: usize) -> Option<&str> {
+pub(crate) fn depends_at(line: &str, utf16_cursor: usize) -> Option<&str> {
     let names = depends_list(line.trim_start());
     let cursor = utf16_offset_to_byte_offset(line, utf16_cursor);
     let under = names.iter().copied().find(|name| {
@@ -76,17 +78,18 @@ pub fn depends_at(line: &str, utf16_cursor: usize) -> Option<&str> {
     under.or_else(|| names.first().copied())
 }
 
-/// 0-indexed LSP line for a parsed request.
+/// LSP line of a parsed request, counted from 0.
 ///
-/// `http_parser::Request::line` is the lexer's *1-indexed* source line (the
-/// same convention `ParseError::line` uses, see `diagnostics.rs`). Handing it
-/// to the client unconverted put every outline entry and every
-/// go-to-definition jump one line below the request it names.
-pub fn lsp_line(req: &http_parser::Request) -> u32 {
+/// `http_parser::Request::line` counts from 1 (as `ParseError::line` does,
+/// see `diagnostics.rs`). Handing it to the client unconverted put every
+/// outline entry and every definition jump one line below its request.
+pub(crate) fn lsp_line(req: &http_parser::Request) -> u32 {
     req.line.saturating_sub(1) as u32
 }
 
-pub fn document_symbols(content: &str) -> Option<DocumentSymbolResponse> {
+/// One outline entry per request, or `None` when the file does not parse
+/// (diagnostics report why).
+pub(crate) fn document_symbols(content: &str) -> Option<DocumentSymbolResponse> {
     let requests = http_parser::parse(content).ok()?;
     let symbols = requests
         .iter()
@@ -110,25 +113,64 @@ pub fn document_symbols(content: &str) -> Option<DocumentSymbolResponse> {
     Some(DocumentSymbolResponse::Nested(symbols))
 }
 
-pub fn goto_definition_at(
+fn goto_named_request(content: &str, uri: &Url, name: &str) -> Option<GotoDefinitionResponse> {
+    // A file that does not parse has no requests to jump to; diagnostics
+    // already report why.
+    let requests = http_parser::parse(content).ok()?;
+    let target = requests
+        .iter()
+        .find(|r| r.meta.name.as_deref() == Some(name))?;
+    let line = lsp_line(target);
+    Some(GotoDefinitionResponse::Scalar(Location {
+        uri: uri.clone(),
+        range: line_range(line),
+    }))
+}
+
+fn goto_variable(content: &str, uri: &Url, var_name: &str) -> Option<GotoDefinitionResponse> {
+    let line_num = content
+        .lines()
+        .position(|line| set_variable(line).is_some_and(|(name, _)| name == var_name))?
+        as u32;
+    Some(GotoDefinitionResponse::Scalar(Location {
+        uri: uri.clone(),
+        range: line_range(line_num),
+    }))
+}
+
+/// Name of the `{{variable}}` around `utf16_cursor`, an LSP
+/// `Position.character`. The offset is converted to bytes first, so a
+/// multibyte character before the cursor cannot cause a panic.
+pub(crate) fn var_at_cursor(line: &str, utf16_cursor: usize) -> Option<&str> {
+    let cursor = utf16_offset_to_byte_offset(line, utf16_cursor);
+    let before = &line[..cursor];
+    let open = before.rfind(VAR_OPEN)?;
+    if before[open..].contains(VAR_CLOSE) {
+        return None;
+    }
+    let rest = &line[open + VAR_OPEN.len()..];
+    let close = rest.find(VAR_CLOSE)?;
+    let name = &rest[..close];
+    if name.is_empty() { None } else { Some(name) }
+}
+
+/// Where the `@depends` name or `{{variable}}` under the cursor is defined in
+/// this file. Other files are searched by the caller.
+pub(crate) fn goto_definition_at(
     content: &str,
     uri: &Url,
     pos: Position,
 ) -> Option<GotoDefinitionResponse> {
     let line = content.lines().nth(pos.line as usize)?;
-
     if let Some(dep_name) = depends_at(line, pos.character as usize) {
         return goto_named_request(content, uri, dep_name);
     }
-
-    if let Some(var_name) = var_at_cursor(line, pos.character as usize) {
-        return goto_variable(content, uri, var_name);
-    }
-
-    None
+    let var_name = var_at_cursor(line, pos.character as usize)?;
+    goto_variable(content, uri, var_name)
 }
 
-pub fn prepare_rename_at(content: &str, pos: Position) -> Option<PrepareRenameResponse> {
+/// The range of the `@name` value under the cursor, which a rename replaces.
+pub(crate) fn prepare_rename_at(content: &str, pos: Position) -> Option<PrepareRenameResponse> {
     let line = content.lines().nth(pos.line as usize)?;
     let old_name = parse_annotation_value(line.trim_start(), NAME)?;
     // Measured from the subslice itself: assuming one space after the
@@ -150,7 +192,8 @@ pub fn prepare_rename_at(content: &str, pos: Position) -> Option<PrepareRenameRe
     })
 }
 
-pub fn rename_symbol(
+/// Renames the `@name` under the cursor and every `@depends` naming it.
+pub(crate) fn rename_symbol(
     content: &str,
     uri: &Url,
     pos: Position,
@@ -201,45 +244,6 @@ pub fn rename_symbol(
     })
 }
 
-fn goto_named_request(content: &str, uri: &Url, name: &str) -> Option<GotoDefinitionResponse> {
-    let requests = http_parser::parse(content).ok()?;
-    let target = requests
-        .iter()
-        .find(|r| r.meta.name.as_deref() == Some(name))?;
-    let line = lsp_line(target);
-    Some(GotoDefinitionResponse::Scalar(Location {
-        uri: uri.clone(),
-        range: line_range(line),
-    }))
-}
-
-fn goto_variable(content: &str, uri: &Url, var_name: &str) -> Option<GotoDefinitionResponse> {
-    let line_num = content
-        .lines()
-        .position(|line| set_variable(line).is_some_and(|(name, _)| name == var_name))?
-        as u32;
-    Some(GotoDefinitionResponse::Scalar(Location {
-        uri: uri.clone(),
-        range: line_range(line_num),
-    }))
-}
-
-/// `utf16_cursor` is a UTF-16 code-unit offset (e.g. LSP `Position.character`),
-/// not a byte offset - it's converted internally so this never panics on
-/// multi-byte characters preceding the cursor.
-pub fn var_at_cursor(line: &str, utf16_cursor: usize) -> Option<&str> {
-    let cursor = utf16_offset_to_byte_offset(line, utf16_cursor);
-    let before = &line[..cursor];
-    let open = before.rfind("{{")?;
-    if before[open..].contains("}}") {
-        return None;
-    }
-    let rest = &line[open + 2..];
-    let close = rest.find("}}")?;
-    let name = &rest[..close];
-    if name.is_empty() { None } else { Some(name) }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -251,8 +255,6 @@ mod tests {
     fn pos(line: u32, character: u32) -> Position {
         Position { line, character }
     }
-
-    // ── utf16_offset_to_byte_offset ──────────────────────────────────────────
 
     #[test]
     fn utf16_offset_is_identity_for_ascii() {
@@ -269,7 +271,7 @@ mod tests {
     #[test]
     fn utf16_offset_accounts_for_astral_chars() {
         // '😀' is 4 UTF-8 bytes and *two* UTF-16 code units, so offset 2 is
-        // the character right after it - a char-count would have said 1.
+        // the character right after it; a char count would have said 1.
         assert_eq!(utf16_offset_to_byte_offset("😀ab", 2), 4);
         assert_eq!(utf16_offset_to_byte_offset("😀ab", 3), 5);
     }
@@ -293,8 +295,6 @@ mod tests {
             );
         }
     }
-
-    // ── var_at_cursor ────────────────────────────────────────────────────────
 
     #[test]
     fn var_at_cursor_finds_the_enclosing_variable() {
@@ -323,8 +323,6 @@ mod tests {
         // 12 UTF-16 units = "GET /日本語/{{i" -> cursor inside the variable.
         assert_eq!(var_at_cursor(line, 12), Some("id"));
     }
-
-    // ── document_symbols ─────────────────────────────────────────────────────
 
     #[test]
     fn document_symbols_prefers_the_name_annotation() {
@@ -364,8 +362,6 @@ mod tests {
         };
         assert!(syms.is_empty());
     }
-
-    // ── goto definition ──────────────────────────────────────────────────────
 
     #[test]
     fn goto_definition_on_depends_jumps_to_the_named_request() {
@@ -414,8 +410,6 @@ GET https://example.com/me?t={{token}}
         assert!(goto_definition_at(content, &url(), pos(0, 12)).is_none());
     }
 
-    // ── rename ───────────────────────────────────────────────────────────────
-
     #[test]
     fn prepare_rename_covers_exactly_the_name_token() {
         let content = "# @name Greeting\nGET https://example.com\n";
@@ -436,7 +430,7 @@ GET https://example.com/me?t={{token}}
 
     #[test]
     fn prepare_rename_range_tracks_extra_whitespace_after_the_annotation() {
-        // Regression: the range used to be hard-coded to `"# @name ".len()`,
+        // Regression: the range used to be fixed at `"# @name ".len()`,
         // so any extra space shifted it off the real name.
         let line = "# @name   Greeting";
         let Some(PrepareRenameResponse::RangeWithPlaceholder { range, placeholder }) =
@@ -543,8 +537,6 @@ GET https://example.com/me
         assert!(rename_symbol(content, &url(), pos(1, 2), "SignIn").is_none());
         assert!(rename_symbol(content, &url(), pos(99, 2), "SignIn").is_none());
     }
-
-    // ── parse_annotation_value ───────────────────────────────────────────────
 
     #[test]
     fn parse_annotation_value_trims_and_rejects_empties() {

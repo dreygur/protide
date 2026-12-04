@@ -72,16 +72,16 @@ impl RequestPanel {
             let content = match written {
                 Ok(content) => content,
                 Err(e) => {
-                    log::error!("Not saved: {}: {e}", path.display());
+                    tracing::error!("Not saved: {}: {e}", path.display());
                     let target = path.display().to_string();
                     self.log_console(error_entry(SAVE_PROTOCOL, SAVE_METHOD, &target, e), cx);
                     return false;
                 }
             };
             if self.external_change_pending {
-                log::warn!("Overwrote external changes to {}", path.display());
+                tracing::warn!("Overwrote external changes to {}", path.display());
             }
-            log::info!("Saved: {}", path.display());
+            tracing::info!("Saved: {}", path.display());
             self.set_loaded_file(path.clone(), index, request, content, cx);
             self.save_feedback = true;
             cx.notify();
@@ -141,9 +141,9 @@ impl RequestPanel {
                     path
                 };
                 if let Err(e) = std::fs::write(&path, &content) {
-                    log::error!("Failed to save request {}: {}", path.display(), e);
+                    tracing::error!("Failed to save request {}: {}", path.display(), e);
                 } else {
-                    log::info!("Saved: {}", path.display());
+                    tracing::info!("Saved: {}", path.display());
                     this.set_loaded_file(path, 0, request, content, cx);
                 }
             },
@@ -253,12 +253,16 @@ impl RequestPanel {
             return self.urlencoded_form(&as_written);
         }
         if self.request_mode == RequestMode::Http && self.body_type == BodyType::Binary {
-            return self
-                .binary_file_path
-                .as_ref()
-                .and_then(|p| std::fs::read(p).ok())
-                .map(|bytes| String::from_utf8_lossy(&bytes).into_owned())
-                .unwrap_or_default();
+            let Some(path) = &self.binary_file_path else {
+                return String::new();
+            };
+            return match std::fs::read(path) {
+                Ok(bytes) => String::from_utf8_lossy(&bytes).into_owned(),
+                Err(e) => {
+                    tracing::warn!("Saving without the body file {}: {e}", path.display());
+                    String::new()
+                }
+            };
         }
 
         let editor = match self.request_mode {

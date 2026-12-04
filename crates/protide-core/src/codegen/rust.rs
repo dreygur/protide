@@ -2,24 +2,35 @@
 
 use super::{CodegenRequest, escape_literal};
 
+/// The `reqwest::Client` shorthand builder for a standard method, if any.
+fn reqwest_builder(method: &str) -> Option<&'static str> {
+    match method.to_uppercase().as_str() {
+        "GET" => Some("get"),
+        "POST" => Some("post"),
+        "PUT" => Some("put"),
+        "PATCH" => Some("patch"),
+        "DELETE" => Some("delete"),
+        "HEAD" => Some("head"),
+        _ => None,
+    }
+}
+
 /// Generate Rust code using reqwest
-pub fn generate_rust(request: &CodegenRequest) -> String {
+pub(super) fn generate_rust(request: &CodegenRequest) -> String {
     let mut lines = vec![
         "use reqwest;".to_string(),
         String::new(),
         "#[tokio::main]".to_string(),
         "async fn main() -> Result<(), reqwest::Error> {".to_string(),
     ];
-
-    // Build the request
     lines.push("    let client = reqwest::Client::new();".to_string());
     lines.push(String::new());
 
     // The method is free text, so it can only be spliced in as a bareword
-    // builder name (`client.get(..)`) when it is a method reqwest actually
-    // has a shorthand for. Anything else goes through `Method::from_bytes`
-    // as an escaped string literal - splicing it raw would both fail to
-    // compile and allow arbitrary Rust code injection.
+    // builder name (`client.get(..)`) when reqwest has a shorthand for it.
+    // Anything else goes through `Method::from_bytes` as an escaped string
+    // literal: spliced raw it would fail to compile and allow arbitrary Rust
+    // code injection.
     lines.push(match reqwest_builder(&request.method) {
         Some(builder) => format!(
             "    let response = client.{}(\"{}\")",
@@ -33,7 +44,6 @@ pub fn generate_rust(request: &CodegenRequest) -> String {
         ),
     });
 
-    // Add headers
     for (key, value) in &request.headers {
         lines.push(format!(
             "        .header(\"{}\", \"{}\")",
@@ -57,19 +67,6 @@ pub fn generate_rust(request: &CodegenRequest) -> String {
     lines.push("}".to_string());
 
     lines.join("\n")
-}
-
-/// The `reqwest::Client` shorthand builder for a standard method, if any.
-fn reqwest_builder(method: &str) -> Option<&'static str> {
-    match method.to_uppercase().as_str() {
-        "GET" => Some("get"),
-        "POST" => Some("post"),
-        "PUT" => Some("put"),
-        "PATCH" => Some("patch"),
-        "DELETE" => Some("delete"),
-        "HEAD" => Some("head"),
-        _ => None,
-    }
 }
 
 #[cfg(test)]
@@ -137,7 +134,7 @@ mod tests {
     fn test_method_injection_is_escaped() {
         // The method used to be lowercased and spliced in as a bareword
         // builder call (`client.{method}(..)`), so a hostile method injected
-        // arbitrary Rust. Non-standard methods must go through
+        // arbitrary Rust. Methods outside the standard set must go through
         // `Method::from_bytes` with an escaped string literal instead.
         let request = CodegenRequest::new(
             "GET(\"\"); std::process::exit(1); client.get(\"",
@@ -151,7 +148,7 @@ mod tests {
         );
         assert!(
             code.contains("reqwest::Method::from_bytes("),
-            "non-standard method should use Method::from_bytes: {}",
+            "a custom method should use Method::from_bytes: {}",
             code
         );
         assert!(

@@ -1,9 +1,9 @@
 use super::*;
 use gpui::{ClipboardItem, Context, Window};
 
-// File uploads aren't representable as a single body string across
-// curl/Python/JS/Go/Rust without a per-language multipart implementation;
-// say so plainly rather than silently emitting an empty body.
+/// File uploads have no single body string across curl, Python, JS, Go and
+/// Rust without a multipart writer for each language; say so plainly rather
+/// than emitting an empty body.
 const FILE_UPLOAD_NOTE: &str =
     "# File upload bodies aren't supported by code generation yet; attach the file manually.";
 /// GraphQL always posts JSON.
@@ -11,7 +11,8 @@ const GRAPHQL_METHOD: &str = "POST";
 const JSON_CONTENT_TYPE: &str = "application/json";
 
 impl RequestPanel {
-    /// Generate code for current request using selected language
+    /// Show `language` code for the request as it would be sent, variables
+    /// and auth resolved, in the codegen panel.
     pub fn generate_code(
         &mut self,
         language: CodegenLanguage,
@@ -29,7 +30,7 @@ impl RequestPanel {
             }),
             _ => {
                 let body_content = self.body_editor.read(cx).value().to_string();
-                match self.build_execution_body(false, &self.method, &body_content, &substitute) {
+                match self.build_execution_body(&self.method, &body_content, &substitute) {
                     ExecutionBody::Multipart(_) => Some(FILE_UPLOAD_NOTE.to_string()),
                     exec_body => exec_body.as_text(),
                 }
@@ -66,21 +67,13 @@ impl RequestPanel {
         cx.notify();
     }
 
-    pub fn codegen_lang_name(&self) -> &'static str {
-        match self.codegen_language {
-            CodegenLanguage::Curl => "cURL",
-            CodegenLanguage::Python => "Python",
-            CodegenLanguage::JavaScript => "JavaScript",
-            CodegenLanguage::Go => "Go",
-            CodegenLanguage::Rust => "Rust",
-        }
-    }
-
+    /// Hide the codegen panel; no content is what keeps it closed.
     pub fn close_codegen_panel(&mut self, cx: &mut Context<Self>) {
         self.codegen_content = None;
         cx.notify();
     }
 
+    /// Copy the generated code as shown; nothing when the panel is closed.
     pub fn copy_generated_code(&self, cx: &mut Context<Self>) {
         if let Some(code) = &self.codegen_content {
             cx.write_to_clipboard(ClipboardItem::new_string(code.clone()));

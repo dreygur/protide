@@ -8,6 +8,8 @@ use std::io::ErrorKind;
 use std::io::{Read, Write};
 use std::path::Path;
 
+use tracing::debug;
+
 use super::seal::MAX_SEALED_LEN;
 
 /// Write `data` to a file that must not exist yet. Creating it exclusively
@@ -39,16 +41,29 @@ fn open_untrusted(path: &Path) -> std::io::Result<fs::File> {
     options.open(path)
 }
 
-/// The bytes of the regular file at `path`, or `None` for a link, device,
-/// FIFO or anything over `MAX_SEALED_LEN`.
-pub(super) fn read_regular(path: &Path) -> Option<Vec<u8>> {
-    let file = open_untrusted(path).ok()?;
-    let meta = file.metadata().ok()?;
+/// The bytes of the regular file at `path`, read at most one byte past
+/// `MAX_SEALED_LEN` so an oversized file is caught without loading it.
+fn read_capped(path: &Path) -> std::io::Result<Option<Vec<u8>>> {
+    let file = open_untrusted(path)?;
+    let meta = file.metadata()?;
     if !meta.is_file() || meta.len() > MAX_SEALED_LEN as u64 {
-        return None;
+        return Ok(None);
     }
     let mut data = Vec::new();
     let cap = MAX_SEALED_LEN as u64 + 1;
-    file.take(cap).read_to_end(&mut data).ok()?;
-    (data.len() <= MAX_SEALED_LEN).then_some(data)
+    file.take(cap).read_to_end(&mut data)?;
+    Ok((data.len() <= MAX_SEALED_LEN).then_some(data))
+}
+
+/// The bytes of the regular file at `path`, or `None` for a link, device,
+/// FIFO, anything over `MAX_SEALED_LEN`, or a file that cannot be read,
+/// which is logged: sync skips it and carries on with the rest.
+pub(super) fn read_regular(path: &Path) -> Option<Vec<u8>> {
+    match read_capped(path) {
+        Ok(data) => data,
+        Err(e) => {
+            debug!("[FileSync] Cannot read {}: {}", path.display(), e);
+            None
+        }
+    }
 }

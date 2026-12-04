@@ -19,15 +19,15 @@ help:
 	@echo "make audit           - cargo audit (skipped with a notice if cargo-audit is missing)"
 	@echo "make clean           - cargo clean"
 	@echo ""
-	@echo "Crate-by-crate (not --workspace): building the whole workspace in one cargo"
+	@echo "Crate by crate (not --workspace): building the whole workspace in one cargo"
 	@echo "invocation unifies feature flags across all members and can drag in an"
-	@echo "optional native-TLS backend that needs extra system packages beyond what's"
+	@echo "optional native TLS backend that needs extra system packages beyond what's"
 	@echo "installed by 'make deps'. Building/testing one crate at a time avoids that."
 
 # GPUI's actual Linux dependency list, taken from Zed upstream (the engine
-# Protide is built on - see CLAUDE.md's "GPUI Reference" section) at
-# script/linux, trimmed of Zed-specific bits (musl cross-compile toolchain,
-# webrtc/remote-dev extras) that Protide doesn't use.
+# Protide is built on, see CLAUDE.md's "GPUI Reference" section) at
+# script/linux, trimmed of the parts only Zed needs (musl cross compile
+# toolchain, webrtc and remote dev extras).
 # The package list is shared with CI's linux-deps action, so the two
 # cannot drift apart.
 LINUX_PACKAGES := .github/actions/linux-deps/packages.txt
@@ -37,7 +37,7 @@ deps:
 	xargs sudo apt-get install -y < $(LINUX_PACKAGES)
 
 # Optional: only needed for driving/screenshotting the live app under Wayland
-# (e.g. for a visual-glitch audit) - not required to build or run Protide.
+# (e.g. for a visual glitch audit); not required to build or run Protide.
 deps-visual-qa:
 	sudo apt-get update
 	sudo apt-get install -y grim ydotool
@@ -98,10 +98,10 @@ audit:
 	@if command -v cargo-audit >/dev/null 2>&1; then \
 		cargo audit; \
 	else \
-		echo "SKIP: cargo-audit not installed - run 'cargo install cargo-audit' to enable"; \
+		echo "SKIP: cargo-audit not installed; run 'cargo install cargo-audit' to enable"; \
 	fi
 
-# The one command to run before pushing. Ordered cheapest-first so it fails fast.
+# The one command to run before pushing. Cheapest step first, so it fails fast.
 verify: fmt-check clippy test audit
 
 hooks:

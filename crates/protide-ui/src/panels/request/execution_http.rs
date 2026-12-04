@@ -79,8 +79,7 @@ impl RequestPanel {
         let written_headers = self.enabled_headers(&|s: &str| s.to_string());
         let mut headers = self.wire_headers(&substitute);
 
-        let exec_body =
-            self.build_execution_body(is_graphql_mode, &method, &body_content, &substitute);
+        let exec_body = self.build_execution_body(&method, &body_content, &substitute);
         self.add_body_content_type(&mut headers, &exec_body);
 
         let exec_mode = if is_graphql_mode {
@@ -112,9 +111,7 @@ impl RequestPanel {
         // History is persisted to disk, so it records the request as written
         // ({{vars}} unresolved, no auth headers or query key) to keep secrets out.
         let written_body = self
-            .build_execution_body(is_graphql_mode, &method, &body_content, &|s: &str| {
-                s.to_string()
-            })
+            .build_execution_body(&method, &body_content, &|s: &str| s.to_string())
             .as_text();
         let history_id =
             cx.update_global::<super::super::history::RequestHistory, _>(|history, _| {
@@ -141,7 +138,7 @@ impl RequestPanel {
         // The URL as written: the sent one carries resolved secrets and the
         // API key query, which must not reach the log or the console.
         let log_url = self.url.clone();
-        log::info!("[{}] → {} {}", log_protocol, log_method, log_url);
+        tracing::info!("[{}] sent {} {}", log_protocol, log_method, log_url);
 
         let settings = self.run_settings(cx);
         let event_name = self
@@ -177,12 +174,12 @@ impl RequestPanel {
                     })?;
                     req.body = ExecutionBody::Binary(bytes);
                 }
-                protide_core::execution::execute(req, cancel)
+                protide_core::execution::execute(req, cancel).map_err(|e| e.to_string())
             },
             move |this, result, cx| match result {
                 Ok(data) => {
-                    log::info!(
-                        "[{}] ← {} {} in {}ms",
+                    tracing::info!(
+                        "[{}] received {} {} in {}ms",
                         log_protocol,
                         data.status,
                         data.status_text,
@@ -248,7 +245,7 @@ impl RequestPanel {
                     });
                 }
                 Err(e) => {
-                    log::error!("[{}] Request failed {}: {}", log_protocol, log_url, e);
+                    tracing::error!("[{}] Request failed {}: {}", log_protocol, log_url, e);
                     this.log_console(
                         error_entry(log_protocol, &log_method, &log_url, e.clone()),
                         cx,

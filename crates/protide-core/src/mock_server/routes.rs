@@ -141,9 +141,10 @@ pub struct MockRoute {
     pub response: MockResponse,
     /// Whether route is enabled
     pub enabled: bool,
-    /// Optional proxy target URL - when set, the request is forwarded here
-    /// instead of returning the static response.
-    /// E.g. "https://api.example.com" → request to /users becomes https://api.example.com/users
+    /// Optional proxy target URL. When set, the request is forwarded here
+    /// instead of returning the static response: with
+    /// `https://api.example.com`, a request to /users goes to
+    /// `https://api.example.com/users`.
     pub proxy_target: Option<String>,
 }
 
@@ -170,7 +171,7 @@ impl MockRoute {
         let path = path.into();
         let target = target_url.into();
         Self {
-            name: format!("{} {} → {}", method, path, target),
+            name: format!("{} {} to {}", method, path, target),
             method,
             path,
             response: MockResponse::default(),
@@ -206,9 +207,8 @@ impl MockRoute {
             return true;
         }
 
-        // Wildcard matching
         if pattern.contains('*') {
-            return self.wildcard_match(pattern, path);
+            return wildcard_match(pattern, path);
         }
 
         // Path with or without trailing slash
@@ -218,48 +218,29 @@ impl MockRoute {
             format!("{}/", pattern) == path
         }
     }
+}
 
-    /// Simple wildcard matching
-    fn wildcard_match(&self, pattern: &str, path: &str) -> bool {
-        let parts: Vec<&str> = pattern.split('*').collect();
-
-        if parts.len() == 1 {
-            return pattern == path;
+/// Whether `path` matches `pattern`, each `*` standing for any run of
+/// characters. The pieces between stars must appear in order; the first
+/// match of each is taken, which is enough since a star absorbs the rest.
+fn wildcard_match(pattern: &str, path: &str) -> bool {
+    let parts: Vec<&str> = pattern.split('*').collect();
+    let [first, middle @ .., last] = parts.as_slice() else {
+        return pattern == path;
+    };
+    let Some(rest) = path.strip_prefix(first) else {
+        return false;
+    };
+    let Some(mut remaining) = rest.strip_suffix(last) else {
+        return false;
+    };
+    for part in middle.iter().filter(|p| !p.is_empty()) {
+        match remaining.find(part) {
+            Some(idx) => remaining = &remaining[idx + part.len()..],
+            None => return false,
         }
-
-        let mut remaining = path;
-
-        // Check prefix (before first *)
-        if !parts[0].is_empty() {
-            if !remaining.starts_with(parts[0]) {
-                return false;
-            }
-            remaining = &remaining[parts[0].len()..];
-        }
-
-        // Check suffix (after last *)
-        let last = *parts.last().unwrap();
-        if !last.is_empty() {
-            if !remaining.ends_with(last) {
-                return false;
-            }
-            remaining = &remaining[..remaining.len() - last.len()];
-        }
-
-        // Check middle parts in order (greedy search)
-        for part in &parts[1..parts.len() - 1] {
-            if part.is_empty() {
-                continue;
-            }
-            if let Some(idx) = remaining.find(part) {
-                remaining = &remaining[idx + part.len()..];
-            } else {
-                return false;
-            }
-        }
-
-        true
     }
+    true
 }
 
 impl Default for MockRoute {

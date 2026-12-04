@@ -2,43 +2,30 @@ use crate::symbols::utf16_offset_to_byte_offset;
 use http_parser::{HttpMethod, set_variable};
 use tower_lsp::lsp_types::*;
 
-pub fn complete(content: &str, pos: Position) -> Vec<CompletionItem> {
-    let line = content
-        .lines()
-        .nth(pos.line as usize)
-        .unwrap_or("")
-        .to_string();
-    // `pos.character` is a UTF-16 code-unit offset, not a byte offset - using
-    // it directly to slice the UTF-8 `line` panics as soon as a multi-byte
-    // character precedes the cursor.
-    let before = &line[..utf16_offset_to_byte_offset(&line, pos.character as usize)];
-    let trimmed = before.trim_start();
-
-    if trimmed.starts_with("# @protocol") && trimmed.len() > "# @protocol".len() {
-        return protocol_value_completions();
-    }
-    if trimmed.starts_with("# @depends") && trimmed.len() > "# @depends".len() {
-        return depends_completions(content);
-    }
-    if trimmed.starts_with("# @") {
-        return annotation_completions();
-    }
-    if let Some(open) = before.rfind("{{")
-        && !before[open..].contains("}}")
-    {
-        return variable_completions(content);
-    }
-    if is_request_line(before) {
-        return method_completions();
-    }
-    if before.contains(':') {
-        return header_value_completions(before);
-    }
-    if !before.contains(' ') && !before.starts_with('#') {
-        return header_name_completions();
-    }
-    vec![]
-}
+const ANNOTATION_START: &str = "# @";
+const PROTOCOL_PREFIX: &str = "# @protocol";
+const DEPENDS_PREFIX: &str = "# @depends";
+const VAR_OPEN: &str = "{{";
+const VAR_CLOSE: &str = "}}";
+/// The header whose values `CONTENT_TYPES` completes, lowercased.
+const CONTENT_TYPE_KEY: &str = "content-type:";
+/// Values `@protocol` accepts, as the parser spells them.
+const PROTOCOLS: [&str; 6] = ["http", "graphql", "websocket", "grpc", "trpc", "socketio"];
+const CONTENT_TYPES: [&str; 4] = [
+    "application/json",
+    "application/x-www-form-urlencoded",
+    "multipart/form-data",
+    "text/plain",
+];
+/// Common headers and an example value shown beside each.
+const HEADER_NAMES: [(&str, &str); 6] = [
+    ("Content-Type", "application/json"),
+    ("Authorization", "Bearer <token>"),
+    ("Accept", "application/json"),
+    ("X-Request-ID", ""),
+    ("X-API-Key", ""),
+    ("Cache-Control", "no-cache"),
+];
 
 fn is_request_line(before: &str) -> bool {
     let upper = before.trim_start().to_uppercase();
@@ -51,7 +38,7 @@ fn is_request_line(before: &str) -> bool {
 fn annotation_completions() -> Vec<CompletionItem> {
     [
         ("@name", "Name this request for chaining"),
-        ("@description", "Human-readable description"),
+        ("@description", "Description for people reading the request"),
         (
             "@protocol",
             "Override protocol (http|graphql|websocket|grpc|trpc|socketio)",
@@ -93,7 +80,7 @@ fn annotation_completions() -> Vec<CompletionItem> {
 }
 
 fn protocol_value_completions() -> Vec<CompletionItem> {
-    ["http", "graphql", "websocket", "grpc", "trpc", "socketio"]
+    PROTOCOLS
         .iter()
         .map(|v| CompletionItem {
             label: v.to_string(),
@@ -119,28 +106,24 @@ fn depends_completions(content: &str) -> Vec<CompletionItem> {
 }
 
 fn variable_completions(content: &str) -> Vec<CompletionItem> {
+    // Names an `@set` defines, then names already used as `{{name}}`.
     let mut vars: Vec<String> = Vec::new();
-
-    // Collect @set declarations
     for (name, _) in content.lines().filter_map(set_variable) {
         if !vars.iter().any(|v| v == name) {
             vars.push(name.to_string());
         }
     }
-
-    // Collect {{varName}} usages throughout the file
     let mut search = content;
-    while let Some(open) = search.find("{{") {
-        search = &search[open + 2..];
-        if let Some(close) = search.find("}}") {
-            let name = search[..close].trim().to_string();
-            if !name.is_empty() && !vars.contains(&name) {
-                vars.push(name);
-            }
-            search = &search[close + 2..];
-        } else {
+    while let Some(open) = search.find(VAR_OPEN) {
+        search = &search[open + VAR_OPEN.len()..];
+        let Some(close) = search.find(VAR_CLOSE) else {
             break;
+        };
+        let name = search[..close].trim().to_string();
+        if !name.is_empty() && !vars.contains(&name) {
+            vars.push(name);
         }
+        search = &search[close + VAR_CLOSE.len()..];
     }
 
     vars.into_iter()
@@ -166,39 +149,62 @@ fn method_completions() -> Vec<CompletionItem> {
 }
 
 fn header_name_completions() -> Vec<CompletionItem> {
-    [
-        ("Content-Type", "application/json"),
-        ("Authorization", "Bearer <token>"),
-        ("Accept", "application/json"),
-        ("X-Request-ID", ""),
-        ("X-API-Key", ""),
-        ("Cache-Control", "no-cache"),
-    ]
-    .iter()
-    .map(|(name, value)| CompletionItem {
-        label: format!("{name}: {value}"),
-        kind: Some(CompletionItemKind::PROPERTY),
-        insert_text: Some(format!("{name}: ")),
-        ..Default::default()
-    })
-    .collect()
+    HEADER_NAMES
+        .iter()
+        .map(|(name, value)| CompletionItem {
+            label: format!("{name}: {value}"),
+            kind: Some(CompletionItemKind::PROPERTY),
+            insert_text: Some(format!("{name}: ")),
+            ..Default::default()
+        })
+        .collect()
 }
 
 fn header_value_completions(line: &str) -> Vec<CompletionItem> {
-    if line.to_lowercase().contains("content-type:") {
-        return [
-            "application/json",
-            "application/x-www-form-urlencoded",
-            "multipart/form-data",
-            "text/plain",
-        ]
+    if !line.to_lowercase().contains(CONTENT_TYPE_KEY) {
+        return vec![];
+    }
+    CONTENT_TYPES
         .iter()
         .map(|v| CompletionItem {
             label: v.to_string(),
             kind: Some(CompletionItemKind::VALUE),
             ..Default::default()
         })
-        .collect();
+        .collect()
+}
+
+/// Completions at `pos`: annotation keywords and values, variables, methods,
+/// header names and values, depending on what precedes the cursor.
+pub(crate) fn complete(content: &str, pos: Position) -> Vec<CompletionItem> {
+    let line = content.lines().nth(pos.line as usize).unwrap_or("");
+    // `pos.character` counts UTF-16 units, not bytes: slicing the UTF-8 line
+    // with it directly panics once a multibyte character precedes the cursor.
+    let before = &line[..utf16_offset_to_byte_offset(line, pos.character as usize)];
+    let trimmed = before.trim_start();
+
+    if trimmed.starts_with(PROTOCOL_PREFIX) && trimmed.len() > PROTOCOL_PREFIX.len() {
+        return protocol_value_completions();
+    }
+    if trimmed.starts_with(DEPENDS_PREFIX) && trimmed.len() > DEPENDS_PREFIX.len() {
+        return depends_completions(content);
+    }
+    if trimmed.starts_with(ANNOTATION_START) {
+        return annotation_completions();
+    }
+    if let Some(open) = before.rfind(VAR_OPEN)
+        && !before[open..].contains(VAR_CLOSE)
+    {
+        return variable_completions(content);
+    }
+    if is_request_line(before) {
+        return method_completions();
+    }
+    if before.contains(':') {
+        return header_value_completions(before);
+    }
+    if !before.contains(' ') && !before.starts_with('#') {
+        return header_name_completions();
     }
     vec![]
 }
@@ -293,7 +299,7 @@ GET https://example.com/b?y={{
         let labels = labels(&items);
         assert!(labels.contains(&"{{token}}"), "got {labels:?}");
         assert!(labels.contains(&"{{other}}"), "got {labels:?}");
-        // The inserted text must be the bare name - the `{{` is already typed.
+        // The inserted text is the bare name: the `{{` is already typed.
         let token = items.iter().find(|i| i.label == "{{token}}").unwrap();
         assert_eq!(token.insert_text.as_deref(), Some("token"));
     }
@@ -326,7 +332,7 @@ GET https://example.com/b?y={{
     fn a_bare_word_offers_common_header_names() {
         let items = complete("Cont\n", pos(0, 4));
         assert!(items.iter().any(|i| i.label.starts_with("Content-Type")));
-        // Accepting the item must not re-type the value example.
+        // Accepting the item must not type the example value again.
         let ct = items
             .iter()
             .find(|i| i.label.starts_with("Content-Type"))
@@ -336,7 +342,7 @@ GET https://example.com/b?y={{
 
     #[test]
     fn a_position_past_the_end_of_the_line_does_not_panic() {
-        // Every branch must tolerate an out-of-range character offset.
+        // Every branch must tolerate a character offset beyond the line.
         for line in [
             "# @",
             "# @protocol http",
@@ -357,7 +363,7 @@ GET https://example.com/b?y={{
     #[test]
     fn a_multibyte_line_does_not_panic_at_any_offset() {
         // `pos.character` is a UTF-16 offset; slicing the UTF-8 line with it
-        // directly would land mid-character and panic.
+        // directly would land inside a character and panic.
         let line = "GET https://例え.com/日本語?x={{id}}";
         let content = format!("{line}\n");
         let units = line.chars().map(char::len_utf16).sum::<usize>();

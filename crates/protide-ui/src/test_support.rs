@@ -1,4 +1,4 @@
-//! Test-only helpers shared across `protide-ui` panel tests.
+//! Helpers for tests only, shared across `protide-ui` panel tests.
 
 use gpui::{
     Bounds, KeyBinding, Modifiers, MouseButton, Pixels, Point, TestAppContext, VisualTestContext,
@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 
 /// Install the globals every rendered panel reads from.
 ///
-/// `gpui_component::Theme` and `crate::theme` are process-globals on the
+/// `gpui_component::Theme` and `crate::theme` are globals of the process on the
 /// `TestAppContext`, so each `#[gpui::test]` must seed them before building a
 /// window or `render()` panics on a missing global.
 pub fn init_theme(cx: &mut TestAppContext) {
@@ -96,10 +96,10 @@ pub fn copy_selectable(
     (keyed, menu)
 }
 
-/// A uniquely-named scratch directory that deletes itself on drop.
+/// A scratch directory with a unique name that deletes itself on drop.
 ///
 /// The name is derived from the pid, a monotonic counter and the wall clock so
-/// concurrently-running tests (and concurrent `cargo test` invocations) never
+/// tests running at the same time (and concurrent `cargo test` invocations) never
 /// collide on a fixed path.
 pub struct TempDir(PathBuf);
 

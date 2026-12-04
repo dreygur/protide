@@ -26,10 +26,16 @@ impl RequestPanel {
         );
     }
 
-    pub fn load_grpc_proto_from_path(&mut self, path: std::path::PathBuf, cx: &mut Context<Self>) {
+    /// Read and compile the proto at `path`, filling the service and method
+    /// pickers; a failure is logged to the console.
+    pub(super) fn load_grpc_proto_from_path(
+        &mut self,
+        path: std::path::PathBuf,
+        cx: &mut Context<Self>,
+    ) {
         match std::fs::read_to_string(&path) {
             Ok(content) => {
-                log::info!("Proto loaded: {}", path.display());
+                tracing::info!("Proto loaded: {}", path.display());
                 self.grpc_proto_path = Some(path);
                 self.grpc_proto_content = content.clone();
                 if let Err(e) = self.parse_proto_services(&content) {
@@ -38,7 +44,7 @@ impl RequestPanel {
                         .as_ref()
                         .map(|p| p.display().to_string())
                         .unwrap_or_default();
-                    log::warn!("Proto did not compile, read as text: {target}: {e}");
+                    tracing::warn!("Proto did not compile, read as text: {target}: {e}");
                     let message =
                         format!("{e}; services were read from the text, every method as unary");
                     self.log_console(
@@ -49,7 +55,7 @@ impl RequestPanel {
                 cx.notify();
             }
             Err(e) => {
-                log::error!("Failed to read proto file: {}", e);
+                tracing::error!("Failed to read proto file: {}", e);
             }
         }
     }
@@ -64,7 +70,9 @@ impl RequestPanel {
         self.grpc_method = None;
 
         let parsed = match &self.grpc_proto_path {
-            Some(path) => protide_core::protocols::grpc::parse_proto_file(path),
+            Some(path) => {
+                protide_core::protocols::grpc::parse_proto_file(path).map_err(|e| e.to_string())
+            }
             None => Err("no proto file".to_string()),
         };
         if let Ok(pool) = &parsed {

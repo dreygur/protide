@@ -73,7 +73,7 @@ export default function MockServerMockup() {
             style={{ background: "var(--color-accent)" }}
           />
           <span className="text-[var(--color-text-muted)]">
-            Record mode active - proxying to https://api.example.com
+            Record mode active, proxying to https://api.example.com
           </span>
         </div>
       </div>

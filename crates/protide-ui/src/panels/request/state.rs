@@ -1,8 +1,16 @@
 use super::*;
 use gpui::{Context, Window};
 
+/// Where a switch to each live or RPC protocol points an empty URL: a public
+/// echo server, or the port each stack's examples listen on.
+const DEFAULT_WS_URL: &str = "wss://echo.websocket.org";
+const DEFAULT_GRPC_URL: &str = "grpc://localhost:50051";
+const DEFAULT_TRPC_URL: &str = "http://localhost:3000/trpc";
+const DEFAULT_SIO_URL: &str = "http://localhost:3000";
+
 impl RequestPanel {
-    /// Set the explorer panel reference for environment variable substitution
+    /// Connect the explorer, whose active environment fills `{{variables}}`
+    /// and whose tree shows this request's dirty marker.
     pub fn set_explorer_panel(
         &mut self,
         explorer_panel: Entity<ExplorerPanel>,
@@ -25,6 +33,8 @@ impl RequestPanel {
             .map(|f| (f, self.current_request_index))
     }
 
+    /// Whether the response panel has a place: live connections keep their
+    /// own message log instead.
     pub fn shows_response_panel(&self) -> bool {
         !matches!(
             self.request_mode,
@@ -32,12 +42,13 @@ impl RequestPanel {
         )
     }
 
-    /// Get the current request mode label for status bar display
+    /// The protocol's name for the status bar.
     pub fn mode_label(&self) -> &'static str {
         self.request_mode.label()
     }
 
-    /// Set request mode (HTTP, GraphQL, or WebSocket)
+    /// Switch protocol. Reselecting the current one keeps the open tab; a
+    /// switch opens the first tab and fills an empty URL with a default.
     pub(super) fn set_request_mode(&mut self, mode: RequestMode, cx: &mut Context<Self>) {
         if self.request_mode == mode {
             return;
@@ -52,10 +63,10 @@ impl RequestPanel {
         // The default is only a starting point: a URL the user typed is
         // never replaced.
         let default_url = match mode {
-            RequestMode::WebSocket => "wss://echo.websocket.org",
-            RequestMode::Grpc => "grpc://localhost:50051",
-            RequestMode::Trpc => "http://localhost:3000/trpc",
-            RequestMode::SocketIo => "http://localhost:3000",
+            RequestMode::WebSocket => DEFAULT_WS_URL,
+            RequestMode::Grpc => DEFAULT_GRPC_URL,
+            RequestMode::Trpc => DEFAULT_TRPC_URL,
+            RequestMode::SocketIo => DEFAULT_SIO_URL,
             RequestMode::Http | RequestMode::GraphQL => "",
         };
         if self.url.is_empty() {

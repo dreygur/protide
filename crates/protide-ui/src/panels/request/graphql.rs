@@ -72,7 +72,7 @@ impl RequestPanel {
 
         self.graphql_schema = GraphqlSchemaState::Loading;
         self.spawn_request(
-            move |cancel| protide_core::execution::execute(req, cancel),
+            move |cancel| protide_core::execution::execute(req, cancel).map_err(|e| e.to_string()),
             |panel, result, cx| {
                 panel.graphql_schema = introspection_result(result);
                 cx.notify();

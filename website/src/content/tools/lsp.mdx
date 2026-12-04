@@ -25,10 +25,10 @@ The binary is `protide-lsp` and communicates over stdio.
 | Completion | Methods, header names, annotations, and variables |
 | Diagnostics | Parse errors, unknown `@protocol` values, malformed requests |
 | Semantic tokens | Precise highlighting for methods, URLs, headers, annotations, scripts |
-| Document symbols | Each `###` request as a symbol for outline and quick-jump |
+| Document symbols | Each `###` request as a symbol for outline and quick jump |
 | Workspace symbols | Search requests across the whole workspace |
 | Go to definition | Jump from a `{{variable}}` or `@depends` to where it comes from |
-| Rename | Rename a request or variable with prepare-rename support |
+| Rename | Rename a request or variable with prepare rename support |
 | Code actions | Quick fixes and refactors on the request under the cursor |
 | Formatting | Normalise a whole `.http` document |
 | Inlay hints | Inline detail where the syntax leaves it implicit |
@@ -52,11 +52,11 @@ npm install
 npm run compile
 ```
 
-Then load the folder with **Developer: Install Extension from Location…**, or press <kbd>F5</kbd> to
+Then load the folder with **Developer: Install Extension from Location...**, or press <kbd>F5</kbd> to
 run it in an Extension Development Host.
 
 <Callout type="info">
-Neither extension is published to a marketplace yet — both install from the repository. Packaging
+Neither extension is published to a marketplace yet; both install from the repository. Packaging
 them is [tracked as future work](https://github.com/dreygur/protide/issues).
 </Callout>
 
@@ -80,5 +80,5 @@ require("lspconfig").protide_lsp.setup({})
 
 ## Any other client
 
-Anything that can start a stdio language server works — point it at the `protide-lsp` binary and
+Anything that can start a stdio language server works. Point it at the `protide-lsp` binary and
 associate it with the `http` filetype.

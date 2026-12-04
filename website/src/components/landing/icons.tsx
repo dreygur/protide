@@ -1,4 +1,4 @@
-/** Lucide-derived icons. One <Svg> base, one path set per icon. */
+/** Icons derived from Lucide. One <Svg> base, one path set per icon. */
 type SvgProps = {
   size?: number;
   className?: string;

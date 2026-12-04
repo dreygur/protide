@@ -3,7 +3,7 @@ use crate::components::selection::{
     Scroller, SelectionHost, TextSelection, selectable, selection_root,
 };
 use crate::components::ui_kit::{AlertButtons, alert_shell, open_alert};
-use crate::panels::RequestPanel;
+use crate::panels::{RequestPanel, TrustChoice};
 use crate::theme;
 use gpui::{
     App, Context, Entity, IntoElement, ParentElement, Render, ScrollHandle, SharedString, Styled,
@@ -107,8 +107,8 @@ impl MainWindow {
         };
         let view = cx.new(|cx| ScriptView::new(scripts.join("\n\n"), cx));
         let panel = self.request_panel.downgrade();
-        let run = RequestPanel::trust_answer(panel.clone(), true);
-        let drop = RequestPanel::trust_answer(panel, false);
+        let run = RequestPanel::trust_answer(panel.clone(), TrustChoice::Run);
+        let drop = RequestPanel::trust_answer(panel, TrustChoice::Drop);
         open_trust_alert(window, cx, view, move |w, cx| _ = run(w, cx), drop);
     }
 }

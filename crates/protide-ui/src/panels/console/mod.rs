@@ -1,4 +1,4 @@
-//! Unified request/response console - tiered logging with Info, Debug, and Error levels.
+//! Unified request/response console: tiered logging with Info, Debug, and Error levels.
 
 mod entry;
 pub use entry::*;
@@ -169,7 +169,10 @@ mod tests {
         panel.update(cx, |p, cx| {
             for e in entries(MAX_ENTRIES * 2) {
                 p.log(e, cx);
-                assert!(p.entry_count() <= MAX_ENTRIES, "cap exceeded mid-run");
+                assert!(
+                    p.entry_count() <= MAX_ENTRIES,
+                    "cap exceeded during the run"
+                );
             }
         });
         panel.read_with(cx, |p, _| {

@@ -1,25 +1,36 @@
+//! Socket.IO sessions: the public types the UI holds, and the executor
+//! that opens a session on its own thread.
+
 use std::sync::mpsc;
 
 use super::sio_session::run_connection;
+use super::ws::emit;
 
-// ── Public types ──────────────────────────────────────────────────────────────
-
+/// Which way a Socket.IO event went.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SioDirection {
+    /// From this app to the server.
     Sent,
+    /// From the server to this app.
     Received,
 }
 
 /// A single Socket.IO event stored in the ring buffer.
 #[derive(Debug, Clone)]
 pub struct SioEvent {
+    /// Which way the event went.
     pub direction: SioDirection,
+    /// The namespace it belongs to, such as `/` or `/admin`.
     pub namespace: String,
+    /// The event name, the first element of the event array.
     pub event_name: String,
+    /// The arguments as JSON.
     pub payload: String,
+    /// The ack id the event asked for, or answers.
     pub ack_id: Option<u32>,
     /// True if this entry is an ACK response rather than a regular event.
     pub is_ack: bool,
+    /// When the event was sent or read.
     pub timestamp: chrono::DateTime<chrono::Local>,
 }
 
@@ -38,20 +49,21 @@ impl SioEvent {
 #[derive(Debug)]
 pub enum SioUiEvent {
     /// The server acked a CONNECT, for the first namespace or a later one.
-    Connected {
-        namespace: String,
-    },
+    Connected { namespace: String },
     /// One namespace left while the socket stays open.
-    NamespaceDisconnected {
-        namespace: String,
-    },
+    NamespaceDisconnected { namespace: String },
+    /// An event or ack, sent or received, for the log.
     Event(SioEvent),
+    /// The socket closed normally; always the last event.
     Disconnected,
+    /// The session failed, or never opened; always the last event.
     Error(String),
 }
 
 /// Commands sent from the UI into the running session.
 pub enum SioCommand {
+    /// Emit `event_name` with `payload` (JSON arguments) on `namespace`,
+    /// asking for an ack when `ack_id` is set.
     Emit {
         namespace: String,
         event_name: String,
@@ -62,6 +74,7 @@ pub enum SioCommand {
     ConnectNamespace(String),
     /// DISCONNECT one namespace. The connection's own namespace closes the socket.
     DisconnectNamespace(String),
+    /// Close the socket and end the session.
     Disconnect,
 }
 
@@ -80,13 +93,17 @@ impl SioCommand {
 
 /// Thin session handle returned by `TungsteniteSocketIoExecutor::connect`.
 pub struct SioHandle {
+    /// Commands into the session; dropping it ends the session.
     pub cmd_tx: mpsc::Sender<SioCommand>,
+    /// Events out of the session, ending with `Disconnected` or `Error`.
     pub event_rx: mpsc::Receiver<SioUiEvent>,
 }
 
 /// Parameters for opening a Socket.IO connection.
 pub struct SioConnectionParams {
+    /// Server URL; `http`, `https`, `ws` and `wss` all work.
     pub url: String,
+    /// The namespace connected first, which owns the socket.
     pub namespace: String,
     /// Sent on the WebSocket upgrade request.
     pub headers: Vec<(String, String)>,
@@ -108,7 +125,7 @@ impl TungsteniteSocketIoExecutor {
             move || run_connection(params, cmd_rx, event_tx),
             move |e| {
                 let msg = format!("Failed to start Socket.IO runtime: {e}");
-                let _ = fail_tx.send(SioUiEvent::Error(msg));
+                emit(&fail_tx, SioUiEvent::Error(msg));
             },
         );
         SioHandle { cmd_tx, event_rx }

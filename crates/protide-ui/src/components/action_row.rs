@@ -1,9 +1,10 @@
-/// ActionRow: a reusable row with hover-revealed ghost action buttons.
-///
-/// Hover visibility is implemented with GPUI's `.group()` / `.group_hover()`
-/// mechanism - action icons use no `on_scroll_wheel` or `on_mouse_move`
-/// handlers, so they never intercept scroll events.  Only `on_click` on the
-/// action buttons calls `cx.stop_propagation()` to block the row click.
+//! ActionRow: a reusable row whose ghost action buttons show on hover.
+//!
+//! Hover visibility is implemented with GPUI's `.group()` / `.group_hover()`
+//! mechanism: action icons use no `on_scroll_wheel` or `on_mouse_move`
+//! handlers, so they never intercept scroll events.  Only `on_click` on the
+//! action buttons calls `cx.stop_propagation()` to block the row click.
+
 use gpui::{
     AnyElement, App, ClickEvent, ElementId, Hsla, IntoElement, MouseButton, MouseDownEvent,
     ParentElement, Pixels, SharedString, Window, div, prelude::*, px,
@@ -14,6 +15,8 @@ use crate::theme;
 /// Boxed GPUI event handler, generic over the event type it receives.
 type Handler<E> = Box<dyn Fn(&E, &mut Window, &mut App) + 'static>;
 
+/// A list row (explorer, history, environments) whose actions appear on
+/// hover without ever taking a scroll event from the list.
 pub struct ActionRow {
     id: ElementId,
     group: SharedString,
@@ -31,9 +34,9 @@ pub struct ActionRow {
 }
 
 impl ActionRow {
-    /// Create a new ActionRow.
+    /// A row with the theme's selection and hover colours.
     ///
-    /// `group` must be unique per row - use the item index or a stable key.
+    /// `group` must be unique per row: use the item index or a stable key.
     pub fn new(
         id: impl Into<ElementId>,
         group: impl Into<SharedString>,
@@ -105,7 +108,7 @@ impl IntoElement for ActionRow {
         div()
             .id(self.id)
             .group(group.clone())
-            // relative so absolute-positioned guide lines resolve against this row
+            // relative so absolutely positioned guide lines resolve against this row
             .relative()
             .w_full()
             .h(self.height)
@@ -123,9 +126,9 @@ impl IntoElement for ActionRow {
                 el.on_mouse_down(MouseButton::Right, h)
             })
             .children(self.content)
-            // Action container: always in layout (preserves right-edge spacing),
+            // Action container: always in layout (keeps the spacing at the right edge),
             // invisible normally, visible when the row group is hovered.
-            // No scroll/wheel handlers - zero interference with parent scrollers.
+            // No scroll or wheel handlers, so nothing interferes with parent scrollers.
             .when(has_actions, |el| {
                 el.child(
                     div()

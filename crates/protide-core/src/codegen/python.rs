@@ -2,14 +2,32 @@
 
 use super::{CodegenRequest, escape_literal, is_json};
 
+/// A JSON value as a Python literal, so the generated `json=` argument is a
+/// dict the user can edit rather than an opaque string.
+fn json_to_python(value: &serde_json::Value) -> String {
+    match value {
+        serde_json::Value::Null => "None".to_string(),
+        serde_json::Value::Bool(b) => if *b { "True" } else { "False" }.to_string(),
+        serde_json::Value::Number(n) => n.to_string(),
+        serde_json::Value::String(s) => format!("\"{}\"", escape_literal(s, '"')),
+        serde_json::Value::Array(arr) => {
+            let items: Vec<String> = arr.iter().map(json_to_python).collect();
+            format!("[{}]", items.join(", "))
+        }
+        serde_json::Value::Object(obj) => {
+            let items: Vec<String> = obj
+                .iter()
+                .map(|(k, v)| format!("\"{}\": {}", escape_literal(k, '"'), json_to_python(v)))
+                .collect();
+            format!("{{{}}}", items.join(", "))
+        }
+    }
+}
+
 /// Generate Python code using the requests library
-pub fn generate_python(request: &CodegenRequest) -> String {
+pub(super) fn generate_python(request: &CodegenRequest) -> String {
     let mut lines = vec!["import requests".to_string(), String::new()];
-
-    // URL
     lines.push(format!("url = \"{}\"", escape_literal(&request.url, '"')));
-
-    // Headers
     if !request.headers.is_empty() {
         lines.push("headers = {".to_string());
         for (key, value) in &request.headers {
@@ -38,12 +56,10 @@ pub fn generate_python(request: &CodegenRequest) -> String {
 
     lines.push(String::new());
 
-    // Request call
-    // Use the generic `requests.request()` form and pass the method as a
-    // quoted/escaped string argument rather than splicing it as a bareword
-    // method name (e.g. `requests.get(...)`). The method can be arbitrary
-    // free text (HttpMethod::Custom), so treating it as an identifier would
-    // allow Python code injection.
+    // The generic `requests.request()` takes the method as a quoted, escaped
+    // string rather than a bareword name like `requests.get(...)`. The method
+    // can be any free text (HttpMethod::Custom), so using it as an
+    // identifier would allow Python code injection.
     let mut call = format!(
         "response = requests.request(\"{}\", url",
         escape_literal(&request.method, '"')
@@ -62,32 +78,11 @@ pub fn generate_python(request: &CodegenRequest) -> String {
     call.push(')');
     lines.push(call);
 
-    // Print response
     lines.push(String::new());
     lines.push("print(response.status_code)".to_string());
     lines.push("print(response.text)".to_string());
 
     lines.join("\n")
-}
-
-fn json_to_python(value: &serde_json::Value) -> String {
-    match value {
-        serde_json::Value::Null => "None".to_string(),
-        serde_json::Value::Bool(b) => if *b { "True" } else { "False" }.to_string(),
-        serde_json::Value::Number(n) => n.to_string(),
-        serde_json::Value::String(s) => format!("\"{}\"", escape_literal(s, '"')),
-        serde_json::Value::Array(arr) => {
-            let items: Vec<String> = arr.iter().map(json_to_python).collect();
-            format!("[{}]", items.join(", "))
-        }
-        serde_json::Value::Object(obj) => {
-            let items: Vec<String> = obj
-                .iter()
-                .map(|(k, v)| format!("\"{}\": {}", escape_literal(k, '"'), json_to_python(v)))
-                .collect();
-            format!("{{{}}}", items.join(", "))
-        }
-    }
 }
 
 #[cfg(test)]
@@ -137,7 +132,7 @@ mod tests {
     fn test_method_injection_uses_generic_request_call() {
         // HttpMethod::Custom allows arbitrary free text. Splicing it as a
         // bareword `requests.<method>(...)` call name would allow arbitrary
-        // attribute/code injection, so it must be passed as a quoted string
+        // attribute or code injection, so it must be passed as a quoted string
         // argument to `requests.request()` instead.
         let request = CodegenRequest::new(
             "GET\"); import os; os.system(\"rm -rf ~", // attempted breakout
@@ -186,7 +181,7 @@ mod tests {
 
     #[test]
     fn test_body_injection_is_escaped() {
-        // A non-JSON body is emitted as a Python string literal.
+        // A body that is not JSON is emitted as a Python string literal.
         let request = CodegenRequest::new("POST", "https://example.com")
             .with_body(Some("\"; import os; os.system(\"id\"); x = \"".to_string()));
         let code = generate_python(&request);

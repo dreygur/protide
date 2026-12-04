@@ -64,7 +64,7 @@ pub struct PresenceManager {
     pub pairing_code: SharedString,
     /// Connection state for the join flow
     pub connection_status: ConnectionStatus,
-    /// Flips every tick while Handshaking - drives pulsing border
+    /// Flips every tick while Handshaking, which pulses the border
     pub handshake_tick: bool,
 }
 
@@ -126,7 +126,7 @@ impl PresenceManager {
         self.peers.len()
     }
 
-    /// Flip the pulse tick - call once per second while Handshaking
+    /// Flip the pulse tick; call once per second while Handshaking
     pub fn tick_handshake(&mut self) {
         if self.connection_status == ConnectionStatus::Handshaking {
             self.handshake_tick = !self.handshake_tick;

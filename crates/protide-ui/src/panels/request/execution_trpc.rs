@@ -2,6 +2,7 @@ use super::super::request_types::PendingEditor;
 use super::*;
 use gpui::Context;
 use protide_core::execution::status_text;
+use protide_core::protocols::trpc::TrpcError;
 use std::time::Duration;
 
 /// Status shown when the call itself failed, so no server status exists.
@@ -20,7 +21,7 @@ impl RequestPanel {
                 (status, status_text(status).to_string(), body, elapsed)
             }
             Err(e) => {
-                log::error!("tRPC error: {}", e);
+                tracing::error!("tRPC error: {}", e);
                 let body = serde_json::to_string_pretty(&serde_json::json!({ "error": e }))
                     .unwrap_or_else(|_| e.clone());
                 self.trpc_pg_error = Some(e);
@@ -78,7 +79,7 @@ impl RequestPanel {
         let headers = self.wire_headers(&substitute);
 
         // As written: the sent URL carries resolved secrets.
-        log::info!("tRPC {} {}", self.url, self.trpc_procedure);
+        tracing::info!("tRPC {} {}", self.url, self.trpc_procedure);
 
         self.spawn_request(
             move |cancel| {
@@ -86,6 +87,7 @@ impl RequestPanel {
                     cancel,
                     protide_core::protocols::trpc::execute_trpc(&url, &procedure, &params, headers),
                 )
+                .map_err(|e: TrpcError| e.to_string())
             },
             Self::apply_trpc_result,
             cx,

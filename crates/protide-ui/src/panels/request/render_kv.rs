@@ -1,4 +1,4 @@
-//! Key-value table pieces shared by Params, Headers, gRPC metadata and the
+//! Key and value table pieces shared by Params, Headers, gRPC metadata and the
 //! form body, built on the kit's table pieces.
 
 use gpui::{Axis, Context, ParentElement, SharedString, Stateful, Styled, div, prelude::*, px};

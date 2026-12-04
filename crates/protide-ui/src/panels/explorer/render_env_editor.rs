@@ -4,7 +4,8 @@ use crate::components::ui_kit::{
 };
 use crate::theme::sizes;
 use gpui::{
-    Context, IntoElement, MouseButton, MouseDownEvent, ParentElement, SharedString, Styled, div, px,
+    Context, IntoElement, MouseButton, MouseDownEvent, ParentElement, SharedString, Styled, Window,
+    div, px,
 };
 
 /// Side of the editor's delete environment button.
@@ -15,18 +16,15 @@ const GRIP_INSET: f32 = 16.0;
 impl ExplorerPanel {
     /// The active environment's variables: KEY/VALUE header with the delete
     /// environment button, one row per variable, and "Add variable".
-    pub(super) fn render_env_editor(&mut self, cx: &mut Context<Self>) -> impl IntoElement {
-        let edit_selection = self.edit_selection.clone();
-        let vars: Vec<(usize, String, String)> = self
+    pub(super) fn render_env_editor(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
+        let vars: Vec<(usize, String)> = self
             .env_state
             .active()
-            .map(|e| {
-                e.variables
-                    .iter()
-                    .enumerate()
-                    .map(|(i, (k, v))| (i, k.clone(), v.clone()))
-                    .collect()
-            })
+            .map(|e| e.variables.keys().cloned().enumerate().collect())
             .unwrap_or_default();
         let dragging = self.env_row_drag.map(|(i, _)| i);
         let can_delete = self.env_state.environments.len() > 1;
@@ -62,17 +60,8 @@ impl ExplorerPanel {
                         )
                     }),
             )
-            .children(vars.into_iter().map(|(i, key, value)| {
-                let is_editing_key = self.active_edit == Some(EnvEditTarget::VarKey(i));
-                let is_editing_value = self.active_edit == Some(EnvEditTarget::VarValue(i));
+            .children(vars.into_iter().map(|(i, key)| {
                 let drop_here = dragging.is_some() && self.env_row_drag_over == Some(i);
-                let selection = |editing: bool| {
-                    if editing {
-                        edit_selection.clone()
-                    } else {
-                        0..0
-                    }
-                };
 
                 div()
                     .h(px(sizes::INPUT_MD))
@@ -98,21 +87,15 @@ impl ExplorerPanel {
                     .child(self.render_text_input(
                         format!("var-key-{}", i),
                         EnvEditTarget::VarKey(i),
-                        &key,
-                        "Key",
-                        is_editing_key,
-                        selection(is_editing_key),
                         Some(self.env_col_key_w),
+                        window,
                         cx,
                     ))
                     .child(self.render_text_input(
                         format!("var-value-{}", i),
                         EnvEditTarget::VarValue(i),
-                        &value,
-                        "Value",
-                        is_editing_value,
-                        selection(is_editing_value),
                         None,
+                        window,
                         cx,
                     ))
                     .child(

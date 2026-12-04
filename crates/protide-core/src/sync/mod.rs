@@ -13,34 +13,41 @@
 //! transports. Conflicts settle by wall clock timestamp, ties by node id
 //! and then payload, so every replica converges on the same state.
 
-pub mod crdt;
-pub mod file_sync;
-pub mod live_probe;
-pub mod p2p;
-pub mod pake;
-pub mod types;
-
+mod crdt;
 mod engine;
+mod error;
+mod file_sync;
 mod folder_io;
 mod guess_window;
 mod handshake;
+mod handshake_initiator;
+mod live_probe;
 mod mdns_peers;
+mod p2p;
+mod p2p_events;
+mod p2p_run;
 mod p2p_seal;
 mod p2p_swarm;
 mod p2p_topic;
+mod pairing_code;
+mod pake;
 mod seal;
+mod types;
 mod workspace_file;
 
 use std::sync::mpsc::{self, Receiver, Sender};
 
 #[cfg(feature = "p2p-sync")]
-use log::{debug, info};
+use tracing::{debug, info};
 
 pub use crdt::{CrdtStore, MergeResult};
+pub use error::SyncError;
 pub use types::*;
 
 use crate::sync::file_sync::FileSync;
 
+/// The event the UI gets for an accepted entry: a workspace file unpacked
+/// to its path and content, anything else as the entry itself.
 fn push_entry_event(entry: types::CrdtEntry, events: &mut Vec<SyncEvent>) {
     if entry.data_type == DataType::WorkspaceFile {
         if let Ok(v) = serde_json::from_str::<serde_json::Value>(&entry.data) {
@@ -56,16 +63,16 @@ fn push_entry_event(entry: types::CrdtEntry, events: &mut Vec<SyncEvent>) {
     }
 }
 
-/// The master sync engine - coordinates all backends and exposes a unified
-/// event stream for the UI to consume.
+/// The sync engine: runs every configured backend and merges what they
+/// bring into one event stream for the UI.
 pub struct SyncEngine {
     /// Our node identity
     node_id: NodeId,
     /// Configuration
     config: SyncConfig,
-    /// CRDT state store
+    /// Every entry this node knows, merged from all peers
     pub store: CrdtStore,
-    /// File-based sync backend (BYOB)
+    /// Folder sync backend (BYOB)
     file_sync: Option<FileSync>,
     /// P2P sync backend
     #[cfg(feature = "p2p-sync")]
@@ -152,79 +159,67 @@ impl SyncEngine {
             }
         }
         for event in events {
-            // The receiver lives in `self`, so this send cannot fail.
-            let _ = self.event_tx.send(event);
+            self.send(event);
         }
     }
 
-    /// Initialize all configured backends. Call this after creating the engine.
-    pub fn init(&mut self) -> Result<(), String> {
-        let node_id = self.node_id.clone();
-        let event_tx = self.event_tx.clone();
+    /// Tell the UI `backend` is running.
+    fn report_ready(&self, backend: SyncBackend) {
+        let ready = true;
+        self.send(SyncEvent::BackendStatus { backend, ready });
+    }
 
-        // Initialize file sync (BYOB)
-        if let Some(ref sync_folder) = self.config.sync_folder {
-            match FileSync::open(sync_folder) {
-                Ok(fs) => {
-                    let entries = fs.read_all_entries(self.config.group_secret.as_ref());
-                    self.file_sync = Some(fs);
-                    self.load_folder_entries(entries);
-                    let _ = event_tx.send(SyncEvent::BackendStatus {
-                        backend: SyncBackend::FileSystem,
-                        ready: true,
-                    });
-                }
-                Err(e) => {
-                    let _ = event_tx.send(SyncEvent::SyncError(format!(
-                        "File sync init failed: {}",
-                        e
-                    )));
-                }
+    /// Report whether `backend` started: ready, or the error it failed on.
+    fn report_start<T>(&self, backend: SyncBackend, started: Result<T, SyncError>) -> Option<T> {
+        match started {
+            Ok(running) => {
+                self.report_ready(backend);
+                Some(running)
+            }
+            Err(e) => {
+                self.report_error(e);
+                None
             }
         }
+    }
 
-        // Initialize Live Probe
+    /// Open the sync folder and merge what it holds. Its entries reach the
+    /// UI before the folder is reported ready.
+    fn start_file_sync(&mut self, sync_folder: &std::path::Path) {
+        match FileSync::open(sync_folder) {
+            Ok(fs) => {
+                let entries = fs.read_all_entries(self.config.group_secret.as_ref());
+                self.file_sync = Some(fs);
+                self.load_folder_entries(entries);
+                self.report_ready(SyncBackend::FileSystem);
+            }
+            Err(e) => self.report_error(e),
+        }
+    }
+
+    /// Start every configured backend. Call this once after `new`. Each
+    /// backend reports through the event stream whether it started, so
+    /// one that fails leaves the others running.
+    pub fn init(&mut self) {
+        if let Some(sync_folder) = self.config.sync_folder.clone() {
+            self.start_file_sync(&sync_folder);
+        }
+
         if self.config.live_probe_enabled {
-            match live_probe::LiveProbe::start(
-                node_id.clone(),
+            let started = live_probe::LiveProbe::start(
+                self.node_id.clone(),
                 self.config.node_name.clone(),
                 self.config.live_probe_port,
-            ) {
-                Ok(lp) => {
-                    self.live_probe = Some(lp);
-                    let _ = event_tx.send(SyncEvent::BackendStatus {
-                        backend: SyncBackend::LiveProbe,
-                        ready: true,
-                    });
-                }
-                Err(e) => {
-                    let _ = event_tx.send(SyncEvent::SyncError(format!(
-                        "Live probe init failed: {}",
-                        e
-                    )));
-                }
-            }
+            );
+            self.live_probe = self.report_start(SyncBackend::LiveProbe, started);
         }
 
-        // Initialize P2P with pairing code for topic scoping
         #[cfg(feature = "p2p-sync")]
         if self.config.p2p_enabled {
             let pairing_code = self.config.pairing_code.clone().unwrap_or_default();
-            match p2p::P2PSync::start(None, &pairing_code, self.sync_topic()) {
-                Ok(p2p) => {
-                    self.p2p_sync = Some(p2p);
-                    let _ = event_tx.send(SyncEvent::BackendStatus {
-                        backend: SyncBackend::P2P,
-                        ready: true,
-                    });
-                }
-                Err(e) => {
-                    let _ = event_tx.send(SyncEvent::SyncError(format!("P2P init failed: {}", e)));
-                }
-            }
+            let started = p2p::P2PSync::start(None, &pairing_code, self.sync_topic());
+            self.p2p_sync = self.report_start(SyncBackend::P2P, started);
         }
-
-        Ok(())
     }
 
     /// Get our node ID
@@ -247,13 +242,13 @@ impl SyncEngine {
         )
     }
 
-    /// Check if P2P is active
+    /// Whether the P2P backend started.
     #[cfg(feature = "p2p-sync")]
     pub fn is_p2p_active(&self) -> bool {
         self.p2p_sync.is_some()
     }
 
-    /// Check if P2P is active (non-feature-gated fallback)
+    /// Whether the P2P backend started: never, in a build without it.
     #[cfg(not(feature = "p2p-sync"))]
     pub fn is_p2p_active(&self) -> bool {
         false
@@ -270,7 +265,7 @@ mod tests {
             pairing_code: Some("apple-banana-123".into()),
             ..Default::default()
         });
-        engine.init().unwrap();
+        engine.init();
         assert!(!engine.is_p2p_active());
         assert!(engine.live_probe.is_none());
         assert!(engine.drain_events().is_empty(), "no backend came online");

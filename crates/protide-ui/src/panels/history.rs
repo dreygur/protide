@@ -1,11 +1,11 @@
 //! Request history storage and management, persisted per workspace in
 //! `<workspace>/.protide/history.json`.
 
-use log::warn;
 use protide_core::storage::{data_file, load_json, save_json};
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
+use tracing::warn;
 
 /// Maximum number of history entries to keep
 pub const MAX_HISTORY_ENTRIES: usize = 200;

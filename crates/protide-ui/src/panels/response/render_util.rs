@@ -15,7 +15,8 @@ impl ResponsePanel {
             return;
         }
 
-        let result = chaining::extract_jsonpath(&response.body, &jsonpath);
+        let result =
+            chaining::extract_jsonpath(&response.body, &jsonpath).map_err(|e| e.to_string());
         if let Err(ref e) = result {
             warn!("JSONPath '{}' extraction failed: {}", jsonpath, e);
         }

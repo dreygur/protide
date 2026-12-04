@@ -2,20 +2,24 @@
 
 use super::*;
 
+/// Key derivation context of the entry id of a workspace file.
 const FILE_ID_CONTEXT: &str = "protide workspace file id v1";
+
+/// Bytes in a UUID.
+const UUID_LEN: usize = 16;
 
 /// One entry id per relative path, the same on every peer, so last write
 /// wins orders all versions of a file instead of each change standing alone.
 fn file_id(relative_path: &str) -> uuid::Uuid {
     let hash = blake3::derive_key(FILE_ID_CONTEXT, relative_path.as_bytes());
-    let mut bytes = [0u8; 16];
-    bytes.copy_from_slice(&hash[..16]);
+    let mut bytes = [0u8; UUID_LEN];
+    bytes.copy_from_slice(&hash[..UUID_LEN]);
     uuid::Uuid::from_bytes(bytes)
 }
 
 impl SyncEngine {
-    /// Broadcast a workspace file change (create/modify/delete) to all P2P
-    /// peers. Returns `None` when the file already holds what the store has,
+    /// Broadcast a workspace file change (created, modified or deleted) to
+    /// all P2P peers. Returns `None` when the file already holds what the store has,
     /// which is how a file written from a peer's change avoids echoing back.
     pub fn broadcast_workspace_file(
         &mut self,
@@ -37,7 +41,7 @@ impl SyncEngine {
         if self.store.get(&id).is_some_and(|e| e.data == payload) {
             return None;
         }
-        self.update_local_change(id, DataType::WorkspaceFile, payload)
+        Some(self.update_local_change(id, DataType::WorkspaceFile, payload))
     }
 }
 

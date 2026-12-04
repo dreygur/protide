@@ -7,9 +7,9 @@ use crate::scripting::results::ScriptError;
 /// Set up `expect()` function for test assertions.
 pub(super) fn setup_expect_js(ctx: &Ctx<'_>) -> Result<(), ScriptError> {
     let expect_js = r#"
-// Recursive deep-equality for typical JSON-shaped values (objects, arrays,
+// Recursive deep equality for values shaped like JSON (objects, arrays,
 // primitives, null/undefined/NaN). Uses Object.is semantics so NaN equals
-// NaN but not null/undefined, and compares object keys order-independently.
+// NaN but not null/undefined, and compares object keys in any order.
 // A property explicitly set to `undefined` counts as present (and differs
 // from an absent property) so `{a:1,b:undefined}` !== `{a:1}`.
 function __deepEqual(a, b) {

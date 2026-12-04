@@ -104,7 +104,8 @@ image = { version = "0.25", default-features = false, features = ["png"] }
 # Utils
 uuid = { version = "1", features = ["v4", "serde"] }
 chrono = { version = "0.4", features = ["serde"] }
-log = "0.4"
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 
 # Grapheme segmentation (word selection must not split a grapheme cluster)
 unicode-segmentation = "1"

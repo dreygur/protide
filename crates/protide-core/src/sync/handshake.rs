@@ -1,8 +1,9 @@
-//! PAKE handshake state machine, split out of `engine.rs::poll` so the
-//! security critical three step exchange can be driven directly in tests
-//! without a libp2p swarm.
+//! PAKE handshake state machine, kept apart from the swarm so the
+//! security critical exchange can be driven directly in tests without a
+//! libp2p node.
 #![cfg(all(feature = "p2p-sync", feature = "pake-auth"))]
 
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use zeroize::Zeroizing;
@@ -12,6 +13,7 @@ use super::guess_window::GuessWindow;
 use super::guess_window::{GUESS_WINDOW, MAX_GUESSES_PER_PEER};
 use super::pake::Role;
 use super::*;
+use tracing::warn;
 
 /// Inits answered for one shown code over its whole life; every answered
 /// init is one online guess at it. The guess that reaches this replaces
@@ -35,14 +37,23 @@ const PENDING_PAIRING_TIMEOUT: Duration = Duration::from_secs(10);
 /// code's guesses and the rotation they cause.
 const MAX_PENDING_PAIRINGS: usize = 2 * MAX_GUESSES_PER_CODE as usize;
 
-/// The responder's session while it waits for its peer's "confirm".
+/// Message kinds of the handshake, in the order they are sent. They are
+/// wire format, see `PakeMsgPayload::kind`.
+pub(super) const KIND_INIT: &str = "init";
+const KIND_RESP: &str = "resp";
+pub(super) const KIND_CONFIRM: &str = "confirm";
+const KIND_GROUP: &str = "group";
+
+/// A derived session while it waits for the peer's next step: the
+/// responder's until "confirm", the initiator's until "group".
 pub(super) struct PendingSession {
-    session: pake::PakeSession,
-    since: Instant,
+    pub(super) session: pake::PakeSession,
+    pub(super) since: Instant,
 }
 
 impl PendingSession {
-    fn is_live(&self) -> bool {
+    /// Whether the peer may still take the next step.
+    pub(super) fn is_live(&self) -> bool {
         self.since.elapsed() < PENDING_PAIRING_TIMEOUT
     }
 }
@@ -51,32 +62,12 @@ impl PendingSession {
 /// its SPAKE2 state came from. Each "resp" is tried on a fresh copy of that
 /// state, so a forged one spends nothing and the real one still finishes.
 pub(super) struct PendingInit {
-    code: Zeroizing<String>,
-    seed: pake::PakeSeed,
-    since: Instant,
+    pub(super) code: Zeroizing<String>,
+    pub(super) seed: pake::PakeSeed,
+    pub(super) since: Instant,
 }
 
 impl SyncEngine {
-    /// Begin a handshake as Bob for `code`: store the B side state and
-    /// return the serialised "init" payload to publish on the code's topic.
-    pub(crate) fn start_handshake(&mut self, code: &str) -> Result<Vec<u8>, String> {
-        let seed = pake::pake_seed();
-        let (msg_b, _) = pake::pake_respond(code, &seed);
-        self.pake_pending = Some(PendingInit {
-            code: Zeroizing::new(code.to_string()),
-            seed,
-            since: Instant::now(),
-        });
-        let payload = p2p::PakeMsgPayload {
-            kind: "init".to_string(),
-            node_name: self.config.node_name.clone(),
-            pake_bytes: msg_b,
-            confirm: None,
-            group: None,
-        };
-        serde_json::to_vec(&payload).map_err(|e| format!("Serialisation error: {}", e))
-    }
-
     /// Replace the shown code so further guesses target a new one. The
     /// swarm derives and subscribes the new topic off this thread and
     /// reports it back; until then every init is ignored. Sessions already
@@ -84,7 +75,7 @@ impl SyncEngine {
     /// confirm. The new code starts with a fresh budget and no throttled
     /// peers, so whoever types it is answered at once.
     fn regenerate_pairing_code(&mut self) {
-        let code = pake::generate_pairing_code();
+        let code = pairing_code::generate_pairing_code();
         if let Some(ref p2p) = self.p2p_sync {
             p2p.set_pairing_code(&code);
         }
@@ -110,9 +101,8 @@ impl SyncEngine {
             .is_some_and(|p| p.since.elapsed() >= PENDING_PAIRING_TIMEOUT);
         if expired {
             self.pake_pending = None;
-            events.push(SyncEvent::HandshakeFailed {
-                reason: "PAKE mismatch or no answer".to_string(),
-            });
+            let reason = Arc::new(SyncError::PairingTimedOut);
+            events.push(SyncEvent::HandshakeFailed { reason });
         }
     }
 
@@ -150,9 +140,10 @@ impl SyncEngine {
     /// `(topic, payload)` for the caller to publish back to the peer.
     ///
     /// The topic name is an Argon2id hash of the pairing code (see
-    /// `p2p_topic::pake_topic`) and cannot be reversed, so an "init" is only answered
-    /// when it arrives on the cached topic of the code we show, and "resp"
-    /// or "confirm" only while a handshake we took part in is pending.
+    /// `p2p_topic::pake_topic`) and cannot be reversed, so an "init" is only
+    /// answered when it arrives on the cached topic of the code we show,
+    /// and "resp" or "confirm" only while a handshake we took part in is
+    /// pending.
     pub(crate) fn handle_pake_msg(
         &mut self,
         from: String,
@@ -160,140 +151,115 @@ impl SyncEngine {
         msg: p2p::PakeMsgPayload,
         events: &mut Vec<SyncEvent>,
     ) -> Option<(String, Vec<u8>)> {
-        let (node_name, pake_bytes) = (msg.node_name, msg.pake_bytes.as_slice());
-        let (confirm, group) = (msg.confirm.as_deref(), msg.group.as_deref());
-        match msg.kind.as_str() {
-            // We are Alice: generate the A-side and finish, but don't trust
-            // the handshake yet - SPAKE2's finish() only proves the peer's
-            // message was well-formed, not that they used the same code. Send
-            // our confirmation blob along with "resp" and wait for Bob's
-            // "confirm" before declaring HandshakeComplete.
-            "init" => {
-                if !self.accepting_pairing
-                    || self.pake_topic.as_deref() != Some(topic.as_str())
-                    || !self.guesses.take(&from)
-                {
-                    return None;
-                }
-                let code = self.config.pairing_code.clone()?;
-                let (msg_a, state_a) = pake::pake_initiate(&code);
-                // Only a malformed message fails here, never an honest wrong
-                // code, so it is logged rather than shown to the user.
-                let session_a = match pake::pake_finish(state_a, pake_bytes) {
-                    Ok(s) => s,
-                    Err(_) => {
-                        info!("[PAKE] Malformed 'init' from peer {}", from);
-                        return None;
-                    }
-                };
-                let confirm_a = pake::confirm_blob(&session_a, Role::Responder);
-                self.hold_pending(from, session_a);
-                if self.guesses.for_code >= MAX_GUESSES_PER_CODE {
-                    self.regenerate_pairing_code();
-                    self.forced_rotations += 1;
-                    if self.forced_rotations >= MAX_FORCED_ROTATIONS {
-                        self.set_accepting_pairing(false);
-                        events.push(SyncEvent::PairingPaused);
-                    }
-                }
-                self.reply(topic, "resp", msg_a, Some(confirm_a), None)
-            }
-            // We are Bob: finish with Alice's message, then verify her
-            // confirmation blob before trusting the handshake. Only once that
-            // verifies do we send our own confirmation, and keep the session
-            // to open the group Alice releases once she verified it.
-            "resp" => {
-                let pending = self.pake_pending.as_ref()?;
-                let (_, state_b) = pake::pake_respond(&pending.code, &pending.seed);
-                let session_b = pake::pake_finish(state_b, pake_bytes).ok()?;
-                if !confirm
-                    .is_some_and(|blob| pake::verify_confirm(&session_b, Role::Responder, blob))
-                {
-                    // Reported only if no valid resp comes before the init
-                    // expires: see expire_pending_init.
-                    info!("[PAKE] Handshake mismatch on 'resp' from peer {}", from);
-                    return None;
-                }
-                self.pake_pending = None;
-                let confirm_b = pake::confirm_blob(&session_b, Role::Initiator);
-                let since = Instant::now();
-                let pending = PendingSession {
-                    session: session_b,
-                    since,
-                };
-                self.pending_initiator = Some((from, pending));
-                self.reply(topic, "confirm", Vec::new(), Some(confirm_b), None)
-            }
-            // We are Bob: Alice verified our confirm and released her group
-            // secret, sealed. Only the peer whose "resp" we verified counts;
-            // a seal that fails to open under that key was tampered with.
-            "group" => {
-                let (peer, pending) = self.pending_initiator.as_ref()?;
-                if *peer != from || !pending.is_live() {
-                    return None;
-                }
-                // The sealed secret is what authenticates this message: a
-                // missing or unopenable one leaves the session for the real
-                // "group" and reports nothing.
-                let Some(secret) =
-                    group.and_then(|blob| pake::open_group_secret(&pending.session, blob))
-                else {
-                    info!("[PAKE] Group secret from peer {} did not open", from);
-                    return None;
-                };
-                self.pending_initiator = None;
-                self.join_group(secret);
-                info!("[PAKE] Handshake complete (group) with peer {}", from);
-                events.push(SyncEvent::HandshakeComplete {
-                    peer_id: from,
-                    peer_name: node_name,
-                });
-                None
-            }
-            // We are Alice: Bob has (claimed to have) proven he derived the
-            // same key as us. A confirm is only checked against the session
-            // of the peer that sent it, while it is live and the window open.
-            // Only a verified confirm releases our group secret, sealed.
-            "confirm" => {
-                if !self.accepting_pairing {
-                    return None;
-                }
-                let pending = self.pending_responders.remove(&from)?;
-                if !pending.is_live() {
-                    return None;
-                }
-                if confirm.is_some_and(|blob| {
-                    pake::verify_confirm(&pending.session, Role::Initiator, blob)
-                }) {
-                    info!("[PAKE] Handshake complete (confirm) with peer {}", from);
-                    // Single use: a code that paired once never pairs again.
-                    self.regenerate_pairing_code();
-                    events.push(SyncEvent::HandshakeComplete {
-                        peer_id: from,
-                        peer_name: node_name,
-                    });
-                    // Always sealed: a node without a group starts one and
-                    // moves its swarm to that group's topic.
-                    let secret = self.config.group_secret.unwrap_or_else(|| {
-                        let secret = pake::generate_group_secret();
-                        self.join_group(secret);
-                        secret
-                    });
-                    let sealed = pake::seal_group_secret(&pending.session, &secret);
-                    return self.reply(topic, "group", Vec::new(), None, sealed);
-                }
-                info!("[PAKE] Handshake mismatch on 'confirm' from peer {}", from);
-                events.push(SyncEvent::HandshakeFailed {
-                    reason: "PAKE mismatch".to_string(),
-                });
-                None
-            }
+        let p2p::PakeMsgPayload {
+            kind,
+            node_name,
+            pake_bytes,
+            confirm,
+            group,
+        } = msg;
+        let (confirm, group) = (confirm.as_deref(), group.as_deref());
+        match kind.as_str() {
+            KIND_INIT => self.on_init(from, topic, &pake_bytes, events),
+            KIND_RESP => self.on_resp(from, topic, &pake_bytes, confirm),
+            KIND_GROUP => self.on_group(from, node_name, group, events),
+            KIND_CONFIRM => self.on_confirm(from, topic, node_name, confirm, events),
             _ => None,
         }
     }
 
+    /// We are Alice: generate the A side and finish, but do not trust the
+    /// handshake yet. SPAKE2's finish() only proves the peer's message was
+    /// well formed, not that they used the same code, so our confirmation
+    /// blob goes along with "resp" and Bob's "confirm" decides.
+    fn on_init(
+        &mut self,
+        from: String,
+        topic: String,
+        pake_bytes: &[u8],
+        events: &mut Vec<SyncEvent>,
+    ) -> Option<(String, Vec<u8>)> {
+        if !self.accepting_pairing
+            || self.pake_topic.as_deref() != Some(topic.as_str())
+            || !self.guesses.take(&from)
+        {
+            return None;
+        }
+        let code = self.config.pairing_code.clone()?;
+        let (msg_a, state_a) = pake::pake_initiate(&code);
+        // Only a malformed message fails here, never an honest wrong
+        // code, so it is logged rather than shown to the user.
+        let session_a = match pake::pake_finish(state_a, pake_bytes) {
+            Ok(s) => s,
+            Err(_) => {
+                info!("[PAKE] Malformed 'init' from peer {}", from);
+                return None;
+            }
+        };
+        let confirm_a = pake::confirm_blob(&session_a, Role::Responder);
+        self.hold_pending(from, session_a);
+        if self.guesses.for_code >= MAX_GUESSES_PER_CODE {
+            self.regenerate_pairing_code();
+            self.forced_rotations += 1;
+            if self.forced_rotations >= MAX_FORCED_ROTATIONS {
+                self.set_accepting_pairing(false);
+                events.push(SyncEvent::PairingPaused);
+            }
+        }
+        self.reply(topic, KIND_RESP, msg_a, Some(confirm_a), None)
+    }
+
+    /// We are Alice: Bob claims to have proven he derived the same key as
+    /// us. A confirm is only checked against the session of the peer that
+    /// sent it, while it is live and the window open. Only a verified
+    /// confirm releases our group secret, sealed.
+    fn on_confirm(
+        &mut self,
+        from: String,
+        topic: String,
+        node_name: String,
+        confirm: Option<&[u8]>,
+        events: &mut Vec<SyncEvent>,
+    ) -> Option<(String, Vec<u8>)> {
+        if !self.accepting_pairing {
+            return None;
+        }
+        let pending = self.pending_responders.remove(&from)?;
+        if !pending.is_live() {
+            return None;
+        }
+        let verified = confirm
+            .is_some_and(|blob| pake::verify_confirm(&pending.session, Role::Initiator, blob));
+        if !verified {
+            info!("[PAKE] Handshake mismatch on 'confirm' from peer {}", from);
+            let reason = Arc::new(SyncError::PairingMismatch);
+            events.push(SyncEvent::HandshakeFailed { reason });
+            return None;
+        }
+        info!("[PAKE] Handshake complete (confirm) with peer {}", from);
+        // Single use: a code that paired once never pairs again.
+        self.regenerate_pairing_code();
+        events.push(SyncEvent::HandshakeComplete {
+            peer_id: from,
+            peer_name: node_name,
+        });
+        // Always sealed: a node without a group starts one and moves its
+        // swarm to that group's topic.
+        let secret = self.config.group_secret.unwrap_or_else(|| {
+            let secret = pairing_code::generate_group_secret();
+            self.join_group(secret);
+            secret
+        });
+        let sealed = pake::seal_group_secret(&pending.session, &secret);
+        if sealed.is_none() {
+            // The peer then gets an unsealed "group" and pairs no further.
+            warn!("[PAKE] Cannot seal the group secret");
+        }
+        self.reply(topic, KIND_GROUP, Vec::new(), None, sealed)
+    }
+
     /// Serialise an outgoing handshake message for `topic`.
-    fn reply(
+    pub(super) fn reply(
         &self,
         topic: String,
         kind: &str,
@@ -308,7 +274,13 @@ impl SyncEngine {
             confirm,
             group,
         };
-        serde_json::to_vec(&payload).ok().map(|data| (topic, data))
+        match serde_json::to_vec(&payload) {
+            Ok(data) => Some((topic, data)),
+            Err(e) => {
+                warn!("[PAKE] Cannot encode a '{}' reply: {}", kind, e);
+                None
+            }
+        }
     }
 }
 
@@ -323,7 +295,7 @@ mod tests {
         SyncEngine::new(SyncConfig {
             node_name: name.to_string(),
             pairing_code: pairing_code.map(str::to_string),
-            group_secret: Some(pake::generate_group_secret()),
+            group_secret: Some(pairing_code::generate_group_secret()),
             ..Default::default()
         })
     }

@@ -4,12 +4,13 @@ use serde_json::{Map, Value, json};
 use std::collections::HashSet;
 use std::path::Path;
 
-use super::BodyKind;
 use super::walk::{read_requests, skipped_note, visible_entries};
+use super::{BodyKind, ExportError, collection_title};
+use crate::CONTENT_TYPE;
 
 const OPENAPI_VERSION: &str = "3.0.0";
+/// The `info.version` of the exported API; a collection has no version.
 const SPEC_VERSION: &str = "1.0.0";
-const DEFAULT_TITLE: &str = "API Collection";
 /// What OpenAPI assumes when a server names no URL.
 const DEFAULT_SERVER: &str = "/";
 const SCHEMES: [&str; 2] = ["https://", "http://"];
@@ -31,6 +32,7 @@ struct Spec {
     skipped: Vec<String>,
 }
 
+/// Whether a header or query name looks like it holds a credential.
 fn is_secret(name: &str) -> bool {
     let name = name.to_ascii_lowercase();
     SECRET_HINTS.iter().any(|hint| name.contains(hint))
@@ -107,6 +109,7 @@ fn split_url(url: &str) -> (Option<Value>, String, Vec<(String, String)>) {
     (server, oas_path, query_params)
 }
 
+/// The schema type a query value's example suggests.
 fn query_type(value: &str) -> &'static str {
     if value.parse::<i64>().is_ok() {
         "integer"
@@ -117,6 +120,8 @@ fn query_type(value: &str) -> &'static str {
     }
 }
 
+/// The body as an example under its Content-Type, or under the type its
+/// text suggests when no header names one.
 fn request_body(req: &http_parser::Request) -> Option<Value> {
     let trimmed = req.body.as_deref()?.trim();
     if trimmed.is_empty() {
@@ -125,7 +130,7 @@ fn request_body(req: &http_parser::Request) -> Option<Value> {
     let ct = req
         .headers
         .iter()
-        .find(|h| h.enabled && h.key.eq_ignore_ascii_case("content-type"))
+        .find(|h| h.enabled && h.key.eq_ignore_ascii_case(CONTENT_TYPE))
         .map(|h| h.value.as_str())
         .unwrap_or_else(|| BodyKind::of(trimmed).content_type());
     let example = if ct.contains("json") {
@@ -136,6 +141,8 @@ fn request_body(req: &http_parser::Request) -> Option<Value> {
     Some(json!({ "required": true, "content": { ct: { "example": example } } }))
 }
 
+/// One request as an OpenAPI operation. Every operation claims a 200
+/// response, since a collection records no responses.
 fn build_operation(
     req: &http_parser::Request,
     oas_path: &str,
@@ -208,6 +215,7 @@ fn note_overwritten(operation: &mut Value, existing: &Value) {
     op.insert(ALSO_USED_BY.to_string(), Value::Array(names));
 }
 
+/// Add each request's operation, and its server the first time it is seen.
 fn add_http_requests(requests: &[http_parser::Request], spec: &mut Spec) {
     for req in requests {
         let (server, oas_path, query_params) = split_url(&req.url);
@@ -234,7 +242,8 @@ fn add_http_requests(requests: &[http_parser::Request], spec: &mut Spec) {
     }
 }
 
-fn collect_dir(root: &Path, dir: &Path, spec: &mut Spec) -> Result<(), String> {
+/// Add every request under `dir`; folders only group files here.
+fn collect_dir(root: &Path, dir: &Path, spec: &mut Spec) -> Result<(), ExportError> {
     for entry in visible_entries(dir)? {
         let path = entry.path();
         if path.is_dir() {
@@ -247,12 +256,8 @@ fn collect_dir(root: &Path, dir: &Path, spec: &mut Spec) -> Result<(), String> {
 }
 
 /// Walk a collection root and produce an OpenAPI 3.0 JSON spec string.
-pub fn export_openapi(root: &Path) -> Result<String, String> {
-    let title = root
-        .file_name()
-        .and_then(|n| n.to_str())
-        .unwrap_or(DEFAULT_TITLE);
-
+pub fn export_openapi(root: &Path) -> Result<String, ExportError> {
+    let title = collection_title(root);
     let mut spec = Spec::default();
     collect_dir(root, root, &mut spec)?;
 
@@ -267,7 +272,7 @@ pub fn export_openapi(root: &Path) -> Result<String, String> {
         "paths": spec.paths
     });
 
-    serde_json::to_string_pretty(&doc).map_err(|e| e.to_string())
+    serde_json::to_string_pretty(&doc).map_err(ExportError::Serialize)
 }
 
 #[cfg(test)]
@@ -429,7 +434,7 @@ mod tests {
             post_op
         );
         // ...but the discarded request's identity must no longer disappear
-        // without a trace - it's folded into the description instead of
+        // without a trace: it is folded into the description instead of
         // being silently dropped.
         let description = post_op["description"].as_str().unwrap_or("");
         assert!(

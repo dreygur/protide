@@ -4,7 +4,7 @@ use std::collections::HashMap;
 
 use http_parser::{Protocol, Request};
 
-use super::RunSettings;
+use super::{RunError, RunSettings};
 use crate::execution::{ExecutionBody, ExecutionMode, ExecutionRequest};
 
 /// Substitute `{{var}}` in `input` using `env`.
@@ -20,9 +20,9 @@ pub(crate) fn substitute(input: &str, env: &HashMap<String, String>) -> String {
 }
 
 /// The GraphQL query, variables and operation name held in a JSON body.
-fn graphql_mode(body: &str) -> Result<ExecutionMode, String> {
+fn graphql_mode(body: &str) -> Result<ExecutionMode, RunError> {
     let json: serde_json::Value =
-        serde_json::from_str(body).map_err(|e| format!("GraphQL body is not valid JSON: {}", e))?;
+        serde_json::from_str(body).map_err(|e| RunError::GraphQlBody(e.to_string()))?;
     let variables = json
         .get("variables")
         .map(serde_json::Value::to_string)
@@ -35,15 +35,14 @@ fn graphql_mode(body: &str) -> Result<ExecutionMode, String> {
 }
 
 /// Body and mode for `req`, or why the runner cannot send it.
-fn body_and_mode(req: &Request, body: String) -> Result<(ExecutionBody, ExecutionMode), String> {
+fn body_and_mode(req: &Request, body: String) -> Result<(ExecutionBody, ExecutionMode), RunError> {
     match req.protocol() {
         Protocol::Http if body.is_empty() => Ok((ExecutionBody::None, ExecutionMode::Http)),
         Protocol::Http => Ok((ExecutionBody::Text(body), ExecutionMode::Http)),
         Protocol::GraphQL => Ok((ExecutionBody::None, graphql_mode(&body)?)),
-        other => Err(format!(
-            "{:?} requests are not supported in the collection runner",
-            other
-        )),
+        other => Err(RunError::Unsupported {
+            protocol: format!("{other:?}"),
+        }),
     }
 }
 
@@ -52,7 +51,7 @@ pub(super) fn build_execution_request(
     req: &Request,
     env: &HashMap<String, String>,
     settings: &RunSettings,
-) -> Result<ExecutionRequest, String> {
+) -> Result<ExecutionRequest, RunError> {
     let sub = |s: &str| substitute(s, env);
     let headers = req
         .headers

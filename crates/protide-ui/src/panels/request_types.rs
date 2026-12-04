@@ -1,6 +1,4 @@
-//! Request panel types and enums
-//!
-//! Contains shared types used by the request panel.
+//! Plain data the request panel and its neighbours share.
 
 use std::path::PathBuf;
 
@@ -23,7 +21,7 @@ pub enum RequestEvent {
     },
 }
 
-/// Key value pair for headers, params, etc.
+/// One row of the Params, Headers or gRPC metadata table.
 #[derive(Clone, Default)]
 pub struct KeyValuePair {
     pub key: String,
@@ -48,8 +46,8 @@ impl KeyValuePair {
     }
 }
 
-/// Identifies which request-panel editor a deferred content update targets.
-/// Used to apply `InputState::set_value` (which needs `&mut Window`) during render.
+/// The editor a queued text update targets. `InputState::set_value` needs
+/// `&mut Window`, so updates wait in a queue until render applies them.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum PendingEditor {
     Body,
@@ -69,7 +67,7 @@ pub enum PendingEditor {
     TrpcPgImportUrlInput,
 }
 
-/// Form field type (text or file)
+/// Whether a form row sends its typed value or a picked file.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub enum FormFieldType {
     #[default]
@@ -77,7 +75,7 @@ pub enum FormFieldType {
     File,
 }
 
-/// Form field that can be text or file
+/// One row of the form body; a file row makes the body multipart.
 #[derive(Clone, Default)]
 pub struct FormField {
     pub key: String,
@@ -94,7 +92,7 @@ impl FormField {
     }
 }
 
-/// Target for text editing
+/// The inline field that has the caret, so keys and undo reach the right text.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum EditTarget {
     ParamKey(usize),
@@ -123,7 +121,7 @@ pub enum EditTarget {
     GqlSchemaSearch,
 }
 
-/// Authentication type
+/// The Auth tab's scheme, applied to every send of the request.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum AuthType {
     #[default]
@@ -133,7 +131,7 @@ pub enum AuthType {
     ApiKey,
 }
 
-/// API key location
+/// Where an API key goes: a header, or the URL query.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum ApiKeyLocation {
     #[default]
@@ -141,7 +139,7 @@ pub enum ApiKeyLocation {
     QueryParam,
 }
 
-/// HTTP request method
+/// The method picker's choice; `Custom` holds any other verb, uppercased.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub enum HttpMethod {
     #[default]
@@ -154,6 +152,7 @@ pub enum HttpMethod {
 }
 
 impl HttpMethod {
+    /// The method as it goes on the request line.
     pub fn as_str(&self) -> &str {
         match self {
             HttpMethod::Get => "GET",
@@ -180,6 +179,7 @@ impl HttpMethod {
         )
     }
 
+    /// The methods the picker lists, in its order.
     pub fn all() -> &'static [HttpMethod] {
         &[
             HttpMethod::Get,
@@ -191,7 +191,7 @@ impl HttpMethod {
     }
 }
 
-/// Body content type
+/// The Body tab's format; it picks the editor and the default Content-Type.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum BodyType {
     #[default]
@@ -216,7 +216,7 @@ impl BodyType {
     }
 }
 
-/// gRPC streaming type
+/// Which side of a gRPC method streams; it decides how the call runs.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum GrpcStreamingType {
     #[default]
@@ -227,6 +227,7 @@ pub enum GrpcStreamingType {
 }
 
 impl GrpcStreamingType {
+    /// The short tag the method picker shows beside a method.
     pub fn label(&self) -> &'static str {
         match self {
             GrpcStreamingType::Unary => "unary",
@@ -237,14 +238,14 @@ impl GrpcStreamingType {
     }
 }
 
-/// gRPC method info with streaming type
+/// A method from the loaded proto: `package.Service/Method` and how it streams.
 #[derive(Debug, Clone)]
 pub struct GrpcMethodInfo {
     pub full_name: String,
     pub streaming_type: GrpcStreamingType,
 }
 
-/// WebSocket connection state (UI-only: tracks transitional Connecting phase)
+/// WebSocket connection state as the UI shows it, including the Connecting phase.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum WsConnectionState {
     #[default]
@@ -254,7 +255,7 @@ pub enum WsConnectionState {
     Error,
 }
 
-/// Socket.IO connection state
+/// Socket.IO connection state as the UI shows it, including the Connecting phase.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum SioConnectionState {
     #[default]
@@ -265,7 +266,7 @@ pub enum SioConnectionState {
     Error,
 }
 
-/// Result row from a data-driven CSV test run
+/// The outcome of one CSV row in a data run.
 #[derive(Debug, Clone)]
 pub struct DataRunRow {
     pub row: usize,
@@ -274,7 +275,7 @@ pub struct DataRunRow {
     pub error: Option<String>,
 }
 
-/// Identifies which KV list is being row-dragged
+/// The table a row drag is reordering.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum KvList {
     Params,
@@ -282,7 +283,7 @@ pub enum KvList {
     GrpcMeta,
 }
 
-/// tRPC procedure kind (query = GET, mutation = POST)
+/// A tRPC procedure's kind: a query is sent as GET, a mutation as POST.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum TrpcProcKind {
     Query,
@@ -290,6 +291,7 @@ pub enum TrpcProcKind {
 }
 
 impl TrpcProcKind {
+    /// The word that leads the procedure field, as in `query.user.list`.
     pub fn prefix(self) -> &'static str {
         match self {
             TrpcProcKind::Query => "query",
@@ -298,7 +300,7 @@ impl TrpcProcKind {
     }
 }
 
-/// A procedure entry in the tRPC playground
+/// A procedure in the tRPC playground sidebar.
 #[derive(Clone, Debug)]
 pub struct TrpcPlaygroundProc {
     pub kind: TrpcProcKind,
@@ -306,18 +308,23 @@ pub struct TrpcPlaygroundProc {
 }
 
 impl TrpcPlaygroundProc {
+    /// The dotted path before the last name, the group the sidebar files it under.
     pub fn router(&self) -> &str {
         match self.name.rfind('.') {
             Some(dot) => &self.name[..dot],
             None => "",
         }
     }
+
+    /// The last dotted name, the label the sidebar row shows.
     pub fn leaf(&self) -> &str {
         match self.name.rfind('.') {
             Some(dot) => &self.name[dot + 1..],
             None => &self.name,
         }
     }
+
+    /// The procedure field's text for this entry: kind, then dotted name.
     pub fn full_procedure(&self) -> String {
         format!("{}.{}", self.kind.prefix(), self.name)
     }

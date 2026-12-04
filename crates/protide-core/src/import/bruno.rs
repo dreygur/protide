@@ -2,7 +2,8 @@
 
 mod blocks;
 
-use super::ImportResult;
+use super::{ImportError, ImportResult};
+use crate::CONTENT_TYPE;
 use blocks::{auth_header, collect_kv, find_value, parse_blocks, split_kv};
 use http_parser::{HttpMethod, KeyValue, Protocol, Request, Scripts};
 
@@ -36,164 +37,73 @@ fn selected_body<'a>(
     }
 }
 
-/// Parse one Bruno .bru file into a request.
-pub fn parse_bruno(content: &str) -> Result<ImportResult, String> {
-    let mut result = ImportResult::new();
-    let blocks = parse_blocks(content);
+/// The block text with its indentation and blank edges trimmed.
+fn block_text(lines: &[String]) -> String {
+    lines.join("\n").trim().to_string()
+}
 
-    let mut name = String::new();
-    let mut method = String::from("GET");
-    let mut url = String::new();
-    let mut headers: Vec<KeyValue> = Vec::new();
-    let mut body = String::new();
-    let mut query_params: Vec<KeyValue> = Vec::new();
-    let mut path_params: Vec<KeyValue> = Vec::new();
-    let mut protocol: Option<Protocol> = None;
-    let mut scripts = Scripts::default();
-    let mut graphql_vars: Option<String> = None;
-    let mut body_mode: Option<String> = None;
-    let mut bodies: Vec<(String, String)> = Vec::new();
-
-    for (block_name, lines) in &blocks {
-        match block_name.as_str() {
-            "meta" => {
-                for line in lines {
-                    if let Some((k, v)) = split_kv(line) {
-                        match k.as_str() {
-                            "name" => name = v,
-                            "type" if v == "graphql" => protocol = Some(Protocol::GraphQL),
-                            _ => {}
-                        }
-                    }
-                }
-            }
-            "get" | "post" | "put" | "delete" | "patch" | "head" | "options" => {
-                method = block_name.to_uppercase();
-                if let Some(v) = find_value(lines, "url") {
-                    url = v;
-                }
-                body_mode = find_value(lines, "body");
-            }
-            "headers" => collect_kv(lines, &mut headers),
-            // `query` is the legacy block name; bru-lang v2 writes `params:query`.
-            "query" | "params:query" => collect_kv(lines, &mut query_params),
-            "params:path" => collect_kv(lines, &mut path_params),
-            "auth:bearer" => {
-                if let Some(v) = find_value(lines, "token") {
-                    headers.push(auth_header(format!("Bearer {}", v)));
-                }
-            }
-            "auth:basic" => {
-                let user = find_value(lines, "username").unwrap_or_default();
-                if !user.is_empty() {
-                    use base64::{Engine, engine::general_purpose::STANDARD};
-                    let pass = find_value(lines, "password").unwrap_or_default();
-                    let encoded = STANDARD.encode(format!("{}:{}", user, pass));
-                    headers.push(auth_header(format!("Basic {}", encoded)));
-                }
-            }
-            "auth:apikey" => {
-                let key_name = find_value(lines, "key").unwrap_or_default();
-                if !key_name.is_empty() {
-                    let kv = KeyValue {
-                        key: key_name,
-                        value: find_value(lines, "value").unwrap_or_default(),
-                        enabled: true,
-                    };
-                    if find_value(lines, "placement").as_deref() == Some("query") {
-                        query_params.push(kv);
-                    } else {
-                        headers.push(kv);
-                    }
-                }
-            }
-            "body:json" | "body:text" | "body:xml" | "body:graphql" => {
-                bodies.push((block_name.clone(), lines.join("\n").trim().to_string()));
-            }
-            "body:graphql:vars" => {
-                graphql_vars = Some(lines.join("\n").trim().to_string());
-            }
-            "body:multipart-form" | URLENCODED_BODY => {
-                // Multipart fields go as written; a urlencoded body is encoded here
-                let encode = block_name == URLENCODED_BODY;
-                let pairs: Vec<String> = lines
-                    .iter()
-                    .filter_map(|l| split_kv(l))
-                    .filter(|(k, _)| !k.starts_with('~'))
-                    .map(|(k, v)| {
-                        if encode {
-                            format!("{}={}", urlencoding::encode(&k), urlencoding::encode(&v))
-                        } else {
-                            format!("{k}={v}")
-                        }
-                    })
-                    .collect();
-                bodies.push((block_name.clone(), pairs.join("&")));
-            }
-            "script:pre-request" => {
-                scripts.pre_script = Some(lines.join("\n").trim().to_string());
-            }
-            "script:post-response" => {
-                scripts.post_script = Some(lines.join("\n").trim().to_string());
-            }
-            "tests" => {
-                scripts.tests = Some(lines.join("\n").trim().to_string());
-            }
-            _ => {}
-        }
-    }
-
-    if url.is_empty() {
-        return Err("No URL found in Bruno file".to_string());
-    }
-
-    if let Some((block, text)) = selected_body(&bodies, body_mode.as_deref()) {
-        body = text.clone();
-        match block.as_str() {
-            GRAPHQL_BODY => protocol = Some(Protocol::GraphQL),
-            MULTIPART_BODY => headers.push(KeyValue {
-                key: "Content-Type".to_string(),
-                value: "multipart/form-data".to_string(),
-                enabled: true,
-            }),
-            _ => {}
-        }
-    }
-
-    // Wrap GraphQL query in canonical {"query":...,"variables":...} JSON
-    if protocol == Some(Protocol::GraphQL) && !body.is_empty() {
-        let vars_val = match graphql_vars.as_deref().map(serde_json::from_str) {
-            Some(Ok(vars)) => vars,
-            Some(Err(e)) => {
-                result.add_warning(format!(
-                    "GraphQL variables are not valid JSON ({e}); not imported"
-                ));
-                serde_json::Value::Null
-            }
-            None => serde_json::Value::Null,
-        };
-        let wrapped = if vars_val.is_null() {
-            serde_json::json!({ "query": body })
-        } else {
-            serde_json::json!({ "query": body, "variables": vars_val })
-        };
-        body = serde_json::to_string_pretty(&wrapped).unwrap_or(body);
-    }
-
-    let (url, path_warnings) = apply_path_params(&url, &path_params);
-    result.warnings.extend(path_warnings);
-
-    // Bruno mirrors `params:query` into the URL's query string, so only append
-    // keys the URL does not already carry - otherwise every param is doubled.
-    let existing = url.split_once('?').map_or("", |(_, q)| q);
-    let qs: String = query_params
+/// A form block as `key=value&...`, skipping disabled fields. Multipart
+/// fields go as written; a urlencoded body is encoded here.
+fn form_body(block_name: &str, lines: &[String]) -> String {
+    let encode = block_name == URLENCODED_BODY;
+    lines
         .iter()
-        .filter(|kv| {
-            kv.enabled
-                && !existing
-                    .split('&')
-                    .any(|pair| pair.split('=').next() == Some(kv.key.as_str()))
+        .filter_map(|l| split_kv(l))
+        .filter(|(k, _)| !k.starts_with('~'))
+        .map(|(k, v)| {
+            if encode {
+                format!("{}={}", urlencoding::encode(&k), urlencoding::encode(&v))
+            } else {
+                format!("{k}={v}")
+            }
         })
+        .collect::<Vec<_>>()
+        .join("&")
+}
+
+/// The `Authorization: Basic` header, if the block names a user.
+fn basic_auth(lines: &[String]) -> Option<KeyValue> {
+    use base64::{Engine, engine::general_purpose::STANDARD};
+    let user = find_value(lines, "username").filter(|u| !u.is_empty())?;
+    let pass = find_value(lines, "password").unwrap_or_default();
+    let encoded = STANDARD.encode(format!("{user}:{pass}"));
+    Some(auth_header(format!("Basic {encoded}")))
+}
+
+/// A GraphQL query as the `{"query", "variables"}` JSON the app sends.
+/// Variables that are not JSON become a warning and are left out.
+fn graphql_json(query: String, vars: Option<&str>, warnings: &mut Vec<String>) -> String {
+    let vars_val = match vars.map(serde_json::from_str::<serde_json::Value>) {
+        Some(Ok(vars)) => vars,
+        Some(Err(e)) => {
+            warnings.push(format!(
+                "GraphQL variables are not valid JSON ({e}); not imported"
+            ));
+            serde_json::Value::Null
+        }
+        None => serde_json::Value::Null,
+    };
+    let wrapped = if vars_val.is_null() {
+        serde_json::json!({ "query": query })
+    } else {
+        serde_json::json!({ "query": query, "variables": vars_val })
+    };
+    format!("{wrapped:#}")
+}
+
+/// `url` with the enabled query params it does not already carry. Bruno
+/// mirrors `params:query` into the URL's query string, so appending every
+/// param would double each one.
+fn with_query(url: String, params: &[KeyValue]) -> String {
+    let existing = url.split_once('?').map_or("", |(_, q)| q);
+    let has_key = |key: &str| {
+        existing
+            .split('&')
+            .any(|pair| pair.split('=').next() == Some(key))
+    };
+    let qs = params
+        .iter()
+        .filter(|kv| kv.enabled && !has_key(&kv.key))
         .map(|kv| {
             format!(
                 "{}={}",
@@ -203,62 +113,187 @@ pub fn parse_bruno(content: &str) -> Result<ImportResult, String> {
         })
         .collect::<Vec<_>>()
         .join("&");
-    let final_url = match (qs.is_empty(), url.contains('?')) {
+    match (qs.is_empty(), url.contains('?')) {
         (true, _) => url,
-        (false, true) => format!("{}&{}", url, qs),
-        (false, false) => format!("{}?{}", url, qs),
-    };
-
-    let http_method = HttpMethod::from_str(&method).unwrap_or(HttpMethod::Get);
-    let mut request = Request::new(http_method, final_url);
-    if !name.is_empty() {
-        request.meta.name = Some(name);
+        (false, true) => format!("{url}&{qs}"),
+        (false, false) => format!("{url}?{qs}"),
     }
-    request.meta.protocol = protocol;
-    request.headers = headers;
-    request.body = if body.is_empty() { None } else { Some(body) };
-    request.scripts = scripts;
+}
 
-    result.add_request(request);
-    Ok(result)
+/// The placeholder name of a `:name` path segment, if it is one.
+fn placeholder_name(segment: &str) -> Option<&str> {
+    segment
+        .strip_prefix(':')
+        .filter(|n| !n.is_empty() && n.chars().all(|c| c.is_alphanumeric() || c == '_'))
 }
 
 /// Substitute Bruno `:name` path placeholders with their `params:path` values,
-/// mirroring Bruno's own whole-segment matching (so `https://`, `host:8080` and
+/// matching whole segments as Bruno does (so `https://`, `host:8080` and
 /// userinfo are never touched). Anything that cannot be paired up is reported
 /// as a warning rather than dropped in silence.
 fn apply_path_params(url: &str, params: &[KeyValue]) -> (String, Vec<String>) {
     let (path, suffix) = url.find(['?', '#']).map_or((url, ""), |i| url.split_at(i));
     let mut warnings = Vec::new();
     let mut used: Vec<&str> = Vec::new();
-    let substituted =
-        path.split('/')
-            .map(|segment| {
-                let Some(name) = segment.strip_prefix(':').filter(|n| {
-                    !n.is_empty() && n.chars().all(|c| c.is_alphanumeric() || c == '_')
-                }) else {
-                    return segment.to_string();
-                };
-                match params.iter().find(|p| p.key == name) {
-                    Some(p) => {
-                        used.push(name);
-                        p.value.clone()
-                    }
-                    None => {
-                        warnings.push(format!("Path parameter `:{}` has no value", name));
-                        segment.to_string()
-                    }
-                }
-            })
-            .collect::<Vec<_>>()
-            .join("/");
+    let mut segments = Vec::new();
+    for segment in path.split('/') {
+        let Some(name) = placeholder_name(segment) else {
+            segments.push(segment.to_string());
+            continue;
+        };
+        let Some(param) = params.iter().find(|p| p.key == name) else {
+            warnings.push(format!("Path parameter `:{name}` has no value"));
+            segments.push(segment.to_string());
+            continue;
+        };
+        used.push(name);
+        segments.push(param.value.clone());
+    }
+    let substituted = segments.join("/");
     for p in params.iter().filter(|p| !used.contains(&p.key.as_str())) {
         warnings.push(format!(
             "Path parameter `{}` matches no `:{}` placeholder in the URL",
             p.key, p.key
         ));
     }
-    (format!("{}{}", substituted, suffix), warnings)
+    (format!("{substituted}{suffix}"), warnings)
+}
+
+/// What the blocks of one .bru file have said so far.
+#[derive(Default)]
+struct BruFile {
+    name: String,
+    method: Option<String>,
+    url: String,
+    headers: Vec<KeyValue>,
+    query_params: Vec<KeyValue>,
+    path_params: Vec<KeyValue>,
+    protocol: Option<Protocol>,
+    scripts: Scripts,
+    graphql_vars: Option<String>,
+    body_mode: Option<String>,
+    bodies: Vec<(String, String)>,
+}
+
+impl BruFile {
+    /// The request name, and the GraphQL type Bruno records here.
+    fn read_meta(&mut self, lines: &[String]) {
+        for (k, v) in lines.iter().filter_map(|l| split_kv(l)) {
+            match k.as_str() {
+                "name" => self.name = v,
+                "type" if v == "graphql" => self.protocol = Some(Protocol::GraphQL),
+                _ => {}
+            }
+        }
+    }
+
+    /// An API key goes to the query string or the headers, as placed.
+    fn read_api_key(&mut self, lines: &[String]) {
+        let Some(key) = find_value(lines, "key").filter(|k| !k.is_empty()) else {
+            return;
+        };
+        let kv = KeyValue {
+            key,
+            value: find_value(lines, "value").unwrap_or_default(),
+            enabled: true,
+        };
+        if find_value(lines, "placement").as_deref() == Some("query") {
+            self.query_params.push(kv);
+        } else {
+            self.headers.push(kv);
+        }
+    }
+
+    /// Record one block; blocks this importer does not know are ignored.
+    fn read_block(&mut self, block_name: &str, lines: &[String]) {
+        match block_name {
+            "meta" => self.read_meta(lines),
+            "get" | "post" | "put" | "delete" | "patch" | "head" | "options" => {
+                self.method = Some(block_name.to_uppercase());
+                if let Some(v) = find_value(lines, "url") {
+                    self.url = v;
+                }
+                self.body_mode = find_value(lines, "body");
+            }
+            "headers" => collect_kv(lines, &mut self.headers),
+            // `query` is the legacy block name; bru lang v2 writes `params:query`.
+            "query" | "params:query" => collect_kv(lines, &mut self.query_params),
+            "params:path" => collect_kv(lines, &mut self.path_params),
+            "auth:bearer" => {
+                if let Some(v) = find_value(lines, "token") {
+                    self.headers.push(auth_header(format!("Bearer {v}")));
+                }
+            }
+            "auth:basic" => self.headers.extend(basic_auth(lines)),
+            "auth:apikey" => self.read_api_key(lines),
+            "body:json" | "body:text" | "body:xml" | GRAPHQL_BODY => {
+                self.bodies
+                    .push((block_name.to_string(), block_text(lines)));
+            }
+            "body:graphql:vars" => self.graphql_vars = Some(block_text(lines)),
+            MULTIPART_BODY | URLENCODED_BODY => {
+                self.bodies
+                    .push((block_name.to_string(), form_body(block_name, lines)));
+            }
+            "script:pre-request" => self.scripts.pre_script = Some(block_text(lines)),
+            "script:post-response" => self.scripts.post_script = Some(block_text(lines)),
+            "tests" => self.scripts.tests = Some(block_text(lines)),
+            _ => {}
+        }
+    }
+
+    /// The selected body, wrapped as GraphQL JSON when the request is one.
+    fn take_body(&mut self, warnings: &mut Vec<String>) -> String {
+        let mut body = String::new();
+        if let Some((block, text)) = selected_body(&self.bodies, self.body_mode.as_deref()) {
+            body = text.clone();
+            match block.as_str() {
+                GRAPHQL_BODY => self.protocol = Some(Protocol::GraphQL),
+                MULTIPART_BODY => self
+                    .headers
+                    .push(KeyValue::new(CONTENT_TYPE, "multipart/form-data")),
+                _ => {}
+            }
+        }
+        if self.protocol == Some(Protocol::GraphQL) && !body.is_empty() {
+            body = graphql_json(body, self.graphql_vars.as_deref(), warnings);
+        }
+        body
+    }
+
+    /// The request the file describes, or an error when it has no URL.
+    fn into_request(mut self, warnings: &mut Vec<String>) -> Result<Request, ImportError> {
+        if self.url.is_empty() {
+            return Err(ImportError::NoUrl("Bruno file"));
+        }
+        let body = self.take_body(warnings);
+        let (url, path_warnings) = apply_path_params(&self.url, &self.path_params);
+        warnings.extend(path_warnings);
+
+        let method = self.method.as_deref().and_then(HttpMethod::from_str);
+        let mut request = Request::new(
+            method.unwrap_or(HttpMethod::Get),
+            with_query(url, &self.query_params),
+        );
+        request.meta.name = (!self.name.is_empty()).then_some(self.name);
+        request.meta.protocol = self.protocol;
+        request.headers = self.headers;
+        request.body = (!body.is_empty()).then_some(body);
+        request.scripts = self.scripts;
+        Ok(request)
+    }
+}
+
+/// Parse one Bruno .bru file into a request.
+pub fn parse_bruno(content: &str) -> Result<ImportResult, ImportError> {
+    let mut file = BruFile::default();
+    for (block_name, lines) in &parse_blocks(content) {
+        file.read_block(block_name, lines);
+    }
+    let mut result = ImportResult::new();
+    let request = file.into_request(&mut result.warnings)?;
+    result.add_request(request);
+    Ok(result)
 }
 
 #[cfg(test)]
@@ -449,7 +484,7 @@ body:graphql:vars {
         // A truncated .bru file (or one whose last block simply lacks its
         // closing brace) used to have that whole block discarded, so the
         // headers below were silently lost while the request still imported
-        // successfully - data loss with no error and no warning.
+        // successfully: data loss with no error and no warning.
         let bru = "meta {\n  name: Truncated\n}\n\nget {\n  url: https://api.example.com/x\n}\n\nheaders {\n  X-Kept: yes\n";
         let result = parse_bruno(bru).unwrap();
         let req = &result.requests[0];
@@ -487,7 +522,10 @@ body:graphql:vars {
     #[test]
     fn test_missing_url_is_an_error_not_an_empty_request() {
         let err = parse_bruno("meta {\n  name: No URL\n}\n").unwrap_err();
-        assert!(err.contains("No URL"), "unexpected error: {}", err);
+        assert!(
+            matches!(err, ImportError::NoUrl("Bruno file")),
+            "unexpected error: {err}"
+        );
     }
 
     #[test]
@@ -598,14 +636,14 @@ body:graphql:vars {
         assert_eq!(auth.value, format!("Basic {}", STANDARD.encode("alice:")));
     }
 
-    /// REGRESSION: bru-lang v2 carries path variable values in a `params:path`
+    /// REGRESSION: bru lang v2 carries path variable values in a `params:path`
     /// block, with the URL keeping the `:id` placeholder. Both that block and
     /// v2's `params:query` were unrecognised block names, so every path and
     /// query parameter value was dropped on import with no error and no
-    /// warning - the request still imported "successfully", just wrong.
+    /// warning; the request still imported "successfully", just wrong.
     ///
-    /// FIXED: `params:path` values are substituted into the URL path using
-    /// Bruno's own whole-segment matching, `params:query` is treated as an
+    /// FIXED: `params:path` values are substituted into the URL path, matching
+    /// whole segments as Bruno does, `params:query` is treated as an
     /// alias of the legacy `query` block, and anything that cannot be paired
     /// up is reported through `ImportResult::warnings`.
     #[test]

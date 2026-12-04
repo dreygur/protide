@@ -2,22 +2,15 @@
 
 use base64::{Engine, engine::general_purpose::STANDARD};
 use http_parser::KeyValue;
-use serde_json::Value;
 
 use super::types::{PostmanAuth, PostmanAuthParam};
+use crate::import::value_text;
 
 const AUTHORIZATION: &str = "Authorization";
 const NO_AUTH: &str = "noauth";
 const QUERY_PLACEMENT: &str = "query";
 
-/// A value as text: strings verbatim, anything else as JSON.
-pub(super) fn value_text(value: &Value) -> String {
-    match value {
-        Value::String(s) => s.clone(),
-        other => other.to_string(),
-    }
-}
-
+/// The text of the auth parameter named `key`, empty when it is missing.
 fn param(params: Option<&Vec<PostmanAuthParam>>, key: &str) -> String {
     params
         .into_iter()

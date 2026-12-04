@@ -7,19 +7,21 @@ mod types;
 
 use http_parser::{HttpMethod, KeyValue, Protocol, Request, RequestMeta, Scripts};
 
-use super::ImportResult;
+use super::{ImportError, ImportResult, value_text};
+use crate::CONTENT_TYPE;
 use crate::models::Environment;
-use auth::{apply_auth, value_text};
+use auth::apply_auth;
 use types::{
-    PostmanAuth, PostmanBody, PostmanCollection, PostmanDescription, PostmanItem, PostmanKeyValue,
-    PostmanRequest, PostmanUrl,
+    PostmanAuth, PostmanBody, PostmanCollection, PostmanDescription, PostmanGraphQL, PostmanItem,
+    PostmanKeyValue, PostmanRequest, PostmanUrl,
 };
 
-const CONTENT_TYPE: &str = "Content-Type";
 const URLENCODED: &str = "application/x-www-form-urlencoded";
 const MULTIPART: &str = "multipart/form-data";
 const FILE_FIELD: &str = "file";
 const UNNAMED: &str = "unnamed request";
+/// Environment name for the variables of a collection without a name.
+const UNNAMED_ENVIRONMENT: &str = "Postman";
 
 /// Enabled pairs as `key=value&...`. File fields cannot live in a text
 /// body, so each one becomes a warning instead.
@@ -48,6 +50,17 @@ fn form_text(params: &[PostmanKeyValue], warnings: &mut Vec<String>) -> String {
         .join("&")
 }
 
+/// A GraphQL body as the `{"query", "variables"}` JSON the app sends.
+/// Postman keeps variables as JSON text; text that does not parse stays a
+/// string rather than being dropped.
+fn graphql_text(graphql: &PostmanGraphQL) -> String {
+    let variables = graphql.variables.as_deref().map(|v| {
+        serde_json::from_str::<serde_json::Value>(v)
+            .unwrap_or_else(|_| serde_json::Value::String(v.to_string()))
+    });
+    serde_json::json!({ "query": graphql.query, "variables": variables }).to_string()
+}
+
 /// The body text and the Content-Type its mode implies, if any.
 fn body_text(
     body: &PostmanBody,
@@ -63,22 +76,13 @@ fn body_text(
             body.formdata.as_deref().map(|p| form_text(p, warnings)),
             Some(MULTIPART),
         ),
-        Some("graphql") => {
-            let text = body.graphql.as_ref().map(|g| {
-                // Postman keeps variables as JSON text; text that does not
-                // parse stays a string rather than being dropped.
-                let variables = g.variables.as_deref().map(|v| {
-                    serde_json::from_str::<serde_json::Value>(v)
-                        .unwrap_or_else(|_| serde_json::Value::String(v.to_string()))
-                });
-                serde_json::json!({ "query": g.query, "variables": variables }).to_string()
-            });
-            (text, None)
-        }
+        Some("graphql") => (body.graphql.as_ref().map(graphql_text), None),
         _ => (None, None),
     }
 }
 
+/// The item's prerequest and test scripts; other events have no place in
+/// an .http file.
 fn scripts(item: &PostmanItem) -> Scripts {
     let mut scripts = Scripts::default();
     for event in item.event.iter().flatten() {
@@ -222,9 +226,9 @@ fn variables_environment(collection: &PostmanCollection, name: &str) -> Option<E
 }
 
 /// Parse a Postman Collection JSON
-pub fn parse_postman(input: &str) -> Result<ImportResult, String> {
-    let collection: PostmanCollection = serde_json::from_str(input)
-        .map_err(|e| format!("Failed to parse Postman collection: {}", e))?;
+pub fn parse_postman(input: &str) -> Result<ImportResult, ImportError> {
+    let collection: PostmanCollection =
+        serde_json::from_str(input).map_err(ImportError::PostmanJson)?;
 
     let mut result = ImportResult::new();
     result.name = collection.info.as_ref().and_then(|i| i.name.clone());
@@ -232,7 +236,10 @@ pub fn parse_postman(input: &str) -> Result<ImportResult, String> {
     if let Some(items) = &collection.item {
         parse_items(items, &mut result, &[], collection.auth.as_ref());
     }
-    let env_name = result.name.clone().unwrap_or_else(|| "Postman".to_string());
+    let env_name = result
+        .name
+        .clone()
+        .unwrap_or_else(|| UNNAMED_ENVIRONMENT.to_string());
     result
         .environments
         .extend(variables_environment(&collection, &env_name));

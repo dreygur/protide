@@ -109,7 +109,11 @@ impl ExplorerPanel {
                 match event {
                     WorkspaceEvent::FileCreated(p) | WorkspaceEvent::FileModified(p) => {
                         if !self.sync_skip_paths.remove(p) {
-                            let content = fs::read_to_string(p).ok();
+                            let content = fs::read_to_string(p)
+                                .inspect_err(|e| {
+                                    warn!("Cannot read changed file {}: {e}", p.display());
+                                })
+                                .ok();
                             if let Some(request_panel) = &self.request_panel
                                 && request_panel
                                     .read(cx)

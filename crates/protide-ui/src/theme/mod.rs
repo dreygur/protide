@@ -16,17 +16,22 @@ use gpui::{App, Hsla};
 pub const MONO_FONT: &str = "JetBrains Mono";
 /// Text size of every code view, so editors, text bodies and the JSON tree line up.
 pub const CODE_FONT_SIZE: f32 = 12.5;
+/// Prefs key the chosen mode is saved under.
+const THEME_MODE_PREF_KEY: &str = "theme.mode";
+/// Opacity of the error colour on a hovered or pressed danger button.
+const DANGER_HOVER_OPACITY: f32 = 0.85;
 
-/// User-selectable theme mode. `System` tracks the OS light/dark setting;
+/// Theme mode the user picks. `System` tracks the OS light/dark setting;
 /// `Light`/`Dark` pin the theme regardless of OS setting.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum ThemeMode {
+    /// Follows the OS, live.
     System,
+    /// Always light.
     Light,
+    /// Always dark.
     Dark,
 }
-
-const THEME_MODE_PREF_KEY: &str = "theme.mode";
 
 impl ThemeMode {
     fn as_str(self) -> &'static str {
@@ -65,15 +70,20 @@ impl ThemeMode {
     }
 }
 
-/// Current theme colors (will follow system preference)
+/// The app global every view reads its colours from (`current`). It is
+/// replaced whole when the mode or the OS appearance changes.
 #[derive(Clone)]
 pub struct Theme {
+    /// The resolved palette.
     pub colors: Colors,
+    /// Whether `colors` is the dark palette, whatever `mode` says.
     pub is_dark: bool,
+    /// The mode that produced `colors`, which the theme toggle shows.
     pub mode: ThemeMode,
 }
 
 impl Theme {
+    /// The dark palette, as `System` resolves it on a dark OS.
     pub fn dark() -> Self {
         Self {
             colors: Colors::dark(),
@@ -82,6 +92,7 @@ impl Theme {
         }
     }
 
+    /// The light palette, as `System` resolves it on a light OS.
     pub fn light() -> Self {
         Self {
             colors: Colors::light(),
@@ -90,7 +101,8 @@ impl Theme {
         }
     }
 
-    /// Get the color for an HTTP method or protocol label
+    /// The colour of an HTTP method or protocol label, in any case. An
+    /// unknown label (they come from user files) gets the neutral text colour.
     pub fn method_color(&self, method: &str) -> Hsla {
         match method.to_uppercase().as_str() {
             "GET" => self.colors.method_get,
@@ -107,7 +119,8 @@ impl Theme {
         }
     }
 
-    /// Get the color for a status code
+    /// The colour of a status code's class; a code outside 2xx to 5xx gets
+    /// the neutral text colour.
     pub fn status_color(&self, status: u16) -> Hsla {
         match status {
             200..=299 => self.colors.status_success,
@@ -170,7 +183,7 @@ fn install(theme: Theme, cx: &mut App) {
     (k.primary_hover, k.button_primary_hover) = (c.accent_hover, c.accent_hover);
     (k.primary_active, k.button_primary_active) = (c.accent_hover, c.accent_hover);
     (k.primary_foreground, k.button_primary_foreground) = (c.text_on_accent, c.text_on_accent);
-    let danger_hover = c.error.opacity(0.85);
+    let danger_hover = c.error.opacity(DANGER_HOVER_OPACITY);
     (k.danger, k.button_danger) = (c.error, c.error);
     (k.danger_hover, k.button_danger_hover) = (danger_hover, danger_hover);
     (k.danger_active, k.button_danger_active) = (danger_hover, danger_hover);
@@ -215,7 +228,7 @@ fn editor_syntax(c: &Colors) -> gpui_component::highlighter::SyntaxColors {
 /// Initialize theme based on the persisted user preference (defaulting to
 /// following the system light/dark setting).
 ///
-/// `App::window_appearance()` reads the OS-level light/dark setting directly from
+/// `App::window_appearance()` reads the OS light or dark setting directly from
 /// the platform (no `Window` required), matching how Zed's `SystemAppearance::init`
 /// bootstraps its theme before any window exists.
 ///
@@ -231,11 +244,11 @@ pub fn init(cx: &mut App) {
     );
 }
 
-/// Re-sync the global theme from a window's current appearance.
+/// Sync the global theme again from a window's current appearance.
 ///
 /// Call this from `observe_window_appearance` so the theme tracks the OS
 /// setting after `init()` (whose reading can be stale, see above) and whenever
-/// the user changes their system theme at runtime. A no-op when the user has
+/// the user changes their system theme at runtime. Does nothing when the user has
 /// pinned an explicit Light/Dark mode.
 pub fn sync_with_window(window: &gpui::Window, cx: &mut App) {
     let mode = current(cx).mode;
@@ -254,14 +267,14 @@ pub fn set_mode(mode: ThemeMode, window: &gpui::Window, cx: &mut App) {
 
 /// Cycle the theme mode (System -> Light -> Dark -> System) and apply it.
 ///
-/// Cycles the *mode* itself, not the resolved colors - so the button's icon
+/// Cycles the *mode* itself, not the resolved colors, so the button's icon
 /// (keyed off `theme.mode`, not `theme.is_dark`) changes on every click even
 /// when System currently resolves to the same colors as Dark.
 pub fn toggle(window: &gpui::Window, cx: &mut App) {
     set_mode(current(cx).mode.next(), window, cx);
 }
 
-/// Get the current theme
+/// A copy of the global theme, cheap enough to take once per render.
 pub fn current<C: gpui::AppContext>(cx: &C) -> Theme {
     cx.read_global::<Theme, _>(|theme, _| theme.clone())
 }
@@ -320,7 +333,7 @@ mod tests {
 
     #[test]
     fn an_unrecognised_persisted_mode_falls_back_to_system() {
-        // A prefs file hand-edited, corrupted, or written by a build that knew
+        // A prefs file edited by hand, corrupted, or written by a build that knew
         // about a mode this one does not must not pin a wrong theme.
         for s in ["", "System", "DARK", "sepia", " light", "null"] {
             assert_eq!(
@@ -462,8 +475,8 @@ mod tests {
     #[test]
     fn an_unknown_method_gets_the_neutral_colour_instead_of_panicking() {
         let theme = Theme::dark();
-        // Empty, non-ASCII and oversized labels all reach method_color from
-        // imported collections and .http files, which are user-authored.
+        // Empty, oversized and labels outside ASCII all reach method_color from
+        // imported collections and .http files, which users write.
         for label in ["", "PURGE", "日本語", "🎉", "a".repeat(4096).as_str()] {
             assert_eq!(theme.method_color(label), theme.colors.text_secondary);
         }
@@ -490,7 +503,7 @@ mod tests {
     fn statuses_outside_the_known_classes_get_the_neutral_colour() {
         let theme = Theme::dark();
         // 0 is Protide's "no response yet / transport error" sentinel; 1xx and
-        // 6xx+ are legal-but-unclassified codes a server can still send.
+        // 6xx and above are legal but unclassified codes a server can still send.
         for status in [0, 1, 100, 199, 600, 999, u16::MAX] {
             assert_eq!(
                 theme.status_color(status),
@@ -517,7 +530,7 @@ mod tests {
 
     #[test]
     fn both_palettes_separate_foreground_from_background() {
-        // Not a contrast-ratio check (appearance is out of scope) - just a guard
+        // Not a contrast ratio check (appearance is out of scope), just a guard
         // against a palette edit that leaves text invisible on its own bg.
         for theme in [Theme::light(), Theme::dark()] {
             assert!(

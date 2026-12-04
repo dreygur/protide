@@ -3,25 +3,8 @@ use http_parser::set_variable;
 use std::collections::HashMap;
 use tower_lsp::lsp_types::*;
 
-pub fn inlay_hints(content: &str, range: Range) -> Vec<InlayHint> {
-    let set_vars = collect_set_vars(content);
-    if set_vars.is_empty() {
-        return vec![];
-    }
-
-    let start_line = range.start.line as usize;
-    let end_line = range.end.line as usize;
-    let mut hints = Vec::new();
-
-    for (line_num, line) in content.lines().enumerate() {
-        if line_num < start_line || line_num > end_line {
-            continue;
-        }
-        scan_line_vars(line, line_num as u32, &set_vars, &mut hints);
-    }
-
-    hints
-}
+const VAR_OPEN: &str = "{{";
+const VAR_CLOSE: &str = "}}";
 
 fn collect_set_vars(content: &str) -> HashMap<String, String> {
     let mut map = HashMap::new();
@@ -40,11 +23,11 @@ fn scan_line_vars(
     let mut search = line;
     let mut offset = 0usize;
 
-    while let Some(open) = search.find("{{") {
-        search = &search[open + 2..];
-        offset += open + 2;
+    while let Some(open) = search.find(VAR_OPEN) {
+        search = &search[open + VAR_OPEN.len()..];
+        offset += open + VAR_OPEN.len();
 
-        let Some(close) = search.find("}}") else {
+        let Some(close) = search.find(VAR_CLOSE) else {
             break;
         };
         let var_name = &search[..close];
@@ -53,7 +36,7 @@ fn scan_line_vars(
             // LSP positions count UTF-16 code units, not bytes: emitting the
             // raw byte offset drifted the hint right by one column per extra
             // UTF-8 byte earlier in the line.
-            let byte_pos = offset + close + 2;
+            let byte_pos = offset + close + VAR_CLOSE.len();
             let char_pos = utf16_len(&line[..byte_pos]);
             hints.push(InlayHint {
                 position: Position {
@@ -70,9 +53,26 @@ fn scan_line_vars(
             });
         }
 
-        search = &search[close + 2..];
-        offset += close + 2;
+        search = &search[close + VAR_CLOSE.len()..];
+        offset += close + VAR_CLOSE.len();
     }
+}
+
+/// After each `{{variable}}` an `@set` defines, within `range`, a hint
+/// showing the expression that sets it.
+pub(crate) fn inlay_hints(content: &str, range: Range) -> Vec<InlayHint> {
+    let set_vars = collect_set_vars(content);
+    if set_vars.is_empty() {
+        return vec![];
+    }
+    let lines = range.start.line as usize..=range.end.line as usize;
+    let mut hints = Vec::new();
+    for (line_num, line) in content.lines().enumerate() {
+        if lines.contains(&line_num) {
+            scan_line_vars(line, line_num as u32, &set_vars, &mut hints);
+        }
+    }
+    hints
 }
 
 #[cfg(test)]

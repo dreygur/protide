@@ -1,4 +1,4 @@
-// Mimics the Protide scripts tab: accordion sections for Pre-request, Post-response, Tests
+// Mimics the Protide scripts tab: accordion sections for the pre request, post response and tests scripts
 import { tint } from "../../../lib/theme";
 import { Check, ChevronDown, ChevronLeft, ChevronRight } from "../icons";
 import { C, Line, type Tok } from "./code";

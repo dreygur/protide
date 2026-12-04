@@ -8,10 +8,22 @@ use crate::line_kind::{is_header_name, method_of, set_parts, without_version};
 
 /// Schemes that make a line unambiguously a URL rather than a header.
 const URL_SCHEMES: [&str; 5] = ["http://", "https://", "ws://", "wss://", "grpc://"];
+/// Opens a line that starts a new request block.
+const SEPARATOR: &str = "###";
+/// Opens an annotation line, which also ends a script.
+const ANNOTATION_START: &str = "# @";
+/// Opens a `{{variable}}`.
+const VAR_OPEN: &str = "{{";
+/// Annotation keywords that open a script block.
+const SCRIPT_MARKERS: [(&str, ScriptType); 3] = [
+    ("pre-script", ScriptType::PreScript),
+    ("post-script", ScriptType::PostScript),
+    ("tests", ScriptType::Tests),
+];
 
 /// Token types for the .http file format
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub enum Token {
+pub(crate) enum Token {
     /// Request separator (###)
     RequestSeparator,
     /// Comment line starting with # (not an annotation)
@@ -28,7 +40,7 @@ pub enum Token {
     Body(String),
     /// Empty line
     EmptyLine,
-    /// Script block marker (# @pre-script, # @post-script, # @tests)
+    /// Opens a script block that runs until the next annotation or `###`.
     ScriptMarker(ScriptType),
     /// Script content line
     ScriptLine(String),
@@ -38,39 +50,39 @@ pub enum Token {
     Eof,
 }
 
+/// Which script block a marker opens.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum ScriptType {
+pub(crate) enum ScriptType {
     PreScript,
     PostScript,
     Tests,
 }
 
-/// A token paired with the 1-indexed source line it was produced from.
+/// A token paired with the source line it came from, counted from 1.
 ///
 /// Tokens are attached to their line number at the moment they're emitted by
 /// the lexer, rather than derived later from the lexer's current cursor
 /// position. This matters because the parser (see `Parser::new`) eagerly
-/// pre-fetches one token of lookahead, so by the time a token is examined the
-/// lexer's cursor has already moved past it - querying "current" line lazily
+/// reads one token ahead, so by the time a token is examined the lexer's
+/// cursor has already moved past it. Asking for the "current" line then
 /// would report the position of the *next* unread token, not the token in
 /// hand.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct TokenSpan {
-    pub token: Token,
-    pub line: usize,
+pub(crate) struct TokenSpan {
+    pub(crate) token: Token,
+    pub(crate) line: usize,
 }
 
 /// Lexer for .http files
-#[derive(Clone)]
-pub struct Lexer<'a> {
+pub(crate) struct Lexer<'a> {
     lines: Vec<&'a str>,
     current_line: usize,
     in_script: Option<ScriptType>,
     in_body: bool,
-    /// Pending token to return on next call (used when method and URL are on same line)
+    /// The URL of a request line, returned by the call after its method.
     pending_token: Option<TokenSpan>,
     /// *URL position*: a bare `Token::Method` was just emitted, so the next
-    /// line is the URL. Only there may a `{{`-prefixed line be one.
+    /// line is the URL. Only there may a line opening with `{{` be one.
     expect_url: bool,
     /// A request line was read since the last `###`.
     in_request: bool,
@@ -80,7 +92,7 @@ pub struct Lexer<'a> {
 }
 
 impl<'a> Lexer<'a> {
-    pub fn new(content: &'a str) -> Self {
+    pub(crate) fn new(content: &'a str) -> Self {
         // A UTF-8 BOM is not whitespace, so left in place it would glue itself
         // to the first token (typically the method keyword) and make an
         // otherwise valid file unparseable. Editors on Windows write it freely.
@@ -97,9 +109,8 @@ impl<'a> Lexer<'a> {
         }
     }
 
-    /// Get the next token, tagged with the 1-indexed source line it came from.
-    pub fn next_token(&mut self) -> TokenSpan {
-        // Check for pending token first
+    /// The next token, tagged with its source line counted from 1.
+    pub(crate) fn next_token(&mut self) -> TokenSpan {
         if let Some(token) = self.pending_token.take() {
             return token;
         }
@@ -111,8 +122,8 @@ impl<'a> Lexer<'a> {
             };
         }
 
-        // Capture the line number for the line about to be consumed, before
-        // advancing the cursor - this is the line the produced token(s) belong to.
+        // The tokens this call produces belong to the line about to be
+        // consumed, so its number is taken before the cursor moves.
         let line_num = self.current_line + 1;
         let line = self.lines[self.current_line];
         self.current_line += 1;
@@ -123,12 +134,12 @@ impl<'a> Lexer<'a> {
             line: line_num,
         };
 
-        // Handle script blocks
         if self.in_script.is_some() {
-            // Check if we're exiting the script block
-            if line.trim().starts_with("###") || line.trim().starts_with("# @") {
+            let trimmed = line.trim();
+            if trimmed.starts_with(SEPARATOR) || trimmed.starts_with(ANNOTATION_START) {
                 self.in_script = None;
-                self.current_line -= 1; // Re-process this line
+                // The marker belongs to what follows the script: read it again.
+                self.current_line -= 1;
                 return self.next_token();
             }
             return span(Token::ScriptLine(body_escape::unescape(line, Spot::Script)));
@@ -144,8 +155,7 @@ impl<'a> Lexer<'a> {
             return span(Token::EmptyLine);
         }
 
-        // Request separator
-        if trimmed.starts_with("###") {
+        if trimmed.starts_with(SEPARATOR) {
             self.in_body = false;
             self.in_request = false;
             self.after_blank = false;
@@ -153,12 +163,11 @@ impl<'a> Lexer<'a> {
             return span(Token::RequestSeparator);
         }
 
-        // Annotations and comments - body is always over when we see a # line
+        // A `#` line always ends the body.
         if trimmed.starts_with('#') {
             self.in_body = false;
             let comment = trimmed.trim_start_matches('#').trim();
 
-            // Check for annotations
             if comment.starts_with('@') {
                 return span(self.parse_annotation(comment));
             }
@@ -166,7 +175,6 @@ impl<'a> Lexer<'a> {
             return span(Token::Comment(comment.to_string()));
         }
 
-        // If we're in body mode, everything is body content
         if self.in_body {
             return span(Token::Body(line.to_string()));
         }
@@ -194,7 +202,7 @@ impl<'a> Lexer<'a> {
 
         // A line beginning with a URL scheme is a URL, never a header. Decided
         // *before* the header rule because `find(':')` would otherwise split
-        // `https://api.test/x` into key `https` / value `//api.test/x` - and
+        // `https://api.test/x` into key `https` and value `//api.test/x`, and
         // inside a header block that is silent, putting a header named after the
         // scheme on the wire. No real header name is a scheme followed by `//`,
         // so claiming these lines here is safe. The `{{var}}` URL form below
@@ -208,7 +216,7 @@ impl<'a> Lexer<'a> {
         // In URL position `{{host}}:8080/x` is the URL, not a header.
         if let Some((key, value)) = trimmed.split_once(':')
             && is_header_name(key.trim())
-            && !(expect_url && key.starts_with("{{"))
+            && !(expect_url && key.starts_with(VAR_OPEN))
         {
             return span(Token::Header(
                 key.trim().to_string(),
@@ -220,7 +228,7 @@ impl<'a> Lexer<'a> {
         // the parser accepts a URL token. Outside it the line is a body: a body
         // is never in URL position, so `{{payload}}`, JSON and `note={{note}}`
         // form bodies all stay bodies.
-        if expect_url && trimmed.contains("{{") {
+        if expect_url && trimmed.contains(VAR_OPEN) {
             return span(Token::Url(without_version(trimmed).to_string()));
         }
 
@@ -230,26 +238,16 @@ impl<'a> Lexer<'a> {
 
     fn parse_annotation(&mut self, comment: &str) -> Token {
         let annotation = comment.trim_start_matches('@');
-
-        // Script markers
-        if annotation == "pre-script" || annotation.starts_with("pre-script ") {
-            self.in_script = Some(ScriptType::PreScript);
-            return Token::ScriptMarker(ScriptType::PreScript);
-        }
-        if annotation == "post-script" || annotation.starts_with("post-script ") {
-            self.in_script = Some(ScriptType::PostScript);
-            return Token::ScriptMarker(ScriptType::PostScript);
-        }
-        if annotation == "tests" || annotation.starts_with("tests ") {
-            self.in_script = Some(ScriptType::Tests);
-            return Token::ScriptMarker(ScriptType::Tests);
+        let keyword = annotation.split(' ').next().unwrap_or(annotation);
+        if let Some(&(_, script_type)) = SCRIPT_MARKERS.iter().find(|(k, _)| *k == keyword) {
+            self.in_script = Some(script_type);
+            return Token::ScriptMarker(script_type);
         }
 
         if let Some((name, expr)) = set_parts(annotation) {
             return Token::SetVariable(name.to_string(), expr.to_string());
         }
 
-        // Regular annotation: @key value or @key
         let parts: Vec<&str> = annotation.splitn(2, char::is_whitespace).collect();
         let key = parts[0].to_string();
         let value = parts.get(1).map(|s| s.trim().to_string());

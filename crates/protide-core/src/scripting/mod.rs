@@ -1,6 +1,7 @@
 //! JavaScript scripting engine for Protide
 //!
-//! Provides pre-request scripts, post-response scripts, and test assertions.
+//! Provides scripts run before the request and after the response, and
+//! test assertions.
 //!
 //! # Example
 //!
@@ -10,7 +11,7 @@
 //!     .with_request(RequestData::new("GET", "https://api.example.com"))
 //!     .with_env(env_vars);
 //!
-//! // Run pre-request script
+//! // Run the pre request script
 //! let outcome = engine.run_pre_script("request.setHeader('X-Test', 'value')", &mut ctx)?;
 //!
 //! // After HTTP request, run tests
@@ -46,7 +47,7 @@ impl ScriptEngine {
         }
     }
 
-    /// Create a script engine with a custom deadline - intended for tests only.
+    /// Create a script engine with a custom deadline, for tests only.
     #[cfg(test)]
     pub fn new_with_timeout_ms(timeout_ms: u64) -> Self {
         Self {
@@ -54,9 +55,9 @@ impl ScriptEngine {
         }
     }
 
-    /// Execute a pre-request script
+    /// Execute the script run before the request is sent.
     ///
-    /// Pre-scripts can modify the request using:
+    /// It can change the request with:
     /// - `request.setUrl(url)`
     /// - `request.setHeader(name, value)`
     /// - `request.removeHeader(name)`
@@ -73,9 +74,9 @@ impl ScriptEngine {
         self.runtime.execute(script, ctx, ScriptType::PreRequest)
     }
 
-    /// Execute a post-response script
+    /// Execute the script run on the response.
     ///
-    /// Post-scripts can access the response and set environment variables:
+    /// It can read the response and set environment variables:
     /// - `response.status`, `response.body`, `response.json()`, etc.
     /// - `env.set(name, value)` to save values for later requests
     pub fn run_post_script(

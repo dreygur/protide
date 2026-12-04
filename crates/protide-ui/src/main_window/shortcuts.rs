@@ -30,6 +30,8 @@ pub(crate) fn shortcut_label(keys: &str) -> String {
     key_glyphs(keys).join(" ")
 }
 
+/// Binds every global shortcut. Called once at startup, before the window
+/// opens, so the first keystroke already reaches its action.
 pub fn register_keybindings(cx: &mut gpui::App) {
     cx.bind_keys([
         KeyBinding::new(SEND_KEYS, SendRequest, None),

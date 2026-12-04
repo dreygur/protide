@@ -11,7 +11,9 @@ type Prefs = HashMap<String, serde_json::Value>;
 /// File name in the config folder.
 const FILE: &str = "prefs.json";
 
+/// Key of the collaboration opt in.
 const COLLABORATION_KEY: &str = "collab.enabled";
+/// Key of the shared sync folder path.
 const SYNC_FOLDER_KEY: &str = "collab.sync_folder";
 
 fn load() -> Prefs {
@@ -22,6 +24,7 @@ fn load() -> Prefs {
 
 fn save(map: &Prefs) {
     let Some(path) = json_store::config_file(FILE) else {
+        tracing::warn!("no config folder, preferences are not saved");
         return;
     };
     json_store::save(&path, map);
@@ -35,10 +38,12 @@ fn f32_in(map: &Prefs, key: &str, default: f32) -> f32 {
         .unwrap_or(default)
 }
 
+/// The stored size or ratio under `key`, or `default` when there is none.
 pub fn get_f32(key: &str, default: f32) -> f32 {
     f32_in(&load(), key, default)
 }
 
+/// Stores `value` under `key` at once, so a crash keeps the last layout.
 pub fn set_f32(key: &str, value: f32) {
     let mut map = load();
     map.insert(key.to_string(), serde_json::Value::from(value as f64));
@@ -50,10 +55,12 @@ fn str_in(map: &Prefs, key: &str) -> Option<String> {
     map.get(key).and_then(|v| v.as_str()).map(str::to_string)
 }
 
+/// The stored text under `key`, `None` when absent or not text.
 pub fn get_string(key: &str) -> Option<String> {
     str_in(&load(), key)
 }
 
+/// Stores `value` under `key` at once.
 pub fn set_string(key: &str, value: &str) {
     let mut map = load();
     map.insert(key.to_string(), serde_json::Value::from(value));
@@ -67,10 +74,12 @@ fn collaboration_in(map: &Prefs) -> bool {
         .unwrap_or(false)
 }
 
+/// Whether the user turned collaboration on; off on a first run.
 pub fn collaboration_enabled() -> bool {
     collaboration_in(&load())
 }
 
+/// Records the user's collaboration choice for the next launch.
 pub fn set_collaboration_enabled(on: bool) {
     let mut map = load();
     map.insert(COLLABORATION_KEY.to_string(), serde_json::Value::from(on));
@@ -82,6 +91,7 @@ pub fn sync_folder() -> Option<PathBuf> {
     get_string(SYNC_FOLDER_KEY).map(PathBuf::from)
 }
 
+/// Records the shared sync folder; `None` stops syncing through one.
 pub fn set_sync_folder(folder: Option<&Path>) {
     match folder {
         Some(folder) => set_string(SYNC_FOLDER_KEY, &folder.to_string_lossy()),
@@ -89,6 +99,7 @@ pub fn set_sync_folder(folder: Option<&Path>) {
     }
 }
 
+/// Forgets `key`, so its next read falls back to the default.
 pub fn remove(key: &str) {
     let mut map = load();
     map.remove(key);

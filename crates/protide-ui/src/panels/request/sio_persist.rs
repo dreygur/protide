@@ -2,6 +2,7 @@
 //! as the emit payload. Older files described the emit in a JSON body.
 
 use super::init::EMPTY_JSON;
+use super::live_pump::send_command;
 use super::sio_options::{DEFAULT_EVENT, DEFAULT_NAMESPACE};
 use super::*;
 use http_parser::SioMeta;
@@ -114,7 +115,7 @@ impl RequestPanel {
             return;
         };
         for namespace in &self.sio.pending_namespaces {
-            let _ = tx.send(SioCommand::ConnectNamespace(namespace.clone()));
+            send_command(tx, SioCommand::ConnectNamespace(namespace.clone()));
         }
         for room in self.sio.pending_rooms.clone() {
             self.sio_join(room);

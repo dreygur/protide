@@ -1,5 +1,5 @@
 use super::console_log::{CONNECT_METHOD, error_entry};
-use super::live_pump::Pump;
+use super::live_pump::{Pump, send_command};
 use super::*;
 use gpui::Context;
 
@@ -9,9 +9,9 @@ const SCRIPT_METHOD: &str = "ON MESSAGE";
 /// Log a connection event; `url` is as written, without resolved secrets.
 fn log_ws_event(event: &WsEvent, url: &str) {
     match event {
-        WsEvent::Connected => log::info!("WS connected: {url}"),
-        WsEvent::Disconnected => log::info!("WS disconnected: {url}"),
-        WsEvent::Error(e) => log::error!("WS error {url}: {e}"),
+        WsEvent::Connected => tracing::info!("WS connected: {url}"),
+        WsEvent::Disconnected => tracing::info!("WS disconnected: {url}"),
+        WsEvent::Error(e) => tracing::error!("WS error {url}: {e}"),
         WsEvent::Message { .. } | WsEvent::ScriptError(_) => {}
     }
 }
@@ -105,7 +105,7 @@ impl RequestPanel {
         let env_vars = self.env_vars(cx);
         // As written: the sent URL carries resolved secrets.
         let ws_log_url = self.url.clone();
-        log::info!("WS connecting: {}", ws_log_url);
+        tracing::info!("WS connecting: {}", ws_log_url);
 
         let handle = TungsteniteExecutor::connect(WsConnectionParams {
             url,
@@ -140,7 +140,7 @@ impl RequestPanel {
 
     pub(super) fn disconnect_websocket(&mut self, cx: &mut Context<Self>) {
         if let Some(tx) = self.ws_send_tx.take() {
-            let _ = tx.send(WsCommand::Disconnect);
+            send_command(&tx, WsCommand::Disconnect);
         }
         self.ws_state = WsConnectionState::Disconnected;
         cx.notify();
@@ -155,7 +155,7 @@ impl RequestPanel {
             return;
         }
         if let Some(tx) = &self.ws_send_tx {
-            let _ = tx.send(WsCommand::Send(message));
+            send_command(tx, WsCommand::Send(message));
             cx.notify();
         }
     }

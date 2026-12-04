@@ -1,9 +1,9 @@
 use std::collections::HashMap;
 use uuid::Uuid;
 
-use super::types::{CrdtEntry, DataType, NodeId, timestamp_now};
+use super::types::{CrdtEntry, DataType, ENTRY_VERSION, NodeId, timestamp_now};
 
-/// In-memory CRDT store - holds the current state merged from all peers
+/// The state merged from all peers, held in memory
 #[derive(Debug, Clone)]
 pub struct CrdtStore {
     /// All entries keyed by UUID
@@ -13,11 +13,19 @@ pub struct CrdtStore {
 }
 
 impl CrdtStore {
+    /// An empty store whose local writes are authored by `node_id`.
     pub fn new(node_id: NodeId) -> Self {
         Self {
             entries: HashMap::new(),
             node_id,
         }
+    }
+
+    /// Timestamp of a local write to `id`: now, but always past the version
+    /// we hold, so our own change wins even over a clock that stepped back.
+    fn next_timestamp(&self, id: &Uuid) -> u64 {
+        let held = self.entries.get(id).map(|e| e.timestamp.saturating_add(1));
+        timestamp_now().max(held.unwrap_or(0))
     }
 
     /// Apply a local change, producing a CRDT entry ready for sync
@@ -27,71 +35,51 @@ impl CrdtStore {
         entry
     }
 
-    /// Apply a local update to an existing entry.
+    /// Write a new local version of entry `id`, creating it when absent.
     /// Always replaces the local entry since we authored this change.
-    pub fn update_local(
-        &mut self,
-        id: Uuid,
-        data_type: DataType,
-        data: String,
-    ) -> Option<CrdtEntry> {
-        let timestamp = match self.entries.get(&id) {
-            Some(existing) => std::cmp::max(timestamp_now(), existing.timestamp.saturating_add(1)),
-            None => timestamp_now(),
-        };
+    pub fn update_local(&mut self, id: Uuid, data_type: DataType, data: String) -> CrdtEntry {
         let entry = CrdtEntry {
             id,
             data_type,
             data,
-            timestamp,
+            timestamp: self.next_timestamp(&id),
             node_id: self.node_id.0.clone(),
             deleted: false,
-            version: 1,
+            version: ENTRY_VERSION,
         };
         self.entries.insert(id, entry.clone());
-        Some(entry)
+        entry
     }
 
-    /// Mark an entry as deleted locally.
-    /// Forces a higher timestamp than existing to ensure tombstone wins.
-    pub fn delete_local(&mut self, id: Uuid) -> Option<CrdtEntry> {
-        let (timestamp, data_type) = match self.entries.get(&id) {
-            Some(existing) => (
-                std::cmp::max(timestamp_now(), existing.timestamp.saturating_add(1)),
-                existing.data_type,
-            ),
-            None => (timestamp_now(), DataType::Request),
-        };
+    /// Mark an entry as deleted locally, with a tombstone that beats every
+    /// version we hold.
+    pub fn delete_local(&mut self, id: Uuid) -> CrdtEntry {
+        let held = self.entries.get(&id).map(|e| e.data_type);
         let tombstone = CrdtEntry {
             id,
-            data_type,
+            data_type: held.unwrap_or(DataType::Request),
             data: String::new(),
-            timestamp,
+            timestamp: self.next_timestamp(&id),
             node_id: self.node_id.0.clone(),
             deleted: true,
-            version: 1,
+            version: ENTRY_VERSION,
         };
         self.entries.insert(id, tombstone.clone());
-        Some(tombstone)
+        tombstone
     }
 
-    /// Merge a remote entry into our store (LWW)
+    /// Merge a remote entry into our store under last writer wins
+    /// (`CrdtEntry::wins_over`).
     pub fn merge_remote(&mut self, entry: CrdtEntry) -> MergeResult {
-        let id = entry.id;
-        match self.entries.get(&id) {
-            Some(local) => {
-                if entry.wins_over(local) {
-                    self.entries.insert(id, entry.clone());
-                    MergeResult::Accepted(entry)
-                } else {
-                    MergeResult::Stale
-                }
-            }
-            None => {
-                self.entries.insert(id, entry.clone());
-                MergeResult::Accepted(entry)
-            }
+        if self
+            .entries
+            .get(&entry.id)
+            .is_some_and(|local| !entry.wins_over(local))
+        {
+            return MergeResult::Stale;
         }
+        self.entries.insert(entry.id, entry.clone());
+        MergeResult::Accepted(entry)
     }
 
     /// Get an entry by ID
@@ -99,7 +87,7 @@ impl CrdtStore {
         self.entries.get(id)
     }
 
-    /// Get all non-deleted entries of a given type
+    /// Live entries of `data_type`, tombstones left out
     pub fn get_by_type(&self, data_type: DataType) -> Vec<&CrdtEntry> {
         self.entries
             .values()
@@ -285,8 +273,8 @@ mod tests {
     }
 
     /// A malicious or corrupt remote peer can broadcast a CrdtEntry with
-    /// `timestamp: u64::MAX` for any id (merge_remote has no upper-bound
-    /// validation: "higher timestamp always wins"). `update_local`/
+    /// `timestamp: u64::MAX` for any id (merge_remote puts no upper bound
+    /// on it: "higher timestamp always wins"). `update_local` and
     /// `delete_local` used to compute `existing.timestamp + 1` unchecked,
     /// which overflowed and panicked in debug builds (or silently wrapped in
     /// release, corrupting LWW ordering) the next time the local user
@@ -299,9 +287,9 @@ mod tests {
         let id = Uuid::new_v4();
         let mut store = CrdtStore::new(node_a);
 
-        // Attacker-controlled entry arriving over gossipsub / file sync.
-        // merge_remote has no upper-bound validation on timestamp, so this
-        // is accepted as-is.
+        // An entry an attacker controls, arriving over gossipsub or the
+        // sync folder. merge_remote puts no upper bound on the timestamp,
+        // so it is accepted unchanged.
         let malicious = CrdtEntry {
             id,
             data_type: DataType::Request,
@@ -314,21 +302,19 @@ mod tests {
         let result = store.merge_remote(malicious);
         assert!(matches!(result, MergeResult::Accepted(_)));
 
-        // The local user now edits that same entry (e.g. tweaks the URL).
+        // The local user now edits that same entry (say, its URL).
         // This must not panic or wrap; the entry just saturates at u64::MAX.
-        let updated = store
-            .update_local(id, DataType::Request, "user edit".into())
-            .expect("entry should still exist");
+        let updated = store.update_local(id, DataType::Request, "user edit".into());
         assert_eq!(updated.timestamp, u64::MAX);
         assert_eq!(updated.data, "user edit");
 
-        // delete_local has the identical pattern - confirm it too.
-        let deleted = store.delete_local(id).expect("entry should still exist");
+        // delete_local shares the same timestamp rule: confirm it too.
+        let deleted = store.delete_local(id);
         assert_eq!(deleted.timestamp, u64::MAX);
         assert!(deleted.deleted);
     }
 
-    /// Concurrent update-vs-delete on the same key, plus a second key edited
+    /// An update and a delete racing on the same key, plus a second key edited
     /// concurrently: whatever order the four messages arrive in, every replica
     /// must end up identical.
     #[test]
@@ -353,7 +339,7 @@ mod tests {
     }
 
     /// Delete then resurrect: a later update must revive a tombstoned entry,
-    /// and a late-arriving tombstone must not re-kill it.
+    /// and a tombstone that arrives late must not delete it again.
     #[test]
     fn test_delete_then_resurrect_converges() {
         let id = Uuid::new_v4();
@@ -367,7 +353,7 @@ mod tests {
         assert_eq!(state[&id].data, "resurrected");
     }
 
-    /// The timestamp tie-break must be a deterministic total order and must be
+    /// The timestamp tie break must be a deterministic total order and must be
     /// symmetric: merging A into a store holding B and merging B into a store
     /// holding A must both settle on the same winner.
     #[test]
@@ -393,8 +379,8 @@ mod tests {
         assert_eq!(store.merge_remote(low), MergeResult::Stale);
     }
 
-    /// Gossipsub re-delivers messages; applying the same entry any number of
-    /// times must be a no-op after the first.
+    /// Gossipsub delivers messages more than once; applying the same entry
+    /// again must change nothing after the first time.
     #[test]
     fn test_reapplying_the_same_entry_is_idempotent() {
         let id = Uuid::new_v4();
@@ -417,8 +403,9 @@ mod tests {
         assert_eq!(state[&id].data, "newer");
     }
 
-    /// A peer with a badly skewed clock (far future / far past / zero) must
-    /// not break convergence - the far-future write simply wins everywhere.
+    /// A peer with a badly skewed clock (far future, far past, zero) must
+    /// not break convergence: the write furthest in the future wins
+    /// everywhere.
     #[test]
     fn test_clock_skew_still_converges() {
         let id = Uuid::new_v4();
@@ -431,8 +418,8 @@ mod tests {
         assert_eq!(state[&id].data, "year-292-million");
     }
 
-    /// Two real replicas performing local edits (wall-clock timestamps, not
-    /// hand-written ones) must converge once they exchange entries, no matter
+    /// Two real replicas making local edits (wall clock timestamps, not
+    /// ones written by hand) must converge once they exchange entries, no matter
     /// which direction the messages flow first.
     #[test]
     fn test_two_replicas_converge_after_exchanging_local_edits() {
@@ -444,15 +431,11 @@ mod tests {
         b.merge_remote(created.clone());
 
         // Both edit it concurrently, then A deletes a second entry B knows of.
-        let a_edit = a
-            .update_local(created.id, DataType::Request, "a-v2".into())
-            .unwrap();
-        let b_edit = b
-            .update_local(created.id, DataType::Request, "b-v2".into())
-            .unwrap();
+        let a_edit = a.update_local(created.id, DataType::Request, "a-v2".into());
+        let b_edit = b.update_local(created.id, DataType::Request, "b-v2".into());
         let other = a.apply_local(DataType::Environment, "env".into());
         b.merge_remote(other.clone());
-        let removed = a.delete_local(other.id).unwrap();
+        let removed = a.delete_local(other.id);
 
         // Exchange everything, in opposite orders on each side.
         for op in [&b_edit, &removed] {
@@ -487,9 +470,7 @@ mod tests {
         let future = timestamp_now() + 10_000_000;
         store.merge_remote(entry(id, future, "aaaa", "remote", false));
 
-        let mine = store
-            .update_local(id, DataType::Request, "mine".into())
-            .unwrap();
+        let mine = store.update_local(id, DataType::Request, "mine".into());
         assert!(mine.timestamp > future);
         assert_eq!(store.get(&id).unwrap().data, "mine");
 

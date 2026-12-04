@@ -18,21 +18,33 @@ use crate::symbols::{
 };
 use crate::workspace::{workspace_goto_depends, workspace_symbols};
 
+/// Name the server reports to the editor.
+const SERVER_NAME: &str = "protide-lsp";
+
 /// Text of a document the editor has not opened. Only `file:` URIs name a
 /// file; the path is decoded from the URI, not taken from its escaped form.
 async fn read_uri(uri: &Url) -> Option<String> {
     let path = uri.to_file_path().ok()?;
-    tokio::fs::read_to_string(path).await.ok()
+    match tokio::fs::read_to_string(&path).await {
+        Ok(text) => Some(text),
+        Err(e) => {
+            tracing::warn!("could not read {}: {e}", path.display());
+            None
+        }
+    }
 }
 
-pub struct HttpLsp {
-    pub client: Client,
-    pub docs: Arc<RwLock<HashMap<Url, String>>>,
+/// The language server: open documents and the workspace root.
+pub(crate) struct HttpLsp {
+    client: Client,
+    /// Text of every document the editor has open, newer than the disk copy.
+    docs: Arc<RwLock<HashMap<Url, String>>>,
     root_uri: OnceLock<Url>,
 }
 
 impl HttpLsp {
-    pub fn new(client: Client) -> Self {
+    /// A server with no open documents and no root until `initialize`.
+    pub(crate) fn new(client: Client) -> Self {
         Self {
             client,
             docs: Arc::new(RwLock::new(HashMap::new())),
@@ -40,7 +52,8 @@ impl HttpLsp {
         }
     }
 
-    pub async fn get_content(&self, uri: &Url) -> Option<String> {
+    /// The open document's text, else the file on disk.
+    async fn get_content(&self, uri: &Url) -> Option<String> {
         if let Some(text) = self.docs.read().await.get(uri) {
             return Some(text.clone());
         }
@@ -70,8 +83,10 @@ impl HttpLsp {
 #[tower_lsp::async_trait]
 impl LanguageServer for HttpLsp {
     async fn initialize(&self, params: InitializeParams) -> Result<InitializeResult> {
-        if let Some(uri) = params.root_uri {
-            let _ = self.root_uri.set(uri);
+        if let Some(uri) = params.root_uri
+            && self.root_uri.set(uri).is_err()
+        {
+            tracing::warn!("initialize arrived twice; keeping the first workspace root");
         }
         Ok(InitializeResult {
             capabilities: ServerCapabilities {
@@ -119,7 +134,7 @@ impl LanguageServer for HttpLsp {
                 ..Default::default()
             },
             server_info: Some(ServerInfo {
-                name: "protide-lsp".to_string(),
+                name: SERVER_NAME.to_string(),
                 version: Some(env!("CARGO_PKG_VERSION").to_string()),
             }),
         })
@@ -127,7 +142,7 @@ impl LanguageServer for HttpLsp {
 
     async fn initialized(&self, _: InitializedParams) {
         self.client
-            .log_message(MessageType::INFO, "protide-lsp initialized")
+            .log_message(MessageType::INFO, format!("{SERVER_NAME} initialized"))
             .await;
     }
 
@@ -223,7 +238,7 @@ impl LanguageServer for HttpLsp {
             return Ok(Some(result));
         }
 
-        // Multi-file: @depends not found in same file - search workspace
+        // An `@depends` target missing from this file may live in another one.
         if let Some(line) = content.lines().nth(pos.line as usize)
             && let Some(dep) = depends_at(line, pos.character as usize)
             && let Some(root_path) = self.root_path()

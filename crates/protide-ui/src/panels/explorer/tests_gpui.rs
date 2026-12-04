@@ -5,7 +5,7 @@ use crate::test_support::TempDir;
 use gpui::{AppContext as _, Entity, TestAppContext, WeakEntity};
 use std::path::{Path, PathBuf};
 
-/// An `ExplorerPanel` with no `MainWindow` behind it - none of the tree code
+/// An `ExplorerPanel` with no `MainWindow` behind it; none of the tree code
 /// under test reaches back through that handle.
 fn panel(cx: &mut TestAppContext) -> Entity<ExplorerPanel> {
     cx.new(|cx| ExplorerPanel::new(cx, WeakEntity::new_invalid()))
@@ -294,7 +294,7 @@ fn collapse_all_closes_nested_folders_too(cx: &mut TestAppContext) {
         assert_eq!(
             p.flatten_collection_items(&p.collection_items, 0).len(),
             2,
-            "collapse-all must reach folders nested inside other folders"
+            "Collapse All must reach folders nested inside other folders"
         );
         assert!(!p.collection_items[0].children[0].expanded);
     });
@@ -363,114 +363,6 @@ fn editing_an_environment_asks_for_the_environments_view(cx: &mut TestAppContext
         *seen.borrow(),
         [ExplorerEvent::ShowView(SidebarView::Environments)]
     );
-}
-
-fn key(keys: &str) -> gpui::KeyDownEvent {
-    gpui::KeyDownEvent {
-        keystroke: gpui::Keystroke::parse(keys).unwrap(),
-        is_held: false,
-        prefer_character_input: false,
-    }
-}
-
-/// REGRESSION: env inputs only honoured ctrl, so cmd-a and cmd-v did
-/// nothing on macOS.
-#[gpui::test]
-fn env_inputs_select_all_and_paste_with_the_platform_modifier(cx: &mut TestAppContext) {
-    let p = panel(cx);
-    cx.write_to_clipboard(gpui::ClipboardItem::new_string("staging".into()));
-    p.update(cx, |p, cx| {
-        p.new_env_name = "dev".into();
-        p.active_edit = Some(super::EnvEditTarget::NewEnvName);
-        p.edit_selection = 3..3;
-        for keys in ["secondary-a", "secondary-v"] {
-            p.handle_edit_key(&key(keys), cx);
-        }
-        assert_eq!(p.new_env_name, "staging");
-    });
-}
-
-#[gpui::test]
-fn a_shortcut_letter_is_never_typed_into_an_env_input(cx: &mut TestAppContext) {
-    let p = panel(cx);
-    p.update(cx, |p, cx| {
-        p.active_edit = Some(super::EnvEditTarget::NewEnvName);
-        p.handle_edit_key(&key("secondary-q->q"), cx);
-        assert_eq!(p.new_env_name, "");
-    });
-}
-
-/// Types `keys` into the New Environment input holding `text` with the
-/// cursor at char `cursor`, returning the text and selection afterwards.
-fn edit_new_env(
-    cx: &mut TestAppContext,
-    text: &str,
-    cursor: usize,
-    keys: &[&str],
-) -> (String, std::ops::Range<usize>) {
-    let p = panel(cx);
-    p.update(cx, |p, cx| {
-        p.new_env_name = text.into();
-        p.active_edit = Some(super::EnvEditTarget::NewEnvName);
-        p.edit_selection = cursor..cursor;
-        for keys in keys {
-            p.handle_edit_key(&key(keys), cx);
-        }
-        (p.new_env_name.clone(), p.edit_selection.clone())
-    })
-}
-
-/// REGRESSION: env inputs kept the cursor in bytes while rendering and the
-/// mouse speak chars, so multibyte text split a char or panicked.
-#[gpui::test]
-fn env_inputs_insert_after_multibyte_text_by_char(cx: &mut TestAppContext) {
-    assert_eq!(
-        edit_new_env(cx, "日本", 2, &["x->x"]),
-        ("日本x".into(), 3..3)
-    );
-    assert_eq!(
-        edit_new_env(cx, "日本", 1, &["é->é"]),
-        ("日é本".into(), 2..2)
-    );
-}
-
-#[gpui::test]
-fn env_inputs_backspace_a_whole_multibyte_char(cx: &mut TestAppContext) {
-    assert_eq!(
-        edit_new_env(cx, "a😀b", 2, &["backspace"]),
-        ("ab".into(), 1..1)
-    );
-    assert_eq!(
-        edit_new_env(cx, "日本", 2, &["backspace"]),
-        ("日".into(), 1..1)
-    );
-}
-
-#[gpui::test]
-fn env_inputs_delete_a_selected_multibyte_char(cx: &mut TestAppContext) {
-    assert_eq!(
-        edit_new_env(cx, "éa", 0, &["shift-right", "backspace"]),
-        ("a".into(), 0..0)
-    );
-}
-
-#[gpui::test]
-fn env_inputs_select_all_of_multibyte_text_and_type_over_it(cx: &mut TestAppContext) {
-    assert_eq!(
-        edit_new_env(cx, "日本語", 0, &["secondary-a", "x->x"]),
-        ("x".into(), 1..1)
-    );
-}
-
-#[gpui::test]
-fn env_inputs_move_one_char_over_multibyte_text(cx: &mut TestAppContext) {
-    let right = ["right", "right", "right", "right"];
-    assert_eq!(edit_new_env(cx, "日本", 0, &right), ("日本".into(), 2..2));
-    assert_eq!(
-        edit_new_env(cx, "日本", 2, &["left", "x->x"]),
-        ("日x本".into(), 2..2)
-    );
-    assert_eq!(edit_new_env(cx, "é😀", 0, &["end"]), ("é😀".into(), 2..2));
 }
 
 #[gpui::test]

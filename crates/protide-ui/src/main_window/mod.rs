@@ -74,7 +74,8 @@ fn dock_pref(tab: DockTab) -> String {
     format!("main.dock_height.{}", tab as usize)
 }
 
-/// Main window containing the application layout
+/// The root view: owns every panel and the dock, routes global actions,
+/// and persists layout and session state.
 pub struct MainWindow {
     pub(super) explorer: Entity<ExplorerPanel>,
     pub(super) runner_panel: Entity<RunnerPanel>,
@@ -117,7 +118,7 @@ pub struct MainWindow {
     pub(super) open_menu: Option<u8>,
     /// Keeps the on_app_quit subscription alive for the lifetime of the window.
     pub(super) _quit_sub: gpui::Subscription,
-    /// Keeps the appearance-change subscription alive so the theme keeps
+    /// Keeps the subscription to appearance changes alive so the theme keeps
     /// tracking the OS light/dark setting for the lifetime of the window.
     pub(super) _appearance_sub: gpui::Subscription,
     /// The explorer's view requests, the response panel's collapse button
@@ -416,8 +417,8 @@ mod tests {
         assert_eq!(dock(cx), None, "closes on its own tab");
     }
 
-    /// Drives the real `ShowHelp` action through GPUI's action-dispatch
-    /// system (in-process, no OS input) to prove `close_all_overlays()` is
+    /// Drives the real `ShowHelp` action through GPUI's action dispatch
+    /// system (in process, no OS input) to prove `close_all_overlays()` is
     /// actually wired into the on_action handler registered in render() -
     /// opening Help while a top menu is open must close the menu, not
     /// stack both overlays as it used to.

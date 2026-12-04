@@ -63,11 +63,11 @@ pub(crate) fn tools_list() -> Value {
                     },
                     "pre_script": {
                         "type": "string",
-                        "description": "JavaScript pre-request script. Available globals: request.setUrl(url), request.setHeader(name, value), request.removeHeader(name), request.setBody(body), env.set(name, value), env.get(name), env.has(name), console.log(...)"
+                        "description": "JavaScript run before the request is sent. Available globals: request.setUrl(url), request.setHeader(name, value), request.removeHeader(name), request.setBody(body), env.set(name, value), env.get(name), env.has(name), console.log(...)"
                     },
                     "post_script": {
                         "type": "string",
-                        "description": "JavaScript post-response script. Available globals: response.status, response.statusText, response.body, response.headers, response.time, response.size, response.json(), response.getHeader(name), env.set(name, value), console.log(...)"
+                        "description": "JavaScript run after the response arrives. Available globals: response.status, response.statusText, response.body, response.headers, response.time, response.size, response.json(), response.getHeader(name), env.set(name, value), console.log(...)"
                     },
                     "tests": {
                         "type": "string",

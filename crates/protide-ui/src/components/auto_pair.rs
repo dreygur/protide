@@ -149,7 +149,7 @@ fn copy_string(chars: &mut impl Iterator<Item = char>, out: &mut String) {
     }
 }
 
-/// Re-indents valid JSON token by token. Values keep their exact spelling,
+/// Indents valid JSON again, token by token. Values keep their exact spelling,
 /// which a parse and print round trip through `f64` would not. `None` when
 /// `text` is not JSON.
 pub(super) fn format_json(text: &str) -> Option<String> {

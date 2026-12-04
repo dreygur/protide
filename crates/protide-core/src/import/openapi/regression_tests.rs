@@ -1,3 +1,5 @@
+//! Imports that once went wrong, each pinned by a test.
+
 use super::parse_openapi;
 use http_parser::Request;
 

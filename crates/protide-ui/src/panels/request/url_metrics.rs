@@ -1,10 +1,10 @@
 //! Text metrics for the URL input: cell width, horizontal scroll, and the
-//! click-to-character mapping that has to agree with what was painted.
+//! mapping from a click to a character, which has to agree with what was painted.
 
 use super::*;
 
 /// Font size the URL text is painted at. `render_url_text` must pass this to
-/// the renderer: painting, horizontal scrolling and click-to-index mapping all
+/// the renderer: painting, horizontal scrolling and mapping clicks to indices all
 /// assume one cell width, and they disagree silently if it is written twice.
 pub(super) const URL_FONT_SIZE: f32 = 13.0;
 
@@ -38,7 +38,7 @@ impl RequestPanel {
         }
     }
 
-    /// Character index under a click at window-space `x`.
+    /// Character index under a click at `x` in window coordinates.
     ///
     /// `url_render_scroll` is the scroll the last painted frame used, so a
     /// scrolled URL maps the character the user actually clicked rather than

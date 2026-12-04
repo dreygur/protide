@@ -1,13 +1,13 @@
-//! Socket.IO client tests against the loopback [`SioTestServer`].
+//! Socket.IO client tests against the loopback [`MockSioServer`].
 
 use std::time::Duration;
 
+use super::mock_sio_server::MockSioServer;
 use super::sio::*;
-use super::sio_test_server::SioTestServer;
 
 const EVENT_TIMEOUT: Duration = Duration::from_secs(10);
 
-fn params(server: &SioTestServer) -> SioConnectionParams {
+fn params(server: &MockSioServer) -> SioConnectionParams {
     SioConnectionParams {
         url: server.url(),
         namespace: "/".to_string(),
@@ -61,7 +61,7 @@ fn emit(handle: &SioHandle, namespace: &str, event_name: &str, payload: &str) {
 
 #[test]
 fn handshake_sends_configured_headers() {
-    let server = SioTestServer::spawn();
+    let server = MockSioServer::spawn();
     let _handle = connect(SioConnectionParams {
         headers: vec![("X-Token".to_string(), "abc123".to_string())],
         ..params(&server)
@@ -74,7 +74,7 @@ fn handshake_sends_configured_headers() {
 /// or backslash in its name reached the server as a different room.
 #[test]
 fn room_names_reach_the_server_unchanged() {
-    let server = SioTestServer::spawn();
+    let server = MockSioServer::spawn();
     let handle = connect(params(&server));
     let room = r#"we"ird\b room"#;
 
@@ -92,7 +92,7 @@ fn room_names_reach_the_server_unchanged() {
 
 #[test]
 fn connect_carries_the_auth_object() {
-    let server = SioTestServer::spawn();
+    let server = MockSioServer::spawn();
     let _handle = connect(SioConnectionParams {
         namespace: "/admin".to_string(),
         auth: Some(r#" { "token": "t1" } "#.to_string()),
@@ -109,7 +109,7 @@ fn connect_carries_the_auth_object() {
 /// as the malformed CONNECT `40admin,`; emits had the same flaw.
 #[test]
 fn a_namespace_without_its_slash_is_normalized() {
-    let server = SioTestServer::spawn();
+    let server = MockSioServer::spawn();
     let handle = connect(SioConnectionParams {
         namespace: " admin".to_string(),
         ..params(&server)
@@ -124,7 +124,7 @@ fn a_namespace_without_its_slash_is_normalized() {
 
 #[test]
 fn a_refused_connect_reports_the_reason() {
-    let server = SioTestServer::spawn_refusing("denied");
+    let server = MockSioServer::spawn_refusing("denied");
     let handle = TungsteniteSocketIoExecutor::connect(params(&server));
     match next_event(&handle) {
         SioUiEvent::Error(msg) => assert!(msg.contains("denied"), "{msg}"),
@@ -136,7 +136,7 @@ fn a_refused_connect_reports_the_reason() {
 /// so the server opened a second socket for the namespace.
 #[test]
 fn a_ping_before_the_ack_does_not_resend_connect() {
-    let server = SioTestServer::spawn_pinging();
+    let server = MockSioServer::spawn_pinging();
     let handle = connect(params(&server));
     emit(&handle, "/", "after", "1");
     next_received(&handle);
@@ -147,7 +147,7 @@ fn a_ping_before_the_ack_does_not_resend_connect() {
 #[test]
 fn a_binary_event_arrives_with_its_attachment() {
     use tokio_tungstenite::tungstenite::Message;
-    let server = SioTestServer::spawn_sending(vec![
+    let server = MockSioServer::spawn_sending(vec![
         Message::Text(r#"451-["file",{"_placeholder":true,"num":0}]"#.into()),
         Message::Binary(vec![1, 2].into()),
     ]);
@@ -160,7 +160,7 @@ fn a_binary_event_arrives_with_its_attachment() {
 /// REGRESSION: Disconnect dropped the socket without a SIO DISCONNECT.
 #[test]
 fn disconnect_tells_the_server() {
-    let server = SioTestServer::spawn();
+    let server = MockSioServer::spawn();
     let handle = connect(params(&server));
     handle
         .cmd_tx
@@ -179,7 +179,7 @@ fn disconnect_tells_the_server() {
 /// leave while the first namespace keeps working.
 #[test]
 fn extra_namespace_connects_emits_and_disconnects() {
-    let server = SioTestServer::spawn();
+    let server = MockSioServer::spawn();
     let handle = connect(SioConnectionParams {
         auth: Some(r#"{"k":1}"#.to_string()),
         ..params(&server)

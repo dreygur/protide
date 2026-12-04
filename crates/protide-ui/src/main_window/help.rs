@@ -168,7 +168,7 @@ impl MainWindow {
                             text::BODY,
                             c.text_soft,
                             FontWeight::NORMAL,
-                            "Free and open-source API testing tool".into_any_element(),
+                            "Free, open source API testing tool".into_any_element(),
                         ))
                         .child(div().w_full().h(px(1.0)).bg(c.border_control))
                         .child(

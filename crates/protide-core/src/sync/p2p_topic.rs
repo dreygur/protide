@@ -4,7 +4,18 @@ use argon2::{Algorithm, Argon2, Params, Version};
 
 /// Shared CRDT topic for nodes without a pairing code.
 pub(super) const GOSSIP_TOPIC: &str = "protide-crdt";
+/// Prefix of every handshake topic, which tells them apart from sync
+/// topics on arrival.
 pub(super) const PAKE_TOPIC_PREFIX: &str = "protide-pake-";
+
+/// Length of the derived key and of the group secret.
+const KEY_LEN: usize = 32;
+
+/// Hex characters of a topic hash: 128 bits, ample against collisions.
+const TOPIC_HASH_HEX: usize = 32;
+
+/// Key derivation context of the sync topic of a group.
+const SYNC_TOPIC_CONTEXT: &str = "protide sync topic v1";
 
 /// Fixed salt for the topic derivation. It is an application identifier,
 /// not a secret: it only stops precomputed tables built for other apps
@@ -33,15 +44,15 @@ const TOPIC_KDF_LANES: u32 = 1;
 /// code space an observer could hash every code and match the topic. The
 /// slow, memory hard KDF makes that enumeration impractical. This is slow
 /// on purpose, so call it off the UI thread.
-fn pairing_key(pairing_code: &str) -> [u8; 32] {
+fn pairing_key(pairing_code: &str) -> [u8; KEY_LEN] {
     let params = Params::new(
         TOPIC_KDF_MEMORY_KIB,
         TOPIC_KDF_ITERATIONS,
         TOPIC_KDF_LANES,
-        Some(32),
+        Some(KEY_LEN),
     )
     .expect("Argon2 parameters are valid constants");
-    let mut key = [0u8; 32];
+    let mut key = [0u8; KEY_LEN];
     Argon2::new(Algorithm::Argon2id, Version::V0x13, params)
         .hash_password_into(pairing_code.as_bytes(), TOPIC_KDF_SALT, &mut key)
         .expect("salt and output lengths are valid constants");
@@ -50,12 +61,12 @@ fn pairing_key(pairing_code: &str) -> [u8; 32] {
 
 /// Topic name component for `domain`, derived from a 32 byte key.
 /// `domain` keeps topics derived from one key apart.
-fn topic_hash(domain: &str, key: &[u8; 32]) -> String {
+fn topic_hash(domain: &str, key: &[u8; KEY_LEN]) -> String {
     let mut hasher = blake3::Hasher::new();
     hasher.update(domain.as_bytes());
     hasher.update(b":");
     hasher.update(key);
-    hasher.finalize().to_hex()[..32].to_string()
+    hasher.finalize().to_hex()[..TOPIC_HASH_HEX].to_string()
 }
 
 /// Gossipsub topic for PAKE handshakes on `pairing_code`. Runs Argon2id,
@@ -68,8 +79,8 @@ pub(super) fn pake_topic(pairing_code: &str) -> String {
 /// Gossipsub topic for CRDT sync within one paired group. The group secret
 /// is 32 random bytes, so a fast key derivation is enough: the topic cannot
 /// be enumerated and reveals nothing about the secret.
-pub(super) fn sync_topic(group_secret: &[u8; 32]) -> String {
-    let key = blake3::derive_key("protide sync topic v1", group_secret);
+pub(super) fn sync_topic(group_secret: &[u8; KEY_LEN]) -> String {
+    let key = blake3::derive_key(SYNC_TOPIC_CONTEXT, group_secret);
     format!("{}-{}", GOSSIP_TOPIC, topic_hash("crdt", &key))
 }
 

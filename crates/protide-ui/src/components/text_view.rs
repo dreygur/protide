@@ -1,12 +1,19 @@
 use super::text_tints::{Tints, styled};
 use gpui::{Hsla, div, prelude::*, px};
-/// Order a selection low-to-high and clamp it to the text.
+
+/// Opacity of the accent behind selected text in an edited field.
+pub const SELECTION_ALPHA: f32 = 0.25;
+
+/// Smallest wrap width a focused field uses.
+const MIN_CHARS_PER_LINE: usize = 10;
+
+/// Order a selection from low to high and clamp it to the text.
 ///
 /// `selection` is a **character** range (that is what `index_for_x`,
 /// `find_word_*` and `char_to_byte_offset` all speak), so it must be clamped by
-/// the character count. Clamping by `text.len()` - the *byte* length - lets a
-/// stale selection over multi-byte text stay larger than the text really is,
-/// and every caller below multiplies these numbers by a per-character width, so
+/// the character count. Clamping by `text.len()`, the *byte* length, lets a
+/// stale selection over multibyte text stay larger than the text really is,
+/// and every caller below multiplies these numbers by a width per character, so
 /// the cursor and highlight get drawn past the end of the string.
 fn normalized_selection(text: &str, selection: &std::ops::Range<usize>) -> (usize, usize) {
     let n = text.chars().count();
@@ -18,31 +25,30 @@ fn normalized_selection(text: &str, selection: &std::ops::Range<usize>) -> (usiz
 
 /// What a read only or edited text field draws.
 pub struct TextView<'a> {
+    /// The whole text; the view cuts or wraps it, never the caller.
     pub text: &'a str,
     /// Character range selected; the cursor sits at its end.
     pub selection: &'a std::ops::Range<usize>,
     /// Focused text shows the cursor and wraps; idle text is cut to fit.
     pub is_focused: bool,
+    /// Size of the fixed width font, which sets the width of every char.
     pub font_size: f32,
+    /// Colour of untinted text.
     pub text_color: Hsla,
     /// Shown, in `placeholder_color`, while the idle text is empty.
     pub placeholder: Option<&'a str>,
+    /// Colour of `placeholder`.
     pub placeholder_color: Hsla,
     /// Idle text past this many chars ends in an ellipsis; when focused, the
     /// text wraps at this width instead.
     pub max_chars: Option<usize>,
+    /// Fill behind the selected chars.
     pub selection_bg: Hsla,
     /// Horizontal pixel scroll of a single line; 0.0 for none.
     pub scroll_x: f32,
     /// Colour runs over the text, such as `{{variables}}`.
     pub tints: Tints<'a>,
 }
-
-/// Opacity of the accent behind selected text in an edited field.
-pub const SELECTION_ALPHA: f32 = 0.25;
-
-/// Smallest wrap width a focused field uses.
-const MIN_CHARS_PER_LINE: usize = 10;
 
 /// Draw `view`: the text with its selection highlight and cursor.
 pub fn text_view(view: TextView<'_>) -> gpui::AnyElement {
@@ -75,7 +81,7 @@ pub fn text_view(view: TextView<'_>) -> gpui::AnyElement {
                 .child(ph.to_string())
                 .into_any_element();
         }
-        // Empty but focused - show cursor
+        // Empty but focused: show the cursor
         return div()
             .flex()
             .items_center()
@@ -110,19 +116,19 @@ pub fn text_view(view: TextView<'_>) -> gpui::AnyElement {
             .into_any_element();
     }
 
-    // Focused: show full text with multi-line wrapping
+    // Focused: show full text wrapped over several lines
     let (sel_start, sel_end) = normalized_selection(text, selection);
     let has_sel = sel_start != sel_end;
     let cursor_pos = sel_end;
 
-    // Character width for fixed-width rendering
+    // Character width for fixed width rendering
     let char_width = font_size * 0.6;
 
-    // If no chars_per_line specified, render single line with fixed-width chars
+    // If no chars_per_line specified, render single line with fixed width chars
     let cpl = match chars_per_line {
         Some(c) if c > 0 => c,
         _ => {
-            // Single line with fixed-width character rendering
+            // Single line with fixed width character rendering
             return div()
                 .flex()
                 .items_center()
@@ -191,7 +197,7 @@ pub fn text_view(view: TextView<'_>) -> gpui::AnyElement {
         })
         .collect();
 
-    // Build multi-line display with fixed-width character rendering
+    // Build the display over several lines with fixed width character rendering
     let line_height = font_size + 4.0;
 
     div()
@@ -274,7 +280,7 @@ pub fn text_view(view: TextView<'_>) -> gpui::AnyElement {
 mod tests {
     use super::*;
 
-    /// Build a range from runtime values - a literal `b..a` with a > b trips
+    /// Build a range from runtime values: a literal `b..a` with a > b trips
     /// clippy::reversed_empty_ranges even where reversal is the point.
     fn rng(a: usize, b: usize) -> std::ops::Range<usize> {
         a..b
@@ -328,11 +334,11 @@ mod tests {
         }
     }
 
-    // FIXED: the focused-render path clamped its selection with
+    // FIXED: the focused render path clamped its selection with
     // `.min(text.len())`. The selection is a *character* range but `len()` is a
-    // *byte* count, so over multi-byte text the clamp was far too loose and a
+    // *byte* count, so over multibyte text the clamp was far too loose and a
     // stale selection drew the cursor / highlight past the end of the string
-    // (every use of these numbers scales them by a per-character width).
+    // (every use of these numbers scales them by a width per character).
     #[test]
     fn a_selection_is_clamped_by_character_count_not_byte_length() {
         // "日本語" is 3 characters but 9 bytes.

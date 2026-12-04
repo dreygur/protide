@@ -24,7 +24,7 @@ fn method_label(method: &str) -> &str {
 }
 
 impl ExplorerPanel {
-    /// Render a single collection item row (non-recursive)
+    /// One tree row for `item`; its children are rows of their own.
     pub(super) fn render_collection_item_row(
         &self,
         item: CollectionItem,
@@ -136,7 +136,7 @@ impl ExplorerPanel {
                         .child(display_name),
                 )
             })
-            .when(is_renaming, |el| el.child(self.render_rename_input(cx)))
+            .when(is_renaming, |el| el.children(self.render_rename_input()))
             .when(is_dirty, |el| {
                 el.child(
                     div()

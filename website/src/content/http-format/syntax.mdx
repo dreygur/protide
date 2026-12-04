@@ -1,12 +1,12 @@
 ---
 title: .http Syntax
-description: How Protide parses .http files - request separators, methods, headers, bodies, comments, and script blocks.
+description: How Protide parses .http files, covering request separators, methods, headers, bodies, comments, and script blocks.
 ---
 
 # .http file syntax
 
 A `.http` file holds one or more requests. Protide parses it with its own `http-parser` crate, which
-follows the familiar REST-client format and adds annotations for protocols, scripts, and chaining.
+follows the familiar REST client format and adds annotations for protocols, scripts, and chaining.
 
 ## Anatomy of a request
 
@@ -36,18 +36,18 @@ Reading top to bottom:
 | Line | Meaning |
 | --- | --- |
 | `### Create User` | Request separator. Everything until the next `###` belongs to this request; the trailing text is a title comment. |
-| `# @name`, `# @description` | [Annotations](/docs/http-format/annotations) — metadata for this request. |
+| `# @name`, `# @description` | [Annotations](/docs/http-format/annotations): metadata for this request. |
 | `POST {{base_url}}/users` | Request line: method, then URL. |
 | `Content-Type: ...` | Headers, one `Key: Value` per line. |
 | *(blank line)* | Separates headers from body. |
-| `{ ... }` | Body — everything until the next `#` line or `###`. |
+| `{ ... }` | Body: everything until the next `#` line or `###`. |
 | `# @set` | Extracts a value from the response into a variable. |
 | `# @tests` | Starts a script block; the following lines are JavaScript. |
 
 ## Request separators
 
-`###` starts a new request. Text after it is treated as a comment, so it doubles as a human-readable
-title:
+`###` starts a new request. Text after it is treated as a comment, so it doubles as a title for people
+to read:
 
 ```http
 ### List all posts
@@ -64,7 +64,7 @@ A file without any `###` is a single request.
 The method must be the first token on the request line. Recognised methods:
 
 `GET`, `POST`, `PUT`, `PATCH`, `DELETE`, `HEAD`, `OPTIONS`, `CONNECT`, `TRACE`, plus the
-protocol-specific `WEBSOCKET` (alias `WS`) and `GRPC`.
+protocol specific `WEBSOCKET` (alias `WS`) and `GRPC`.
 
 The URL may be on the same line or the next one, and may contain `{{variable}}` placeholders:
 
@@ -72,7 +72,7 @@ The URL may be on the same line or the next one, and may contain `{{variable}}` 
 GET {{base_url}}/posts?userId={{user_id}}
 ```
 
-URLs are also recognised by scheme — `http://`, `https://`, `ws://`, `wss://`, `grpc://` — or by
+URLs are also recognised by scheme (`http://`, `https://`, `ws://`, `wss://`, `grpc://`) or by
 containing a `{{variable}}`.
 
 ## Headers
@@ -86,7 +86,7 @@ X-Protide-Test: hello
 Accept: application/json
 ```
 
-**Disabled headers** round-trip as comments. Unchecking a header row in the UI writes it as
+**Disabled headers** round trip as comments. Unchecking a header row in the UI writes it as
 `# Key: Value`, and reading the file back restores it as a disabled row:
 
 ```http
@@ -98,7 +98,7 @@ Accept: application/json
 ## Bodies
 
 The body is everything after the blank line that follows the headers, until a `#` line or the next
-`###`. JSON, XML, and plain text all work as-is:
+`###`. JSON, XML, and plain text all work as they are:
 
 ```http
 POST https://httpbin.org/post
@@ -135,7 +135,7 @@ Authorization: Bearer my-secret-token
 ## Script blocks
 
 `# @pre-script`, `# @post-script`, and `# @tests` start a JavaScript block. The block runs until the
-next annotation (`# @…`) or the next `###` — there is no closing delimiter:
+next annotation (`# @...`) or the next `###`. There is no closing delimiter:
 
 ```http
 POST https://httpbin.org/post
@@ -150,13 +150,13 @@ expect(response.status).toBe(200);
 ```
 
 <Callout type="warning">
-Protide does **not** support the `> {% … %}` script syntax used by some other REST clients. Use the
+Protide does **not** support the `> {% ... %}` script syntax used by some other REST clients. Use the
 annotation blocks above.
 </Callout>
 
 ## What is not supported
 
-- **File-level variable declarations.** `@name = value` lines at the top of a file are not parsed;
+- **File level variable declarations.** `@name = value` lines at the top of a file are not parsed;
   define variables in an [environment](/docs/workspace/environments) instead.
-- **`> file.json` body references** and response-ref (`<>`) directives.
+- **`> file.json` body references** and response reference (`<>`) directives.
 - **Unknown annotations** are ignored rather than rejected, so extra metadata is harmless.

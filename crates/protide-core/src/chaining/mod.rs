@@ -7,6 +7,21 @@ use http_parser::VariableExtraction;
 use jsonpath_rust::{JsonPath, JsonPathValue};
 use serde_json::Value;
 
+/// Why a value could not be extracted. Clone, as each failed extraction of
+/// one body carries the same parse error.
+#[derive(Debug, Clone, thiserror::Error)]
+pub enum ChainError {
+    /// The response body is not JSON.
+    #[error("Response is not valid JSON: {0}")]
+    NotJson(String),
+    /// The expression is not JSONPath.
+    #[error("Invalid JSONPath '{expr}': {detail}")]
+    InvalidPath { expr: String, detail: String },
+    /// The expression matched nothing in the body.
+    #[error("No match found for JSONPath '{expr}'")]
+    NoMatch { expr: String },
+}
+
 /// Result of extracting a variable from a response
 #[derive(Debug, Clone)]
 pub struct ExtractionResult {
@@ -16,8 +31,13 @@ pub struct ExtractionResult {
     pub value: String,
     /// Whether extraction was successful
     pub success: bool,
-    /// Error message if extraction failed
-    pub error: Option<String>,
+    /// Why the extraction failed, when it did
+    pub error: Option<ChainError>,
+}
+
+/// `body` parsed as JSON.
+fn parse_body(body: &str) -> Result<Value, ChainError> {
+    serde_json::from_str(body).map_err(|e| ChainError::NotJson(e.to_string()))
 }
 
 /// Convert a JSON value to a string for use as a variable
@@ -33,9 +53,11 @@ fn value_to_string(value: &Value) -> String {
 }
 
 /// The first match of `expr` in `json`, as a variable value.
-fn extract_single(json: &Value, expr: &str) -> Result<String, String> {
-    let path =
-        JsonPath::try_from(expr).map_err(|e| format!("Invalid JSONPath '{}': {}", expr, e))?;
+fn extract_single(json: &Value, expr: &str) -> Result<String, ChainError> {
+    let path = JsonPath::try_from(expr).map_err(|e| ChainError::InvalidPath {
+        expr: expr.to_string(),
+        detail: e.to_string(),
+    })?;
 
     // `find_slice` never returns an empty Vec: when nothing matches
     // (out of bounds index, field access on a scalar, etc.) it returns
@@ -43,23 +65,22 @@ fn extract_single(json: &Value, expr: &str) -> Result<String, String> {
     // real match whose value happens to be JSON `null`, so the variant is
     // checked rather than treating "found anything at all" as success.
     match path.find_slice(json).into_iter().next() {
-        Some(JsonPathValue::NoValue) | None => {
-            Err(format!("No match found for JSONPath '{}'", expr))
-        }
+        Some(JsonPathValue::NoValue) | None => Err(ChainError::NoMatch {
+            expr: expr.to_string(),
+        }),
         Some(found) => Ok(value_to_string(&found.to_data())),
     }
 }
 
 /// Extract variables from a JSON response body
 pub fn extract_variables(body: &str, extractions: &[VariableExtraction]) -> Vec<ExtractionResult> {
-    let json: Result<Value, String> =
-        serde_json::from_str(body).map_err(|e| format!("Response is not valid JSON: {}", e));
+    let json = parse_body(body);
     extractions
         .iter()
         .map(|extraction| {
             let value = json
                 .as_ref()
-                .map_err(String::clone)
+                .map_err(ChainError::clone)
                 .and_then(|json| extract_single(json, &extraction.expression));
             match value {
                 Ok(value) => ExtractionResult {
@@ -80,9 +101,8 @@ pub fn extract_variables(body: &str, extractions: &[VariableExtraction]) -> Vec<
 }
 
 /// Extract a value using a JSONPath expression (convenience function)
-pub fn extract_jsonpath(body: &str, jsonpath: &str) -> Result<String, String> {
-    let json: Value = serde_json::from_str(body).map_err(|e| format!("Invalid JSON: {}", e))?;
-    extract_single(&json, jsonpath)
+pub fn extract_jsonpath(body: &str, jsonpath: &str) -> Result<String, ChainError> {
+    extract_single(&parse_body(body)?, jsonpath)
 }
 
 #[cfg(test)]
@@ -135,14 +155,14 @@ mod tests {
         assert_eq!(results[1].value, "42");
     }
 
-    /// jsonpath-rust's `find_slice` returns `vec![JsonPathValue::NoValue]`
-    /// (not an empty result set) for an out-of-bounds array index. That's a
+    /// `jsonpath-rust`'s `find_slice` returns `vec![JsonPathValue::NoValue]`
+    /// (not an empty result set) for an array index out of bounds. That's a
     /// placeholder for "nothing matched", distinct from a real match whose
     /// value happens to be JSON `null`. `extract_single` must report this as
-    /// a failed extraction rather than a successful empty-string value, so
-    /// a chained `@set` that points at the wrong array index (e.g.
-    /// off-by-one against a shorter-than-expected page of results) surfaces
-    /// an actionable error instead of silently "succeeding" with "".
+    /// a failed extraction rather than a successful empty string, so a
+    /// chained `@set` that points at the wrong array index (for example one
+    /// past the end of a short page of results) surfaces an actionable error
+    /// instead of silently "succeeding" with "".
     #[test]
     fn test_out_of_bounds_array_index_reports_false_success() {
         let json = r#"{"items": [1, 2, 3]}"#;

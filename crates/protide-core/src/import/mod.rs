@@ -1,6 +1,5 @@
-//! Import functionality for various API formats
-//!
-//! Supports importing from:
+//! Reads requests from other tools' formats so a user can bring an existing
+//! collection into Protide. Supports importing from:
 //! - cURL commands
 //! - Postman Collection v2.1
 //! - OpenAPI/Swagger specifications
@@ -19,51 +18,89 @@ pub use postman::parse_postman;
 use crate::models::Environment;
 use http_parser::Request;
 
+/// Why an import produced no requests at all. A problem with one item of a
+/// collection is a warning on `ImportResult` instead.
+#[derive(Debug, thiserror::Error)]
+pub enum ImportError {
+    #[error("Could not detect import format. Supported: cURL, Postman, OpenAPI, Bruno .bru")]
+    UnknownFormat,
+    #[error("Failed to parse Postman collection: {0}")]
+    PostmanJson(#[source] serde_json::Error),
+    #[error("Failed to parse OpenAPI JSON: {0}")]
+    OpenApiJson(#[source] serde_json::Error),
+    #[error("Failed to parse OpenAPI YAML: {0}")]
+    OpenApiYaml(#[source] serde_yaml::Error),
+    #[error("Failed to interpret OpenAPI spec: not an object")]
+    OpenApiNotObject,
+    /// The source named, such as "cURL command" or "Bruno file", has no URL.
+    #[error("No URL found in {0}")]
+    NoUrl(&'static str),
+    #[error("Unknown HTTP method: {0}")]
+    UnknownMethod(String),
+    /// A quote in a cURL command never closes; the field names its kind.
+    #[error("Unterminated {0} quote")]
+    UnterminatedQuote(&'static str),
+}
+
+/// A JSON value as request text: strings verbatim, anything else as JSON.
+/// Private to `import`, so every importer below shares it.
+fn value_text(value: &serde_json::Value) -> String {
+    match value {
+        serde_json::Value::String(s) => s.clone(),
+        other => other.to_string(),
+    }
+}
+
+/// Method blocks one of which a .bru file holds next to its `meta {` block.
+const BRUNO_METHOD_BLOCKS: [&str; 5] = ["get {", "post {", "put {", "delete {", "patch {"];
+
 /// Supported import formats
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ImportFormat {
+    /// One or more `curl` command lines.
     Curl,
+    /// A Postman Collection v2.1 JSON document.
     Postman,
+    /// An OpenAPI 3 or Swagger 2 document, JSON or YAML.
     OpenApi,
+    /// A single Bruno .bru file.
     Bruno,
 }
 
 impl ImportFormat {
+    /// The format of a JSON document, from its top level keys.
+    fn of_json(json: &serde_json::Value) -> Option<Self> {
+        if json.get("info").and_then(|i| i.get("schema")).is_some() {
+            return Some(Self::Postman);
+        }
+        if json.get("openapi").is_some() || json.get("swagger").is_some() {
+            return Some(Self::OpenApi);
+        }
+        None
+    }
+
     /// Detect format from content
     pub fn detect(content: &str) -> Option<Self> {
         let trimmed = content.trim();
 
-        // cURL command
-        if trimmed.starts_with("curl ") || trimmed.starts_with("curl\t") {
+        if curl::starts_curl(trimmed) {
             return Some(Self::Curl);
         }
 
         // JSON first: a Postman or OpenAPI document can hold Bruno looking
         // text (`meta {`, `post {`) inside a body or script.
-        if let Ok(json) = serde_json::from_str::<serde_json::Value>(trimmed) {
-            if json.get("info").and_then(|i| i.get("schema")).is_some() {
-                return Some(Self::Postman);
-            }
-            if json.get("openapi").is_some() {
-                return Some(Self::OpenApi);
-            }
-            if json.get("swagger").is_some() {
-                return Some(Self::OpenApi);
-            }
+        let json_format = serde_json::from_str::<serde_json::Value>(trimmed)
+            .ok()
+            .and_then(|json| Self::of_json(&json));
+        if json_format.is_some() {
+            return json_format;
         }
 
-        // Bruno .bru format (has "meta {" block)
-        if trimmed.contains("meta {")
-            && (trimmed.contains("get {")
-                || trimmed.contains("post {")
-                || trimmed.contains("put {")
-                || trimmed.contains("delete {")
-                || trimmed.contains("patch {"))
-        {
+        if trimmed.contains("meta {") && BRUNO_METHOD_BLOCKS.iter().any(|b| trimmed.contains(b)) {
             return Some(Self::Bruno);
         }
 
-        // Try YAML (OpenAPI)
+        // OpenAPI written as YAML
         if trimmed.contains("openapi:") || trimmed.contains("swagger:") {
             return Some(Self::OpenApi);
         }
@@ -93,26 +130,27 @@ impl ImportResult {
         Self::default()
     }
 
+    /// Add a request at the collection root, keeping `request_folders` in step.
     pub fn add_request(&mut self, request: Request) {
         self.requests.push(request);
         self.request_folders.push(None);
     }
 
+    /// Add a request under `folder`, a `/` separated path, or the root.
     pub fn add_request_in_folder(&mut self, request: Request, folder: Option<String>) {
         self.requests.push(request);
         self.request_folders.push(folder);
     }
 
+    /// Record something the import left out or changed, to show the user.
     pub fn add_warning(&mut self, warning: impl Into<String>) {
         self.warnings.push(warning.into());
     }
 }
 
-/// Import from any supported format (auto-detect)
-pub fn import(content: &str) -> Result<ImportResult, String> {
-    let format = ImportFormat::detect(content).ok_or_else(|| {
-        "Could not detect import format. Supported: cURL, Postman, OpenAPI, Bruno .bru".to_string()
-    })?;
+/// Import from whichever supported format `content` is detected as.
+pub fn import(content: &str) -> Result<ImportResult, ImportError> {
+    let format = ImportFormat::detect(content).ok_or(ImportError::UnknownFormat)?;
 
     match format {
         ImportFormat::Curl => parse_curl(content),
