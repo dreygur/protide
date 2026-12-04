@@ -1,9 +1,24 @@
 // Mimics the Protide scripts tab: accordion sections for the pre request, post response and tests scripts
 import { tint } from "../../../lib/theme";
 import { Check, ChevronDown, ChevronLeft, ChevronRight } from "../icons";
-import { C, Line, type Tok } from "./code";
+import { C, NumberedLines, type Tok } from "./code";
 
 const DIVIDER = tint("var(--color-border)", 50);
+
+const PRE_SCRIPT: Tok[][] = [
+  [
+    ["request", C.fn],
+    ["."],
+    ["setHeader", C.kw],
+    ["("],
+    ['"X-Trace-Id"', C.str],
+    [", env."],
+    ["get", C.kw],
+    ["("],
+    ['"trace_id"', C.str],
+    ["));"],
+  ],
+];
 
 const POST_SCRIPT: Tok[][] = [
   [["const", C.kw], [" body = response."], ["json", C.fn], ["();"]],
@@ -28,12 +43,14 @@ const TESTS: Tok[][] = [
     ["(response."],
     ["json", C.fn],
     ["()."],
-    ["id", C.fn],
+    ["role", C.fn],
     [")."],
-    ["toBeTruthy", C.kw],
-    ["();"],
+    ["toBe", C.kw],
+    ["("],
+    ['"admin"', C.str],
+    [");"],
   ],
-  [["expect", C.fn], ["(response."], ["time", C.fn], [")."], ["toBeLessThan", C.kw], ["("], ["2000", C.str], [");"]],
+  [["expect", C.fn], ["(response."], ["time", C.fn], [")."], ["toBeLessThan", C.kw], ["("], ["500", C.str], [");"]],
 ];
 
 function SectionRow({
@@ -41,24 +58,18 @@ function SectionRow({
   iconColor,
   title,
   hint,
-  open,
 }: {
   icon: React.ReactNode;
   iconColor: string;
   title: string;
   hint: string;
-  open: boolean;
 }) {
   return (
     <div
       className="flex h-9 w-full cursor-default items-center gap-2 border-b px-3"
       style={{ borderColor: DIVIDER }}
     >
-      {open ? (
-        <ChevronDown size={10} style={{ color: "var(--color-text-muted)" }} />
-      ) : (
-        <ChevronRight size={10} style={{ color: "var(--color-text-muted)" }} />
-      )}
+      <ChevronDown size={10} style={{ color: "var(--color-text-muted)" }} />
       <div
         className="flex h-[18px] w-[18px] shrink-0 items-center justify-center"
         style={{ background: tint(iconColor, 15) }}
@@ -67,6 +78,14 @@ function SectionRow({
       </div>
       <span className="text-[12px] font-semibold text-[var(--color-text-primary)]">{title}</span>
       <span className="text-[10px] text-[var(--color-text-muted)]">{hint}</span>
+    </div>
+  );
+}
+
+function Editor({ lines }: { lines: Tok[][] }) {
+  return (
+    <div className="border-b px-3 py-3 leading-5" style={{ borderColor: DIVIDER }}>
+      <NumberedLines lines={lines} />
     </div>
   );
 }
@@ -83,41 +102,24 @@ export default function ScriptingMockup() {
         iconColor={post}
         title="Pre Script"
         hint="Runs before sending the request"
-        open={false}
       />
+      <Editor lines={PRE_SCRIPT} />
 
       <SectionRow
         icon={<ChevronLeft size={9} style={{ color: ok }} />}
         iconColor={ok}
         title="Post Script"
         hint="Runs after receiving response"
-        open
       />
-      <div
-        className="border-b px-4 py-3 leading-5"
-        style={{ borderColor: DIVIDER, height: 132, overflow: "hidden" }}
-      >
-        <div className="flex flex-col gap-1">
-          {POST_SCRIPT.map((toks, i) => (
-            <Line key={i} toks={toks} />
-          ))}
-        </div>
-      </div>
+      <Editor lines={POST_SCRIPT} />
 
       <SectionRow
         icon={<Check size={9} style={{ color: accent }} />}
         iconColor={accent}
         title="Tests"
         hint="Test assertions using expect()"
-        open
       />
-      <div className="px-4 py-3 leading-5">
-        <div className="flex flex-col gap-1">
-          {TESTS.map((toks, i) => (
-            <Line key={i} toks={toks} />
-          ))}
-        </div>
-      </div>
+      <Editor lines={TESTS} />
     </div>
   );
 }

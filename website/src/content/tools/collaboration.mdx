@@ -11,8 +11,8 @@ yourself.
 
 ## How state converges
 
-Shared state is modelled as CRDTs: last writer wins registers stamped with a logical clock and a
-node id. Concurrent edits converge to the same result on every peer without a merge dialog: for a
+Shared state is modelled as CRDTs: last writer wins registers stamped with a wall clock timestamp
+and a node id. Concurrent edits converge to the same result on every peer without a merge dialog: for a
 given field, the highest timestamp wins, with the node id breaking ties deterministically.
 
 Each install has a stable identity persisted at `<config>/protide/node_id`, so a restart rejoins as

@@ -1,6 +1,7 @@
 // Mimics the Protide request panel: mode dropdown + URL bar + tabs + KV headers table
 import { tint } from "../../../lib/theme";
 import { Check, ChevronDown } from "../icons";
+import { C } from "./code";
 
 const TABS = [
   { label: "Params", count: 0 },
@@ -20,31 +21,50 @@ const HEADER_ROWS = [
 
 const GET = "var(--color-method-get)";
 
+function Kbd({ children }: { children: string }) {
+  return (
+    <span
+      className="flex h-4 min-w-4 items-center justify-center px-[3px] text-[9px]"
+      style={{ background: tint("var(--color-bg-primary)", 15) }}
+    >
+      {children}
+    </span>
+  );
+}
+
 export default function RequestMockup() {
   return (
     <div className="overflow-hidden border border-[var(--color-border)] bg-[var(--color-bg-secondary)] font-mono text-xs shadow-2xl">
       {/* URL bar (h=48px): mode + method + url + send */}
-      <div className="flex h-12 items-center gap-2 border-b border-[var(--color-border)] bg-[var(--color-bg-primary)] px-3">
-        <div className="flex h-7 w-[88px] shrink-0 cursor-default items-center justify-between gap-1 border border-[var(--color-border)] bg-[var(--color-bg-secondary)] px-2">
+      <div className="flex h-12 items-center gap-1.5 border-b border-[var(--color-border)] bg-[var(--color-bg-primary)] px-3">
+        <div className="flex h-7 w-[64px] shrink-0 cursor-default items-center justify-between gap-1 border border-[var(--color-border)] bg-[var(--color-bg-secondary)] px-2">
           <span className="text-[12px] font-medium text-[var(--color-text-primary)]">HTTP</span>
           <ChevronDown size={9} style={{ color: "var(--color-text-muted)" }} />
         </div>
         <div
-          className="flex h-7 w-[64px] shrink-0 cursor-default items-center justify-center gap-1 border px-2 text-[11px] font-bold"
-          style={{ color: GET, background: tint(GET, 10), borderColor: tint(GET, 20) }}
+          className="flex h-7 w-[60px] shrink-0 cursor-default items-center justify-between gap-1 border border-[var(--color-border)] bg-[var(--color-bg-secondary)] px-2 text-[11px] font-bold"
+          style={{ color: GET }}
         >
           GET
-          <ChevronDown size={9} style={{ opacity: 0.7 }} />
+          <ChevronDown size={9} style={{ color: "var(--color-text-muted)" }} />
         </div>
         <div className="flex h-7 min-w-0 flex-1 items-center overflow-hidden border border-[var(--color-border)] bg-[var(--color-bg-tertiary)] px-2.5 text-[12px]">
-          <span className="text-[var(--color-text-muted)]">https://</span>
-          <span className="text-[var(--color-text-primary)]">api.example.com/users</span>
+          <span style={{ color: C.kw }}>{"{{baseUrl}}"}</span>
+          <span className="text-[var(--color-text-primary)]">/users/42</span>
         </div>
         <div
-          className="flex h-7 shrink-0 cursor-default items-center justify-center px-3 text-[12px] font-semibold"
+          className="flex h-7 shrink-0 cursor-default items-center justify-center gap-1.5 px-3 text-[12px] font-semibold"
           style={{ background: "var(--color-accent)", color: "var(--color-bg-primary)" }}
         >
           Send
+          <Kbd>⌘</Kbd>
+          <Kbd>↵</Kbd>
+        </div>
+        <div className="flex h-7 shrink-0 cursor-default items-center border border-[var(--color-border)] px-3 text-[12px] text-[var(--color-text-primary)]">
+          Save
+        </div>
+        <div className="flex h-7 w-7 shrink-0 cursor-default items-center justify-center border border-[var(--color-border)] text-[12px] text-[var(--color-text-secondary)]">
+          ⋯
         </div>
       </div>
 
@@ -69,8 +89,8 @@ export default function RequestMockup() {
               <span
                 className="px-[5px] py-px text-[10px] font-medium"
                 style={{
-                  background: tint("var(--color-accent)", 15),
-                  color: "var(--color-accent)",
+                  background: "var(--color-bg-tertiary)",
+                  color: "var(--color-text-secondary)",
                 }}
               >
                 {tab.count}

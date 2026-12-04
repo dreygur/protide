@@ -24,7 +24,7 @@ const ITEMS: {
   {
     Icon: Replace,
     title: "CRDT sync",
-    desc: "Last writer wins registers with logical clocks. Changes always converge, no merge conflicts.",
+    desc: "Last writer wins registers on wall clock timestamps, ties broken by node id. Changes always converge, no merge conflicts.",
     color: "var(--color-method-put)",
   },
   {

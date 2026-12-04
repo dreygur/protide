@@ -7,8 +7,7 @@ const LANGS = ["cURL", "Python", "JS", "Go", "Rust"];
 
 const CURL: Tok[][] = [
   [["curl", C.fn], [" \\"]],
-  [["  "], ["-X GET", C.str], [" \\"]],
-  [["  "], ["'https://api.example.com/users'", C.str], [" \\"]],
+  [["  "], ["'https://api.example.com/users/42'", C.str], [" \\"]],
   [["  "], ["-H", C.kw], [" "], ["'Authorization: Bearer eyJhbGc...'", C.str], [" \\"]],
   [["  "], ["-H", C.kw], [" "], ["'Accept: application/json'", C.str]],
 ];

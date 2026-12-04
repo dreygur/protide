@@ -1,76 +1,36 @@
 import { animDelay, ArrowList, SectionHeader } from "./shared";
-import { tint } from "../../lib/theme";
-import { ChevronDown, ChevronRight, ExternalLink, File, FolderClosed, FolderOpen } from "./icons";
+import { ChevronDown, ChevronRight, File, FolderClosed, FolderOpen, Plus } from "./icons";
 
 type Row =
   | { type: "folder"; depth: number; name: string; open: boolean }
-  | {
-      type: "file";
-      depth: number;
-      name: string;
-      badge: string;
-      badgeColor: string;
-      selected?: boolean;
-    };
+  | { type: "file"; depth: number; name: string; label: string; color: string; selected?: boolean };
+
+const file = (name: string, label: string, color: string, selected = false): Row => ({
+  type: "file",
+  depth: 1,
+  name,
+  label,
+  color,
+  selected,
+});
+const folder = (name: string, open: boolean): Row => ({ type: "folder", depth: 0, name, open });
 
 const ROWS: Row[] = [
-  { type: "folder", depth: 0, name: "e2e", open: true },
-  { type: "folder", depth: 1, name: "graphql", open: false },
-  {
-    type: "file",
-    depth: 2,
-    name: "graphql-tests",
-    badge: "GQL",
-    badgeColor: "var(--color-proto-graphql)",
-  },
-  { type: "folder", depth: 1, name: "grpc", open: false },
-  {
-    type: "file",
-    depth: 2,
-    name: "grpc-employee",
-    badge: "gRPC",
-    badgeColor: "var(--color-proto-grpc)",
-    selected: true,
-  },
-  { type: "folder", depth: 1, name: "http", open: true },
-  {
-    type: "file",
-    depth: 2,
-    name: "http-api-tests",
-    badge: "GET",
-    badgeColor: "var(--color-method-get)",
-  },
-  {
-    type: "file",
-    depth: 2,
-    name: "http-scripting",
-    badge: "POST",
-    badgeColor: "var(--color-method-post)",
-  },
-  { type: "folder", depth: 1, name: "socketio", open: false },
-  {
-    type: "file",
-    depth: 2,
-    name: "socketio-echo",
-    badge: "SIO",
-    badgeColor: "var(--color-proto-sio)",
-  },
-  { type: "folder", depth: 1, name: "trpc", open: false },
-  {
-    type: "file",
-    depth: 2,
-    name: "trpc-example",
-    badge: "tRPC",
-    badgeColor: "var(--color-proto-trpc)",
-  },
-  { type: "folder", depth: 1, name: "websocket", open: false },
-  {
-    type: "file",
-    depth: 2,
-    name: "websocket-echo",
-    badge: "WS",
-    badgeColor: "var(--color-proto-ws)",
-  },
+  folder("auth", false),
+  folder("graphql", true),
+  file("viewer", "GQL", "var(--color-proto-graphql)"),
+  folder("grpc", true),
+  file("employees", "GRPC", "var(--color-proto-grpc)"),
+  folder("realtime", true),
+  file("chat room", "SIO", "var(--color-proto-sio)"),
+  file("live feed", "WS", "var(--color-proto-ws)"),
+  folder("trpc", true),
+  file("procedures", "TRPC", "var(--color-proto-trpc)"),
+  folder("users", true),
+  file("delete user", "DEL", "var(--color-method-delete)"),
+  file("get user", "GET", "var(--color-method-get)", true),
+  file("list users", "GET", "var(--color-method-get)"),
+  file("update user", "PATCH", "var(--color-method-patch)"),
 ];
 
 const POINTS = [
@@ -81,19 +41,23 @@ const POINTS = [
   "Import from Postman, Bruno, OpenAPI, or cURL commands",
 ];
 
-const MUTED = { color: "var(--color-text-muted)", flexShrink: 0 };
+const MUTED = { color: "var(--color-text-secondary)", flexShrink: 0 };
 
 function TreeRow({ row }: { row: Row }) {
   const selected = row.type === "file" && row.selected;
 
   return (
     <div
-      className="flex h-[22px] w-full items-center gap-1"
+      className="relative flex h-6 w-full items-center gap-1.5"
       style={{
-        paddingLeft: 8 + row.depth * 16,
-        background: selected ? tint("var(--color-accent)", 15) : "transparent",
+        paddingLeft: 10 + row.depth * 16,
+        background: selected ? "var(--color-bg-tertiary)" : "transparent",
+        boxShadow: selected ? "inset 2px 0 var(--color-accent)" : undefined,
       }}
     >
+      {row.depth > 0 && (
+        <span className="absolute top-0 h-full w-px bg-[var(--color-border)]" style={{ left: 15 }} />
+      )}
       {row.type === "folder" ? (
         <>
           {row.open ? (
@@ -102,31 +66,17 @@ function TreeRow({ row }: { row: Row }) {
             <ChevronRight size={10} style={MUTED} />
           )}
           {row.open ? <FolderOpen size={13} style={MUTED} /> : <FolderClosed size={13} style={MUTED} />}
-          <span className="text-[12px] text-[var(--color-text-primary)]">{row.name}</span>
+          <span className="text-[12px] font-semibold text-[var(--color-text-primary)]">
+            {row.name}
+          </span>
         </>
       ) : (
         <>
-          <span className="w-2.5 shrink-0" />
-          <File size={13} style={MUTED} />
-          <span
-            className="shrink-0 px-[5px] py-px text-[9px] font-bold"
-            style={{ background: tint(row.badgeColor, 15), color: row.badgeColor }}
-          >
-            {row.badge}
+          <File size={13} style={{ color: "var(--color-accent)", flexShrink: 0 }} />
+          <span className="w-9 shrink-0 text-[10px] font-semibold" style={{ color: row.color }}>
+            {row.label}
           </span>
-          <span
-            className="truncate text-[12px]"
-            style={{ color: selected ? "var(--color-accent)" : "var(--color-text-primary)" }}
-          >
-            {row.name}
-          </span>
-          {selected && (
-            <ExternalLink
-              size={11}
-              className="ml-auto mr-1 shrink-0"
-              style={{ color: "var(--color-accent)" }}
-            />
-          )}
+          <span className="truncate text-[12px] text-[var(--color-text-primary)]">{row.name}</span>
         </>
       )}
     </div>
@@ -150,17 +100,16 @@ export default function Collections() {
                 background: "var(--color-bg-secondary)",
               }}
             >
-              {/* Explorer header: h=32px */}
               <div
                 className="flex h-8 items-center justify-between border-b bg-[var(--color-bg-primary)] px-3"
                 style={{ borderColor: "var(--color-border)" }}
               >
-                <span className="text-[11px] font-semibold text-[var(--color-text-secondary)]">
-                  Explorer
+                <span className="text-[12px] font-semibold text-[var(--color-text-primary)]">
+                  api-tests
                 </span>
-                <div className="flex items-center gap-1">
-                  <FolderClosed size={13} style={MUTED} />
-                  <File size={13} style={MUTED} />
+                <div className="flex items-center gap-3 text-[var(--color-text-secondary)]">
+                  <Plus size={13} />
+                  <span className="text-[12px] leading-none">⋯</span>
                 </div>
               </div>
 
@@ -170,19 +119,12 @@ export default function Collections() {
                 ))}
               </div>
 
-              {/* Env selector */}
               <div
-                className="flex items-center gap-2 border-t bg-[var(--color-bg-secondary)] px-3 py-2"
+                className="flex items-center gap-1.5 border-t bg-[var(--color-bg-secondary)] px-3 py-1.5 text-[11px] text-[var(--color-text-secondary)]"
                 style={{ borderColor: "var(--color-border)" }}
               >
-                <span className="text-[10px] font-semibold text-[var(--color-text-muted)]">ENV</span>
-                <div
-                  className="flex items-center gap-1 border bg-[var(--color-bg-elevated)] px-2 py-0.5 text-[11px]"
-                  style={{ color: "var(--color-accent)", borderColor: "var(--color-border)" }}
-                >
-                  Development
-                  <ChevronDown size={9} />
-                </div>
+                <span className="h-1.5 w-1.5" style={{ background: "var(--color-accent)" }} />
+                Development
               </div>
             </div>
           </div>
