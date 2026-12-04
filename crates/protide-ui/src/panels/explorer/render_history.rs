@@ -74,7 +74,7 @@ impl ExplorerPanel {
                         entries.into_iter().enumerate().map(|(entry_idx, entry)| {
                             let entry_id = entry.id;
                             let method = entry.method.clone();
-                            let display_url = entry.display_url();
+                            let url = entry.url.clone();
                             let method_color = theme.method_color(&method);
                             let summary = entry.summary();
                             let status_color = entry.status.map(|s| theme.status_color(s));
@@ -130,7 +130,7 @@ impl ExplorerPanel {
                                             .whitespace_nowrap()
                                             .text_size(px(text::BODY))
                                             .text_color(c.text_primary)
-                                            .child(text(URL, display_url)),
+                                            .child(text(URL, url)),
                                     )
                                     .when_some(summary.zip(status_color), |el, (sum, color)| {
                                         el.child(

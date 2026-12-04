@@ -1,255 +1,119 @@
 //! Export a collection directory as an OpenAPI 3.0 JSON specification
 
-use serde_json::{Value, json};
+use serde_json::{Map, Value, json};
 use std::collections::HashSet;
 use std::path::Path;
 
-/// Walk a collection root and produce an OpenAPI 3.0 JSON spec string.
-pub fn export_openapi(root: &Path) -> Result<String, String> {
-    let title = root
-        .file_name()
-        .and_then(|n| n.to_str())
-        .unwrap_or("API Collection");
+use super::walk::{read_requests, skipped_note, visible_entries};
 
-    let mut paths: serde_json::Map<String, Value> = serde_json::Map::new();
-    let mut servers: Vec<String> = Vec::new();
-    let mut seen_servers: HashSet<String> = HashSet::new();
+const OPENAPI_VERSION: &str = "3.0.0";
+const SPEC_VERSION: &str = "1.0.0";
+const DEFAULT_TITLE: &str = "API Collection";
+/// What OpenAPI assumes when a server names no URL.
+const DEFAULT_SERVER: &str = "/";
+const SCHEMES: [&str; 2] = ["https://", "http://"];
+/// Headers OpenAPI ignores as parameters, or that carry credentials outright.
+const SKIPPED_HEADERS: [&str; 4] = ["authorization", "accept", "content-type", "cookie"];
+/// Name fragments that mark a header or query value as a credential, so
+/// its value is never written as an example.
+const SECRET_HINTS: [&str; 6] = ["token", "secret", "key", "password", "auth", "session"];
+/// Operations an operation replaced, carried so a third duplicate still names the first.
+const ALSO_USED_BY: &str = "x-also-used-by";
+const UNNAMED: &str = "(unnamed request)";
 
-    collect_dir(root, &mut paths, &mut servers, &mut seen_servers)?;
-
-    let servers_val: Vec<Value> = servers.iter().map(|s| json!({ "url": s })).collect();
-
-    let spec = json!({
-        "openapi": "3.0.0",
-        "info": { "title": title, "version": "1.0.0" },
-        "servers": servers_val,
-        "paths": paths
-    });
-
-    serde_json::to_string_pretty(&spec).map_err(|e| e.to_string())
+/// Paths and servers gathered from the collection.
+#[derive(Default)]
+struct Spec {
+    paths: Map<String, Value>,
+    servers: Vec<Value>,
+    seen_servers: HashSet<String>,
+    skipped: Vec<String>,
 }
 
-fn collect_dir(
-    dir: &Path,
-    paths: &mut serde_json::Map<String, Value>,
-    servers: &mut Vec<String>,
-    seen_servers: &mut HashSet<String>,
-) -> Result<(), String> {
-    let mut entries: Vec<std::fs::DirEntry> = std::fs::read_dir(dir)
-        .map_err(|e| format!("Cannot read directory {}: {}", dir.display(), e))?
-        .filter_map(|e| e.ok())
-        .collect();
+fn is_secret(name: &str) -> bool {
+    let name = name.to_ascii_lowercase();
+    SECRET_HINTS.iter().any(|hint| name.contains(hint))
+}
 
-    entries.sort_by_key(|e| {
-        let path = e.path();
-        (
-            !path.is_dir(),
-            e.file_name().to_string_lossy().to_lowercase(),
-        )
-    });
-
-    for entry in entries {
-        let path = entry.path();
-        let name = entry.file_name().to_string_lossy().to_string();
-        if name.starts_with('.') {
-            continue;
-        }
-
-        if path.is_dir() {
-            collect_dir(&path, paths, servers, seen_servers)?;
-        } else if path.extension().and_then(|e| e.to_str()) == Some("http")
-            && let Ok(content) = std::fs::read_to_string(&path)
-        {
-            add_http_requests(&content, paths, servers, seen_servers);
-        }
+/// A parameter, with its value as example unless the name looks secret.
+fn parameter(location: &str, name: &str, schema_type: &str, value: &str) -> Value {
+    let mut param = json!({ "in": location, "name": name, "schema": { "type": schema_type } });
+    if !is_secret(name) {
+        param["example"] = Value::String(value.to_string());
     }
-
-    Ok(())
+    param
 }
 
-fn add_http_requests(
-    content: &str,
-    paths: &mut serde_json::Map<String, Value>,
-    servers: &mut Vec<String>,
-    seen_servers: &mut HashSet<String>,
-) {
-    let requests = match http_parser::parse(content) {
-        Ok(r) if !r.is_empty() => r,
-        _ => return,
-    };
+/// Names of every `{name}` in an OpenAPI path template.
+fn path_vars(path: &str) -> Vec<&str> {
+    path.split('{')
+        .skip(1)
+        .filter_map(|s| s.split_once('}').map(|(name, _)| name))
+        .collect()
+}
 
-    for req in &requests {
-        let (server, oas_path, query_params) = split_url(&req.url);
-
-        if !server.is_empty() && seen_servers.insert(server.clone()) {
-            servers.push(server);
+/// The server a URL starts with: its origin, or a leading `{{var}}` as an
+/// OpenAPI server variable. Returns the server and the rest of the URL.
+fn split_server(url: &str) -> (Option<Value>, &str) {
+    if let Some(scheme) = SCHEMES.iter().find(|s| url.starts_with(**s)) {
+        let path_start = url[scheme.len()..]
+            .find(['/', '?'])
+            .map_or(url.len(), |i| i + scheme.len());
+        return (
+            Some(json!({ "url": &url[..path_start] })),
+            &url[path_start..],
+        );
+    }
+    let var = url
+        .strip_prefix("{{")
+        .and_then(|rest| rest.split_once("}}"))
+        .filter(|(name, rest)| {
+            !name.is_empty() && (rest.is_empty() || rest.starts_with(['/', '?']))
+        });
+    match var {
+        Some((name, rest)) => {
+            let server = json!({
+                "url": format!("{{{name}}}"),
+                "variables": { name: { "default": DEFAULT_SERVER } }
+            });
+            (Some(server), rest)
         }
-
-        let method = req.method.as_str().to_lowercase();
-
-        let mut operation = build_operation(req, query_params);
-
-        let path_entry = paths
-            .entry(oas_path.clone())
-            .or_insert_with(|| Value::Object(serde_json::Map::new()));
-
-        if let Value::Object(obj) = path_entry {
-            // OpenAPI only allows a single operation per method+path, so a
-            // second request that maps to the same method+path would
-            // otherwise silently overwrite the first with no trace of it.
-            // Fold the discarded operation's identity into the surviving
-            // operation's description so the information isn't fully lost.
-            if let Some(existing) = obj.get(&method) {
-                let existing_name = existing
-                    .get("operationId")
-                    .and_then(|v| v.as_str())
-                    .unwrap_or("(unnamed request)");
-                let note = format!(
-                    "Note: this path+method is also used by another request named '{}' in the collection. \
-                     OpenAPI only supports one operation per method+path, so only the last one is kept as the primary operation.",
-                    existing_name
-                );
-                if let Value::Object(op_obj) = &mut operation {
-                    let desc = op_obj
-                        .entry("description".to_string())
-                        .or_insert_with(|| Value::String(String::new()));
-                    if let Value::String(s) = desc {
-                        if s.is_empty() {
-                            *s = note;
-                        } else {
-                            s.push_str("\n\n");
-                            s.push_str(&note);
-                        }
-                    }
-                }
-            }
-            obj.insert(method, operation);
-        }
+        None => (None, url),
     }
 }
 
-/// Split a URL into (server_origin, oas_path, query_params).
-fn split_url(url: &str) -> (String, String, Vec<(String, String)>) {
-    let (server, rest) = if url.starts_with("http://") || url.starts_with("https://") {
-        let prefix = if url.starts_with("https://") { 8 } else { 7 };
-        let path_start = url[prefix..]
-            .find('/')
-            .map(|i| i + prefix)
-            .unwrap_or(url.len());
-        (url[..path_start].to_string(), &url[path_start..])
-    } else {
-        (String::new(), url)
-    };
+/// Split a URL into (server, oas_path, query_params).
+fn split_url(url: &str) -> (Option<Value>, String, Vec<(String, String)>) {
+    let (server, rest) = split_server(url);
+    let (raw_path, query_str) = rest.split_once('?').unwrap_or((rest, ""));
 
-    let (raw_path, query_str) = if let Some(q) = rest.find('?') {
-        (&rest[..q], Some(&rest[q + 1..]))
+    let path = raw_path.replace("{{", "{").replace("}}", "}");
+    let oas_path = if path.starts_with('/') {
+        path
     } else {
-        (rest, None)
+        format!("/{path}")
     };
-
-    // {{var}} → {var}
-    let oas_path = raw_path.replace("{{", "{").replace("}}", "}");
 
     let query_params = query_str
-        .unwrap_or("")
         .split('&')
         .filter(|s| !s.is_empty())
-        .filter_map(|kv| {
-            let mut parts = kv.splitn(2, '=');
-            let k = parts.next()?.to_string();
-            let v = parts.next().unwrap_or("").to_string();
-            Some((k, v))
+        .map(|kv| {
+            let (k, v) = kv.split_once('=').unwrap_or((kv, ""));
+            (k.to_string(), v.to_string())
         })
         .collect();
 
     (server, oas_path, query_params)
 }
 
-fn build_operation(req: &http_parser::Request, query_params: Vec<(String, String)>) -> Value {
-    let mut parameters: Vec<Value> = Vec::new();
-
-    // Header parameters (skip Content-Type - goes in requestBody)
-    for h in req
-        .headers
-        .iter()
-        .filter(|h| h.enabled && !h.key.eq_ignore_ascii_case("content-type"))
-    {
-        parameters.push(json!({
-            "in": "header",
-            "name": h.key,
-            "schema": { "type": "string" },
-            "example": h.value
-        }));
+fn query_type(value: &str) -> &'static str {
+    if value.parse::<i64>().is_ok() {
+        "integer"
+    } else if value == "true" || value == "false" {
+        "boolean"
+    } else {
+        "string"
     }
-
-    // Query parameters extracted from URL
-    for (k, v) in query_params {
-        let name = k.replace('{', "{{").replace('}', "}}"); // restore protide syntax for display
-        let schema_type = if v.parse::<i64>().is_ok() {
-            "integer"
-        } else if v == "true" || v == "false" {
-            "boolean"
-        } else {
-            "string"
-        };
-        parameters.push(json!({
-            "in": "query",
-            "name": name,
-            "schema": { "type": schema_type },
-            "example": v
-        }));
-    }
-
-    let mut op = serde_json::Map::new();
-
-    if let Some(name) = &req.meta.name {
-        op.insert("operationId".to_string(), Value::String(name.clone()));
-    }
-    if let Some(desc) = &req.meta.description {
-        op.insert("description".to_string(), Value::String(desc.clone()));
-    }
-    if !parameters.is_empty() {
-        op.insert("parameters".to_string(), Value::Array(parameters));
-    }
-
-    if let Some(body) = &req.body {
-        let trimmed = body.trim();
-        if !trimmed.is_empty() {
-            let ct = req
-                .headers
-                .iter()
-                .find(|h| h.enabled && h.key.eq_ignore_ascii_case("content-type"))
-                .map(|h| h.value.as_str())
-                .unwrap_or_else(|| detect_content_type(trimmed));
-
-            let content_value = if ct.contains("json") {
-                if let Ok(parsed) = serde_json::from_str::<Value>(trimmed) {
-                    json!({ "example": parsed })
-                } else {
-                    json!({ "example": trimmed })
-                }
-            } else {
-                json!({ "example": trimmed })
-            };
-
-            op.insert(
-                "requestBody".to_string(),
-                json!({
-                    "required": true,
-                    "content": { ct: content_value }
-                }),
-            );
-        }
-    }
-
-    op.insert(
-        "responses".to_string(),
-        json!({
-            "200": { "description": "OK" }
-        }),
-    );
-
-    Value::Object(op)
 }
 
 fn detect_content_type(body: &str) -> &'static str {
@@ -262,6 +126,159 @@ fn detect_content_type(body: &str) -> &'static str {
     }
 }
 
+fn request_body(req: &http_parser::Request) -> Option<Value> {
+    let trimmed = req.body.as_deref()?.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    let ct = req
+        .headers
+        .iter()
+        .find(|h| h.enabled && h.key.eq_ignore_ascii_case("content-type"))
+        .map(|h| h.value.as_str())
+        .unwrap_or_else(|| detect_content_type(trimmed));
+    let example = if ct.contains("json") {
+        serde_json::from_str::<Value>(trimmed).unwrap_or_else(|_| json!(trimmed))
+    } else {
+        json!(trimmed)
+    };
+    Some(json!({ "required": true, "content": { ct: { "example": example } } }))
+}
+
+fn build_operation(
+    req: &http_parser::Request,
+    oas_path: &str,
+    query_params: Vec<(String, String)>,
+) -> Value {
+    let mut parameters: Vec<Value> = path_vars(oas_path)
+        .into_iter()
+        .map(|name| json!({ "in": "path", "name": name, "required": true, "schema": { "type": "string" } }))
+        .collect();
+    let headers = req
+        .headers
+        .iter()
+        .filter(|h| h.enabled && !SKIPPED_HEADERS.contains(&h.key.to_ascii_lowercase().as_str()));
+    for h in headers {
+        parameters.push(parameter("header", &h.key, "string", &h.value));
+    }
+    for (k, v) in query_params {
+        parameters.push(parameter("query", &k, query_type(&v), &v));
+    }
+
+    let mut op = Map::new();
+    if let Some(name) = &req.meta.name {
+        op.insert("operationId".to_string(), Value::String(name.clone()));
+    }
+    if let Some(desc) = &req.meta.description {
+        op.insert("description".to_string(), Value::String(desc.clone()));
+    }
+    if !parameters.is_empty() {
+        op.insert("parameters".to_string(), Value::Array(parameters));
+    }
+    if let Some(body) = request_body(req) {
+        op.insert("requestBody".to_string(), body);
+    }
+    op.insert(
+        "responses".to_string(),
+        json!({ "200": { "description": "OK" } }),
+    );
+    Value::Object(op)
+}
+
+/// OpenAPI holds one operation per method and path, so the last request
+/// wins. Every request it replaced is named in its description, the
+/// earlier ones carried forward through `x-also-used-by`.
+fn note_overwritten(operation: &mut Value, existing: &Value) {
+    let mut names = existing
+        .get(ALSO_USED_BY)
+        .and_then(Value::as_array)
+        .cloned()
+        .unwrap_or_default();
+    names.push(
+        existing
+            .get("operationId")
+            .cloned()
+            .unwrap_or_else(|| Value::from(UNNAMED)),
+    );
+    let list: Vec<&str> = names.iter().filter_map(Value::as_str).collect();
+    let note = format!(
+        "Note: this method and path are also used by '{}' in the collection. \
+         OpenAPI only supports one operation per method and path, so only the last one is kept.",
+        list.join("', '")
+    );
+    let Value::Object(op) = operation else {
+        return;
+    };
+    let description = match op.get("description").and_then(Value::as_str) {
+        Some(desc) => format!("{desc}\n\n{note}"),
+        None => note,
+    };
+    op.insert("description".to_string(), Value::String(description));
+    op.insert(ALSO_USED_BY.to_string(), Value::Array(names));
+}
+
+fn add_http_requests(requests: &[http_parser::Request], spec: &mut Spec) {
+    for req in requests {
+        let (server, oas_path, query_params) = split_url(&req.url);
+        if let Some(server) = server
+            && let Some(url) = server["url"].as_str()
+            && spec.seen_servers.insert(url.to_string())
+        {
+            spec.servers.push(server);
+        }
+
+        let method = req.method.as_str().to_lowercase();
+        let mut operation = build_operation(req, &oas_path, query_params);
+        let path_entry = spec
+            .paths
+            .entry(oas_path)
+            .or_insert_with(|| Value::Object(Map::new()));
+        let Value::Object(obj) = path_entry else {
+            continue;
+        };
+        if let Some(existing) = obj.get(&method) {
+            note_overwritten(&mut operation, existing);
+        }
+        obj.insert(method, operation);
+    }
+}
+
+fn collect_dir(root: &Path, dir: &Path, spec: &mut Spec) -> Result<(), String> {
+    for entry in visible_entries(dir)? {
+        let path = entry.path();
+        if path.is_dir() {
+            collect_dir(root, &path, spec)?;
+        } else if let Some(requests) = read_requests(root, &path, &mut spec.skipped) {
+            add_http_requests(&requests, spec);
+        }
+    }
+    Ok(())
+}
+
+/// Walk a collection root and produce an OpenAPI 3.0 JSON spec string.
+pub fn export_openapi(root: &Path) -> Result<String, String> {
+    let title = root
+        .file_name()
+        .and_then(|n| n.to_str())
+        .unwrap_or(DEFAULT_TITLE);
+
+    let mut spec = Spec::default();
+    collect_dir(root, root, &mut spec)?;
+
+    let mut info = json!({ "title": title, "version": SPEC_VERSION });
+    if let Some(note) = skipped_note(&spec.skipped) {
+        info["description"] = Value::String(note);
+    }
+    let doc = json!({
+        "openapi": OPENAPI_VERSION,
+        "info": info,
+        "servers": spec.servers,
+        "paths": spec.paths
+    });
+
+    serde_json::to_string_pretty(&doc).map_err(|e| e.to_string())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -270,7 +287,7 @@ mod tests {
     #[test]
     fn test_split_url_simple() {
         let (server, path, query) = split_url("https://api.example.com/users");
-        assert_eq!(server, "https://api.example.com");
+        assert_eq!(server.unwrap()["url"], "https://api.example.com");
         assert_eq!(path, "/users");
         assert!(query.is_empty());
     }
@@ -278,7 +295,7 @@ mod tests {
     #[test]
     fn test_split_url_with_query() {
         let (server, path, query) = split_url("https://api.example.com/users?page=1&limit=10");
-        assert_eq!(server, "https://api.example.com");
+        assert_eq!(server.unwrap()["url"], "https://api.example.com");
         assert_eq!(path, "/users");
         assert_eq!(query.len(), 2);
         assert!(query.iter().any(|(k, _)| k == "page"));
@@ -304,6 +321,95 @@ mod tests {
         assert_eq!(parsed["openapi"].as_str(), Some("3.0.0"));
         assert!(parsed["paths"].get("/users").is_some());
         assert!(parsed["paths"]["/users"].get("get").is_some());
+    }
+
+    fn export_one(content: &[u8]) -> Value {
+        let tmp = TempDir::new("protide_oas_one");
+        tmp.write("req.http", content);
+        serde_json::from_str(&export_openapi(tmp.path()).unwrap()).unwrap()
+    }
+
+    fn header_params(op: &Value) -> Vec<&Value> {
+        op["parameters"]
+            .as_array()
+            .map(|p| p.iter().filter(|p| p["in"] == "header").collect())
+            .unwrap_or_default()
+    }
+
+    /// FIXED: every header became a parameter carrying its literal value,
+    /// so tokens landed in the shared spec.
+    #[test]
+    fn secret_headers_do_not_leak_into_the_spec() {
+        let spec = export_one(
+            b"GET https://api.example.com/me\nAuthorization: Bearer sk_live_1\nCookie: sid=s1\nAccept: application/json\nX-Api-Key: k1\nX-Trace: t1\n",
+        );
+        let params = header_params(&spec["paths"]["/me"]["get"]);
+        let names: Vec<&str> = params.iter().filter_map(|p| p["name"].as_str()).collect();
+        assert_eq!(names, ["X-Api-Key", "X-Trace"]);
+        assert!(params[0].get("example").is_none(), "{:?}", params[0]);
+        assert_eq!(params[1]["example"], "t1");
+        let text = spec.to_string();
+        assert!(!text.contains("sk_live_1") && !text.contains("s1\"") && !text.contains("k1"));
+    }
+
+    /// FIXED: a `{{baseUrl}}/users` URL became the path `{baseUrl}/users`,
+    /// which is not a valid OpenAPI path.
+    #[test]
+    fn a_base_url_variable_becomes_a_server() {
+        let spec = export_one(b"GET {{baseUrl}}/users\n");
+        assert!(spec["paths"].get("/users").is_some(), "{}", spec["paths"]);
+        assert_eq!(spec["servers"][0]["url"], "{baseUrl}");
+        assert!(spec["servers"][0]["variables"]["baseUrl"]["default"].is_string());
+    }
+
+    /// FIXED: `{id}` in a path had no matching path parameter.
+    #[test]
+    fn path_variables_are_declared_as_path_params() {
+        let spec = export_one(b"GET https://api.example.com/users/{{id}}\n");
+        let params = spec["paths"]["/users/{id}"]["get"]["parameters"]
+            .as_array()
+            .cloned()
+            .unwrap_or_default();
+        assert!(
+            params
+                .iter()
+                .any(|p| p["in"] == "path" && p["name"] == "id" && p["required"] == true),
+            "{params:?}"
+        );
+    }
+
+    /// FIXED: a `{{k}}` query key came out as `{{{{k}}}}`.
+    #[test]
+    fn a_query_key_variable_is_not_doubled() {
+        let spec = export_one(b"GET https://api.example.com/s?{{k}}=1\n");
+        let params = &spec["paths"]["/s"]["get"]["parameters"];
+        assert_eq!(params[0]["name"], "{{k}}");
+    }
+
+    /// FIXED: with three requests on one method and path, only the
+    /// previous name was noted and the first one was lost.
+    #[test]
+    fn every_overwritten_request_is_named() {
+        let mut text = String::new();
+        for name in ["alpha", "beta", "gamma"] {
+            text.push_str(&format!(
+                "### {name}\n# @name {name}\nGET https://api.example.com/x\n\n"
+            ));
+        }
+        let spec = export_one(text.as_bytes());
+        let desc = spec["paths"]["/x"]["get"]["description"].as_str().unwrap();
+        assert!(desc.contains("alpha") && desc.contains("beta"), "{desc}");
+    }
+
+    /// FIXED: an unreadable or unparsable file was skipped in silence.
+    #[test]
+    fn skipped_files_are_reported_in_the_spec() {
+        let tmp = TempDir::new("protide_oas_skip");
+        tmp.write("ok.http", b"GET https://api.example.com/a\n");
+        tmp.write("bad.http", b"\xff\xfe not utf8");
+        let spec: Value = serde_json::from_str(&export_openapi(tmp.path()).unwrap()).unwrap();
+        let desc = spec["info"]["description"].as_str().unwrap_or("");
+        assert!(desc.contains("bad.http"), "{}", spec["info"]);
     }
 
     #[test]

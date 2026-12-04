@@ -1,6 +1,6 @@
 use std::collections::HashSet;
 
-use gpui::{SharedString, Stateful, div, prelude::*, px};
+use gpui::{ClickEvent, Modifiers, SharedString, Stateful, div, prelude::*, px};
 
 use super::row_content::render_json_row_content;
 use super::{
@@ -9,6 +9,21 @@ use super::{
 };
 use crate::components::icons::{ICON_CHEVRON_DOWN, ICON_CHEVRON_RIGHT, ICON_SM, icon};
 use crate::components::selection::LinePaint;
+
+/// A single click with no modifier that did not move: a double click or a
+/// drag selects text, and a shift click extends the selection, so none of
+/// them folds and clears what it selected. The second press of a double
+/// click arrives with a release counting one, hence the press is read.
+fn plain_press(event: &ClickEvent) -> bool {
+    match event {
+        ClickEvent::Mouse(click) => {
+            click.down.click_count == 1
+                && click.down.position == click.up.position
+                && click.up.modifiers == Modifiers::none()
+        }
+        _ => event.click_count() == 1,
+    }
+}
 
 /// Row `line_num`, counted from 1, selectable through `paint`. `expanded`
 /// holds the leaf paths whose long string is shown in full.
@@ -147,5 +162,9 @@ pub(crate) fn render_json_row(
         return row_div;
     };
     let fold = actions.fold.clone();
-    row_div.on_click(move |_, _, cx| fold(path.clone(), cx))
+    row_div.on_click(move |event, _, cx| {
+        if plain_press(event) {
+            fold(path.clone(), cx);
+        }
+    })
 }

@@ -1,10 +1,10 @@
-//! Data-driven testing - run a single request once per CSV row.
+//! Data driven testing: run a single request once per CSV row.
 
 use async_channel::Sender;
 use http_parser::Request;
 use std::collections::HashMap;
 
-use super::build_execution_request;
+use super::{RunSettings, build_execution_request};
 use crate::execution::{self, ExecutionResult};
 
 /// Progress event for data-driven runs.
@@ -31,15 +31,23 @@ pub struct DataDrivenResult {
     pub result: Result<ExecutionResult, String>,
 }
 
-/// Parse `csv_content` and run `request` once per data row.
-/// Blocking - call from a background thread.
+/// Parse `csv_content` and run `request` once per data row with `settings`.
+/// Blocking: call from a background thread. `Done` is always the last
+/// event, even when the CSV is rejected; the rejection is the `Err`.
 pub fn run_data_driven(
     request: &Request,
     csv_content: &str,
     base_env: HashMap<String, String>,
+    settings: &RunSettings,
     tx: Sender<DataDrivenProgress>,
 ) -> Result<(), String> {
-    let rows = parse_csv(csv_content)?;
+    let rows = match parse_csv(csv_content) {
+        Ok(rows) => rows,
+        Err(e) => {
+            let _ = tx.send_blocking(DataDrivenProgress::Done);
+            return Err(e);
+        }
+    };
     let total = rows.len();
 
     for (row_idx, row_env) in rows.into_iter().enumerate() {
@@ -51,10 +59,11 @@ pub fn run_data_driven(
         let mut env = base_env.clone();
         env.extend(row_env.clone());
 
-        let exec_req = build_execution_request(request, &env);
-        let result = std::thread::spawn(move || execution::execute(exec_req, &Default::default()))
-            .join()
-            .unwrap_or_else(|_| Err("Request thread panicked".to_string()));
+        let result = build_execution_request(request, &env, settings).and_then(|exec_req| {
+            std::thread::spawn(move || execution::execute(exec_req, &Default::default()))
+                .join()
+                .unwrap_or_else(|_| Err("Request thread panicked".to_string()))
+        });
 
         let _ = tx.send_blocking(DataDrivenProgress::Completed {
             row: row_idx,
@@ -127,6 +136,27 @@ mod tests {
         let rows = parse_csv(csv).unwrap();
         assert_eq!(rows[0]["key"], "hello");
         assert_eq!(rows[0]["value"], "world");
+    }
+
+    /// REGRESSION: a CSV error returned before `Done`, so a listener waiting
+    /// for the end never saw it.
+    #[test]
+    fn a_csv_error_still_ends_with_done() {
+        let request = &http_parser::parse("GET http://127.0.0.1:1/\n").expect("parse")[0];
+        let (tx, rx) = async_channel::unbounded();
+        let result = run_data_driven(
+            request,
+            "a,b\n1,2,3\n",
+            HashMap::new(),
+            &RunSettings::default(),
+            tx,
+        );
+        assert!(result.is_err());
+        let events: Vec<_> = std::iter::from_fn(|| rx.try_recv().ok()).collect();
+        assert!(
+            matches!(events.last(), Some(DataDrivenProgress::Done)),
+            "{events:?}"
+        );
     }
 
     #[test]

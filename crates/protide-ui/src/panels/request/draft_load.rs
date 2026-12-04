@@ -1,5 +1,5 @@
 use super::super::request_utils::split_grpc_url;
-use super::init::{DEFAULT_GRAPHQL_QUERY, EMPTY_JSON};
+use super::init::{DEFAULT_GRAPHQL_QUERY, DEFAULT_WS_MESSAGE, EMPTY_JSON};
 use super::*;
 
 impl<E: WebSocketExecutor> RequestPanel<E> {
@@ -8,6 +8,8 @@ impl<E: WebSocketExecutor> RequestPanel<E> {
     /// Auth is reset too: a saved request carries it as a plain header.
     fn reset_request_fields(&mut self, cx: &mut Context<Self>) {
         self.set_body_content("", cx);
+        // URL sync keeps disabled params; a new request starts with none.
+        self.params = vec![KeyValuePair::default()];
         self.body_type = BodyType::Json;
         self.form_data = vec![FormField::default()];
         self.binary_file_path = None;
@@ -26,6 +28,7 @@ impl<E: WebSocketExecutor> RequestPanel<E> {
         self.graphql_operation_name.clear();
         self.queue_editor(PendingEditor::GrpcMessage, EMPTY_JSON.to_string());
         self.queue_editor(PendingEditor::TrpcParams, EMPTY_JSON.to_string());
+        self.queue_editor(PendingEditor::WsMessage, DEFAULT_WS_MESSAGE.to_string());
         self.trpc_procedure.clear();
         self.reset_sio_settings();
     }
@@ -138,6 +141,9 @@ impl<E: WebSocketExecutor> RequestPanel<E> {
                 self.url = req.url.clone();
                 let len = self.url.chars().count();
                 self.url_selection = len..len;
+                if let Some(body) = &req.body {
+                    self.queue_editor(PendingEditor::WsMessage, body.clone());
+                }
             }
             Protocol::Grpc => {
                 // The URL bar holds the server; the service and method part is

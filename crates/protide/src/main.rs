@@ -179,7 +179,9 @@ fn main() -> Result<()> {
                 {
                     protide_ui::session::save_group_secret(&secret);
                 }
-                let _ = engine.init();
+                if let Err(e) = engine.init() {
+                    log::warn!("Sync failed to start: {e}");
+                }
                 engine
             });
 

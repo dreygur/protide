@@ -84,8 +84,11 @@ pub fn button(id: impl Into<ElementId>, kind: ButtonKind, cx: &impl AppContext) 
 /// when off. Caller adds `.on_click()`.
 pub fn checkbox(id: impl Into<ElementId>, checked: bool, cx: &impl AppContext) -> Stateful<Div> {
     let c = theme::current(cx).colors;
+    let id = id.into();
+    let selector = id.to_string();
     div()
-        .id(id.into())
+        .id(id)
+        .debug_selector(move || selector.clone())
         .flex_none()
         .size(px(16.0))
         .flex()

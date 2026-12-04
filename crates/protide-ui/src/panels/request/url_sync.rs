@@ -8,12 +8,19 @@ impl<E: WebSocketExecutor> RequestPanel<E> {
         self.url.split('?').next().unwrap_or(&self.url)
     }
 
-    /// Parse query params from URL and update params list
+    /// Parse query params from URL and update params list. Disabled rows
+    /// are not in the URL, so they are kept after the URL's own params.
     pub(super) fn sync_params_from_url(&mut self, cx: &mut Context<Self>) {
         if self.syncing_params {
             return;
         }
         self.syncing_params = true;
+        let disabled: Vec<KeyValuePair> = self
+            .params
+            .iter()
+            .filter(|p| !p.enabled && (!p.key.is_empty() || !p.value.is_empty()))
+            .cloned()
+            .collect();
 
         if let Some(query_start) = self.url.find('?') {
             let query_string = &self.url[query_start + 1..];
@@ -33,10 +40,12 @@ impl<E: WebSocketExecutor> RequestPanel<E> {
                 });
             }
 
+            new_params.extend(disabled);
             new_params.push(KeyValuePair::default());
             self.params = new_params;
         } else {
-            self.params = vec![KeyValuePair::default()];
+            self.params = disabled;
+            self.params.push(KeyValuePair::default());
         }
 
         self.syncing_params = false;

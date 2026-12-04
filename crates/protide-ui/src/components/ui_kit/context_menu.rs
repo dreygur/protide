@@ -70,6 +70,7 @@ pub fn with_context_menu(
     items: impl Fn(&App) -> Vec<MenuAction> + 'static,
 ) -> ContextMenu {
     ContextMenu {
+        id: Element::id(&el),
         el: Some(el),
         items: Rc::new(items),
         first: false,
@@ -90,6 +91,8 @@ pub fn with_copy_menu(
 }
 
 pub struct ContextMenu {
+    /// `el`'s id, so sibling menus each keep a state of their own.
+    id: Option<ElementId>,
     el: Option<Stateful<Div>>,
     items: Items,
     first: bool,
@@ -197,7 +200,7 @@ impl Element for ContextMenu {
     type PrepaintState = Hitbox;
 
     fn id(&self) -> Option<ElementId> {
-        Some("context-menu-host".into())
+        self.id.clone()
     }
 
     fn source_location(&self) -> Option<&'static std::panic::Location<'static>> {
@@ -307,6 +310,44 @@ mod tests {
                 .child(target("a", "first"))
                 .child(target("b", "second"))
         }
+    }
+
+    /// Rows side by side, as a log or a tree draws them.
+    struct Rows;
+
+    impl Render for Rows {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            super::super::menu::begin_popup_frame();
+            div()
+                .size_full()
+                .flex()
+                .flex_col()
+                .children((0..3usize).map(|row| {
+                    with_copy_menu(
+                        div()
+                            .id(("row", row))
+                            .debug_selector(move || format!("row-{row}"))
+                            .h(px(20.0))
+                            .w_full()
+                            .child("x"),
+                        move |_| vec![("Copy".into(), row.to_string())],
+                    )
+                }))
+        }
+    }
+
+    // FIXED: every menu took the id "context-menu-host", so sibling rows
+    // shared one state and a right click on one drew a menu in every row.
+    #[gpui::test]
+    fn a_right_click_on_one_row_opens_one_menu(cx: &mut TestAppContext) {
+        crate::test_support::init_theme(cx);
+        let (_, cx) = cx.add_window_view(|_, _| Rows);
+        cx.run_until_parked();
+        let row = cx.debug_bounds("row-1").expect("row 1 painted");
+        cx.simulate_mouse_down(row.center(), MouseButton::Right, Modifiers::none());
+        cx.run_until_parked();
+        assert_eq!(super::super::menu::drawn_popups(), 1);
+        assert_eq!(copy_from_menu(cx, "Copy").as_deref(), Some("1"));
     }
 
     /// A right click opens the shared 28px menu; its item copies and closes

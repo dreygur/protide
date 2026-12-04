@@ -1,6 +1,14 @@
 use super::*;
 use gpui::{Context, Window};
 
+/// Chars of a peer id a log line shows.
+const SHORT_PEER_CHARS: usize = 8;
+
+/// The first chars of `peer_id`, cut on a char so any id is safe.
+fn short_peer(peer_id: &str) -> String {
+    peer_id.chars().take(SHORT_PEER_CHARS).collect()
+}
+
 impl MainWindow {
     /// Turning collaboration off drops the engine, which stops every listener.
     pub(super) fn set_collaboration(&mut self, on: bool, cx: &mut Context<Self>) {
@@ -92,15 +100,12 @@ impl MainWindow {
         for evt in all_events {
             match evt {
                 SyncEvent::PeerJoined(peer_id) => {
-                    let display_name = format!("Peer-{}", &peer_id[..peer_id.len().min(8)]);
+                    let display_name = format!("Peer-{}", short_peer(&peer_id));
                     self.presence
                         .upsert_peer(peer_id.clone(), display_name, PeerSource::P2P);
                     self.console_panel.update(cx, |panel, cx| {
                         panel.log(
-                            ConsoleEntry::team(format!(
-                                "Peer joined: {}",
-                                &peer_id[..peer_id.len().min(8)]
-                            )),
+                            ConsoleEntry::team(format!("Peer joined: {}", short_peer(&peer_id))),
                             cx,
                         );
                     });
@@ -110,10 +115,7 @@ impl MainWindow {
                     self.presence.remove_peer(&peer_id);
                     self.console_panel.update(cx, |panel, cx| {
                         panel.log(
-                            ConsoleEntry::team(format!(
-                                "Peer left: {}",
-                                &peer_id[..peer_id.len().min(8)]
-                            )),
+                            ConsoleEntry::team(format!("Peer left: {}", short_peer(&peer_id))),
                             cx,
                         );
                     });
@@ -176,7 +178,11 @@ impl MainWindow {
                 }
                 SyncEvent::HandshakeComplete { peer_id, peer_name } => {
                     // The initiator may have joined the responder's group.
-                    if let Some(secret) = engine.config().group_secret {
+                    if let Some(secret) = self
+                        .sync_engine
+                        .as_ref()
+                        .and_then(|e| e.config().group_secret)
+                    {
                         crate::session::save_group_secret(&secret);
                     }
                     self.handshake_started = None;
@@ -234,41 +240,9 @@ impl MainWindow {
                     relative_path,
                     content,
                     deleted,
+                    timestamp_ms,
                 } => {
-                    let workspace = self.explorer.read(cx).workspace_path().cloned();
-                    let full_path = workspace
-                        .as_deref()
-                        .and_then(|w| protide_core::workspace::synced_file_path(w, &relative_path));
-                    if workspace.is_some() && full_path.is_none() {
-                        self.console_panel.update(cx, |panel, cx| {
-                            panel.log(
-                                ConsoleEntry::warning(format!(
-                                    "[sync] refused a file outside the workspace: {}",
-                                    relative_path
-                                )),
-                                cx,
-                            );
-                        });
-                    }
-                    if let Some(full_path) = full_path {
-                        self.explorer.update(cx, |exp, _| {
-                            exp.sync_skip_paths.insert(full_path.clone());
-                        });
-                        if deleted {
-                            let _ = std::fs::remove_file(&full_path);
-                        } else {
-                            if let Some(parent) = full_path.parent() {
-                                let _ = std::fs::create_dir_all(parent);
-                            }
-                            let _ = std::fs::write(&full_path, &content);
-                        }
-                        self.console_panel.update(cx, |panel, cx| {
-                            let action = if deleted { "deleted" } else { "synced" };
-                            panel.log(
-                                ConsoleEntry::team(format!("[sync] {} {}", action, relative_path)),
-                                cx,
-                            );
-                        });
+                    if self.receive_file(&relative_path, &content, deleted, timestamp_ms, cx) {
                         should_refresh_collections = true;
                         changed = true;
                     }
@@ -313,5 +287,17 @@ impl MainWindow {
                 cx.notify();
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::short_peer;
+
+    // FIXED: the peer id was cut at byte 8, which panics inside a multibyte
+    // char.
+    #[test]
+    fn a_short_peer_id_cuts_on_a_char() {
+        assert_eq!(short_peer("ééééééééé"), "éééééééé");
     }
 }

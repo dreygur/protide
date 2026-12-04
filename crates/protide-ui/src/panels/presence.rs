@@ -155,11 +155,12 @@ impl PresenceManager {
         self.handshake_tick = false;
     }
 
-    /// Nearby peers (mDNS / UDP-discovered, not yet PAKE-authenticated)
+    /// Peers seen on the LAN probe but not paired. A P2P peer passed the
+    /// PAKE handshake, so it belongs under connected peers only.
     pub fn nearby_peers(&self) -> Vec<&Peer> {
         self.peers
             .iter()
-            .filter(|p| p.source == PeerSource::UDPBroadcast || p.source == PeerSource::P2P)
+            .filter(|p| p.source == PeerSource::UDPBroadcast)
             .collect()
     }
 }
@@ -179,5 +180,20 @@ mod tests {
         assert_eq!(presence.display_name, engine.node_id().display_name());
         assert_eq!(presence.pairing_code, "apple-banana-123");
         assert_ne!(presence.display_name, presence.pairing_code);
+    }
+
+    // FIXED: a paired peer counted as nearby too, so the flyout listed it
+    // under both NEARBY and CONNECTED.
+    #[test]
+    fn a_paired_peer_is_not_also_listed_as_nearby() {
+        let mut presence = PresenceManager::new();
+        presence.upsert_peer("u".into(), "Lan".into(), PeerSource::UDPBroadcast);
+        presence.set_connected("p".into(), "Paired".into());
+        let nearby: Vec<_> = presence
+            .nearby_peers()
+            .iter()
+            .map(|p| p.id.as_str())
+            .collect();
+        assert_eq!(nearby, ["u"]);
     }
 }

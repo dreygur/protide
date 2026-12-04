@@ -26,11 +26,7 @@ pub(super) fn body_menu(weak: WeakEntity<ResponsePanel>) -> impl Fn(&gpui::App) 
                 cx.write_to_clipboard(ClipboardItem::new_string(body.clone()))
             }),
             menu_action("Clear", Some(ICON_CLOSE), move |_, cx| {
-                weak.update(cx, |this, cx| {
-                    this.response = None;
-                    cx.notify();
-                })
-                .ok();
+                weak.update(cx, |this, cx| this.clear_response(cx)).ok();
             }),
         ]
     }

@@ -1,18 +1,49 @@
-/// Convert a base URL (http/https) to the Engine.IO WebSocket endpoint.
-pub(super) fn build_ws_url(base_url: &str) -> String {
-    let base = base_url.trim_end_matches('/');
-    // Convert scheme: http → ws, https → wss
-    let ws_base = if base.starts_with("https://") {
-        base.replacen("https://", "wss://", 1)
-    } else {
-        base.replacen("http://", "ws://", 1)
-    };
-    // Append Socket.IO path unless already present
-    if ws_base.contains("/socket.io") {
-        ws_base
-    } else {
-        format!("{}/socket.io/?EIO=4&transport=websocket", ws_base)
+use base64::Engine;
+use base64::engine::general_purpose::STANDARD;
+
+/// Path every Engine.IO server listens on unless told otherwise.
+const SOCKETIO_PATH: &str = "/socket.io";
+/// Query parameters the client needs on the upgrade, with their values.
+const ENGINEIO_QUERY: [(&str, &str); 2] = [("EIO", "4"), ("transport", "websocket")];
+
+/// `url` with an `http`/`https` scheme swapped for `ws`/`wss`, any case.
+fn ws_scheme(url: &str) -> String {
+    for (from, to) in [("https://", "wss://"), ("http://", "ws://")] {
+        if url
+            .get(..from.len())
+            .is_some_and(|p| p.eq_ignore_ascii_case(from))
+        {
+            return format!("{to}{}", &url[from.len()..]);
+        }
     }
+    url.to_string()
+}
+
+/// Convert a base URL (http/https) to the Engine.IO WebSocket endpoint. The
+/// Socket.IO path is added unless the URL already names it, and a user's
+/// query parameters stay, with the Engine.IO ones added when missing.
+pub(super) fn build_ws_url(base_url: &str) -> String {
+    let (path, query) = base_url
+        .trim()
+        .split_once('?')
+        .unwrap_or((base_url.trim(), ""));
+    let path = ws_scheme(path.trim_end_matches('/'));
+    let path = if path.contains(SOCKETIO_PATH) {
+        path
+    } else {
+        format!("{path}{SOCKETIO_PATH}")
+    };
+    let mut params: Vec<String> = query
+        .split('&')
+        .filter(|p| !p.is_empty())
+        .map(str::to_string)
+        .collect();
+    for (key, value) in ENGINEIO_QUERY {
+        if !params.iter().any(|p| p.split('=').next() == Some(key)) {
+            params.push(format!("{key}={value}"));
+        }
+    }
+    format!("{path}/?{}", params.join("&"))
 }
 
 /// `namespace` with the leading slash a CONNECT needs; blank means the
@@ -140,12 +171,48 @@ pub(super) fn parse_event_array(json: &str) -> Option<(String, String)> {
     let arr: serde_json::Value = serde_json::from_str(json).ok()?;
     let arr = arr.as_array()?;
     let name = arr.first()?.as_str()?.to_string();
-    let payload = if arr.len() > 1 {
-        serde_json::to_string(&arr[1]).unwrap_or_else(|_| "null".into())
-    } else {
-        "null".to_string()
+    let payload = match &arr[1..] {
+        [] => "null".to_string(),
+        [one] => one.to_string(),
+        many => serde_json::Value::Array(many.to_vec()).to_string(),
     };
     Some((name, payload))
+}
+
+/// Split a BINARY_EVENT or BINARY_ACK packet (`51-["evt",...]`) into its
+/// attachment count and the same packet without the count, which then
+/// parses like any other. `None` for any other packet type.
+pub(super) fn split_attachments(raw: &str) -> Option<(usize, String)> {
+    let ptype = raw.get(..1).filter(|t| *t == "5" || *t == "6")?;
+    let rest = &raw[1..];
+    let (count, after) = rest.split_once('-')?;
+    Some((count.parse().ok()?, format!("{ptype}{after}")))
+}
+
+/// Swap every `{"_placeholder":true,"num":n}` in `data` for attachment `n`
+/// as a base64 string, so the event shows as plain JSON.
+pub(super) fn fill_placeholders(data: &str, attachments: &[Vec<u8>]) -> String {
+    fn fill(value: &mut serde_json::Value, attachments: &[Vec<u8>]) {
+        let num = value
+            .get("_placeholder")
+            .and_then(|_| value.get("num"))
+            .and_then(serde_json::Value::as_u64)
+            .and_then(|n| usize::try_from(n).ok());
+        if let Some(bytes) = num.and_then(|n| attachments.get(n)) {
+            *value = serde_json::Value::String(STANDARD.encode(bytes));
+            return;
+        }
+        match value {
+            serde_json::Value::Array(items) => items.iter_mut().for_each(|v| fill(v, attachments)),
+            serde_json::Value::Object(map) => map.values_mut().for_each(|v| fill(v, attachments)),
+            _ => {}
+        }
+    }
+    let Ok(mut value) = serde_json::from_str::<serde_json::Value>(data) else {
+        return data.to_string();
+    };
+    fill(&mut value, attachments);
+    value.to_string()
 }
 
 #[cfg(test)]
@@ -227,6 +294,20 @@ mod tests {
     fn build_ws_url_leaves_explicit_socketio_path_alone() {
         let explicit = "wss://example.com/socket.io/?EIO=4&transport=websocket";
         assert_eq!(build_ws_url(explicit), explicit);
+    }
+
+    /// REGRESSION: a query on the base URL ended up before the appended
+    /// path, and an explicit `/socket.io/` path lost the EIO query.
+    #[test]
+    fn build_ws_url_keeps_user_query_and_adds_engineio_query() {
+        assert_eq!(
+            build_ws_url("https://h.io/app?token=t"),
+            "wss://h.io/app/socket.io/?token=t&EIO=4&transport=websocket"
+        );
+        assert_eq!(
+            build_ws_url("http://h.io/socket.io/"),
+            "ws://h.io/socket.io/?EIO=4&transport=websocket"
+        );
     }
 
     // ── encode ───────────────────────────────────────────────────────────────
@@ -409,13 +490,15 @@ mod tests {
         assert_eq!(parse_event_array(r#"{"a":1}"#), None, "not an array");
     }
 
-    /// Only the first argument is surfaced today; extra arguments are dropped
-    /// rather than causing a parse failure.
+    /// REGRESSION: every argument after the first was dropped. One argument
+    /// is still shown bare; several are shown as their JSON array.
     #[test]
-    fn parse_event_array_takes_first_argument_only() {
+    fn parse_event_array_keeps_every_argument() {
         let (name, payload) = parse_event_array(r#"["evt",{"a":1},"extra"]"#).expect("parses");
         assert_eq!(name, "evt");
-        assert_eq!(payload, r#"{"a":1}"#);
+        assert_eq!(payload, r#"[{"a":1},"extra"]"#);
+        let (_, single) = parse_event_array(r#"["evt",{"a":1}]"#).expect("parses");
+        assert_eq!(single, r#"{"a":1}"#);
     }
 
     #[test]

@@ -26,6 +26,7 @@ impl<E: WebSocketExecutor> RequestPanel<E> {
                 PendingEditor::GrpcMessage => &self.grpc_message_editor,
                 PendingEditor::TrpcParams => &self.trpc_params_editor,
                 PendingEditor::SioPayload => &self.sio_payload_editor,
+                PendingEditor::WsMessage => &self.ws_message_editor,
                 PendingEditor::TrpcPgResult => &self.trpc_pg_result_viewer,
                 PendingEditor::TrpcPgAddInput => &self.trpc_pg_add_input,
                 PendingEditor::TrpcPgEditInput => &self.trpc_pg_edit_input,

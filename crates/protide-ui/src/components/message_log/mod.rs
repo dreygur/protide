@@ -7,6 +7,8 @@ mod header;
 mod intake;
 mod json;
 mod select;
+#[cfg(test)]
+mod tests;
 
 use std::collections::{HashSet, VecDeque};
 

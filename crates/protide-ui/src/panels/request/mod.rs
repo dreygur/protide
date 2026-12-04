@@ -43,6 +43,7 @@ mod render_websocket_message;
 
 mod body;
 mod codegen;
+mod console_log;
 mod draft_load;
 mod draft_save;
 mod editing_keys;
@@ -275,6 +276,8 @@ pub struct RequestPanel<E: WebSocketExecutor = TungsteniteExecutor> {
     pub(super) sio_payload_editor: Entity<InputState>,
     sio_send_tx: Option<std::sync::mpsc::Sender<SioCommand>>,
     pub(super) sio_room_name: String,
+    /// The WebSocket log filter's text.
+    pub(super) ws_filter: String,
     pub(super) sio_active_rooms: Vec<String>,
     /// Bumped on every `connect_socketio` call; lets the spawned event loop
     /// detect it belongs to a stale (superseded) connection and no-op.
@@ -313,9 +316,7 @@ pub struct RequestPanel<E: WebSocketExecutor = TungsteniteExecutor> {
     pub(super) graphql_schema: GraphqlSchemaState,
     pub(super) graphql_schema_search: String,
     pub(super) console_panel: Option<Entity<ConsolePanel>>,
-    pub(super) csv_path: Option<std::path::PathBuf>,
-    pub(super) data_results: Vec<crate::panels::request_types::DataRunRow>,
-    pub(super) data_running: bool,
+    data: render_data::DataRun,
     pub(super) timeout_input: Entity<gpui_component::input::InputState>,
     pub(super) verify_ssl: bool,
     pub(super) impersonate_browser: bool,

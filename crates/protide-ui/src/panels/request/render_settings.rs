@@ -6,10 +6,24 @@ use gpui::{
 use super::RequestPanel;
 use crate::components::ui_kit::{checkbox, input_field};
 use crate::theme::{self, MONO_FONT, text};
+use protide_core::collection_runner::RunSettings;
 use protide_core::execution::ws::WebSocketExecutor;
 
 /// Wide enough that the Browser Profile hint stays on one line.
 const LABEL_W: f32 = 220.0;
+
+impl<E: WebSocketExecutor> RequestPanel<E> {
+    /// The transport settings this tab sets: the timeout in seconds (the
+    /// default when the field is not a number) and certificate checking.
+    pub fn run_settings(&self, cx: &App) -> RunSettings {
+        let default = RunSettings::default();
+        let timeout = self.timeout_input.read(cx).value().trim().parse();
+        RunSettings {
+            timeout_secs: timeout.unwrap_or(default.timeout_secs),
+            verify_ssl: self.verify_ssl,
+        }
+    }
+}
 
 /// One settings row: the 220px label (with an optional note under it), the
 /// control, and an 11px hint after it.

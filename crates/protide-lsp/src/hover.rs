@@ -1,81 +1,104 @@
-use crate::symbols::{utf16_offset_to_byte_offset, var_at_cursor};
+use crate::symbols::{offset_in, utf16_offset_to_byte_offset, var_at_cursor};
 use tower_lsp::lsp_types::*;
 
-pub fn hover_at(content: &str, pos: Position) -> Option<Hover> {
-    let line = content.lines().nth(pos.line as usize).unwrap_or("");
+const METHOD_DOCS: &[(&str, &str)] = &[
+    ("GET", "**GET**: Retrieve a resource. Safe and idempotent."),
+    (
+        "POST",
+        "**POST**: Submit data to create or process a resource.",
+    ),
+    ("PUT", "**PUT**: Replace a resource entirely. Idempotent."),
+    ("PATCH", "**PATCH**: Partially update a resource."),
+    ("DELETE", "**DELETE**: Remove a resource. Idempotent."),
+    ("HEAD", "**HEAD**: Same as GET but returns only headers."),
+    (
+        "OPTIONS",
+        "**OPTIONS**: Describe communication options for a resource.",
+    ),
+];
 
-    // {{variable}} hover - show @set expression or note it's an env var
-    if let Some(var_name) = var_at_cursor(line, pos.character as usize) {
-        let value = find_set_expr(content, var_name)
-            .map(|expr| format!("**`{{{{{var_name}}}}}`** → `{expr}`"))
-            .unwrap_or_else(|| format!("**`{{{{{var_name}}}}}`** - environment variable"));
-        return Some(Hover {
-            contents: HoverContents::Markup(MarkupContent {
-                kind: MarkupKind::Markdown,
-                value,
-            }),
-            range: None,
-        });
-    }
+const ANNOTATION_DOCS: &[(&str, &str)] = &[
+    (
+        "@name",
+        "**@name**: Assigns a name to this request for use in chaining with `@depends`.",
+    ),
+    (
+        "@description",
+        "**@description**: Human readable description of this request. Included in exported docs.",
+    ),
+    (
+        "@protocol",
+        "**@protocol**: Override protocol detection.\nValues: `http`, `graphql`, `websocket`, `grpc`, `trpc`, `socketio`",
+    ),
+    (
+        "@set",
+        "**@set**: Extract a value from the response and store it as a variable.\nSyntax: `# @set varName = $.path.to.value`",
+    ),
+    (
+        "@depends",
+        "**@depends**: Declare that this request depends on other named requests, separated by commas.",
+    ),
+    (
+        "@proto",
+        "**@proto**: Path to the .proto file for gRPC requests.",
+    ),
+    (
+        "@pre-script",
+        "**@pre-script**: JavaScript run before the request is sent, until the next annotation or `###`.",
+    ),
+    (
+        "@post-script",
+        "**@post-script**: JavaScript run after the response arrives, until the next annotation or `###`.",
+    ),
+    (
+        "@tests",
+        "**@tests**: JavaScript assertions on the response, such as `expect(response.status).toBe(200)`.",
+    ),
+    (
+        "@namespace",
+        "**@namespace**: Socket.IO namespace. Repeatable: the first is the connection's own, later ones are connected right after it.",
+    ),
+    (
+        "@event",
+        "**@event**: Socket.IO event Emit sends. The request body is its payload.",
+    ),
+    (
+        "@ack",
+        "**@ack**: Socket.IO: ask the server to acknowledge each emit.",
+    ),
+    (
+        "@room",
+        "**@room**: Socket.IO room joined right after connecting. Repeatable.",
+    ),
+    (
+        "@join-event",
+        "**@join-event**: Socket.IO event that joins a room. Default: `join`.",
+    ),
+    (
+        "@leave-event",
+        "**@leave-event**: Socket.IO event that leaves a room. Default: `leave`.",
+    ),
+    (
+        "@auth",
+        "**@auth**: Socket.IO CONNECT auth, a JSON object on one line.",
+    ),
+];
 
-    let word = word_at(line, pos.character as usize);
-    let docs = match word.to_uppercase().as_str() {
-        "GET" => "**GET** - Retrieve a resource. Safe and idempotent.",
-        "POST" => "**POST** - Submit data to create or process a resource.",
-        "PUT" => "**PUT** - Replace a resource entirely. Idempotent.",
-        "PATCH" => "**PATCH** - Partially update a resource.",
-        "DELETE" => "**DELETE** - Remove a resource. Idempotent.",
-        "HEAD" => "**HEAD** - Same as GET but returns only headers.",
-        "OPTIONS" => "**OPTIONS** - Describe communication options for a resource.",
-        "@NAME" | "NAME" if line.trim_start().starts_with("# @") => {
-            "**@name** - Assigns a name to this request for use in chaining with `@depends`."
-        }
-        "@DESCRIPTION" | "DESCRIPTION" if line.trim_start().starts_with("# @") => {
-            "**@description** - Human-readable description of this request. Included in exported docs."
-        }
-        "@PROTOCOL" | "PROTOCOL" if line.trim_start().starts_with("# @") => {
-            "**@protocol** - Override protocol detection.\nValues: `http`, `graphql`, `websocket`, `grpc`, `trpc`, `socketio`"
-        }
-        "@SET" | "SET" if line.trim_start().starts_with("# @") => {
-            "**@set** - Extract a value from the response and store it as a variable.\nSyntax: `# @set varName = $.path.to.value`"
-        }
-        "@DEPENDS" | "DEPENDS" if line.trim_start().starts_with("# @") => {
-            "**@depends** - Declare that this request depends on another named request."
-        }
-        "@PROTO" | "PROTO" if line.trim_start().starts_with("# @") => {
-            "**@proto** - Path to the .proto file for gRPC requests."
-        }
-        "@NAMESPACE" | "NAMESPACE" if line.trim_start().starts_with("# @") => {
-            "**@namespace** - Socket.IO namespace. Repeatable: the first is the connection's own, later ones are connected right after it."
-        }
-        "@EVENT" | "EVENT" if line.trim_start().starts_with("# @") => {
-            "**@event** - Socket.IO event Emit sends. The request body is its payload."
-        }
-        "@ACK" | "ACK" if line.trim_start().starts_with("# @") => {
-            "**@ack** - Socket.IO: ask the server to acknowledge each emit."
-        }
-        "@ROOM" | "ROOM" if line.trim_start().starts_with("# @") => {
-            "**@room** - Socket.IO room joined right after connecting. Repeatable."
-        }
-        "@JOIN-EVENT" | "JOIN-EVENT" if line.trim_start().starts_with("# @") => {
-            "**@join-event** - Socket.IO event that joins a room. Default: `join`."
-        }
-        "@LEAVE-EVENT" | "LEAVE-EVENT" if line.trim_start().starts_with("# @") => {
-            "**@leave-event** - Socket.IO event that leaves a room. Default: `leave`."
-        }
-        "@AUTH" | "AUTH" if line.trim_start().starts_with("# @") => {
-            "**@auth** - Socket.IO CONNECT auth, a JSON object on one line."
-        }
-        _ => return None,
-    };
+fn lookup(table: &[(&str, &'static str)], word: &str) -> Option<&'static str> {
+    table
+        .iter()
+        .find(|(key, _)| key.eq_ignore_ascii_case(word))
+        .map(|&(_, docs)| docs)
+}
 
-    Some(Hover {
+fn markdown(value: String) -> Hover {
+    Hover {
         contents: HoverContents::Markup(MarkupContent {
             kind: MarkupKind::Markdown,
-            value: docs.to_string(),
+            value,
         }),
         range: None,
-    })
+    }
 }
 
 fn find_set_expr<'a>(content: &'a str, var_name: &str) -> Option<&'a str> {
@@ -92,8 +115,8 @@ fn find_set_expr<'a>(content: &'a str, var_name: &str) -> Option<&'a str> {
 }
 
 /// Word surrounding `utf16_cursor`, an LSP `Position.character` (a UTF-16
-/// code-unit offset). Treating that offset as a `char` index silently picked
-/// the wrong word whenever an astral-plane character (most emoji, 2 UTF-16
+/// code unit offset). Treating that offset as a `char` index silently picked
+/// the wrong word whenever an astral plane character (most emoji, 2 UTF-16
 /// units but 1 `char`) preceded the cursor on the same line.
 pub fn word_at(line: &str, utf16_cursor: usize) -> &str {
     // `-` keeps annotations such as `@join-event` whole.
@@ -110,6 +133,36 @@ pub fn word_at(line: &str, utf16_cursor: usize) -> &str {
         .map(|i| cursor + i)
         .unwrap_or(line.len());
     &line[start..end]
+}
+
+/// Docs for `word` at byte `start` of `line`: a method only as the line's
+/// first word, an annotation only as the keyword opening a comment.
+fn keyword_docs(line: &str, word: &str, start: usize) -> Option<&'static str> {
+    let trimmed = line.trim_start();
+    if !trimmed.starts_with('#') {
+        let first = start == line.len() - trimmed.len();
+        return first.then(|| lookup(METHOD_DOCS, word)).flatten();
+    }
+    let comment = trimmed.trim_start_matches('#').trim_start();
+    let opens = !comment.is_empty() && offset_in(line, comment) == start;
+    opens.then(|| lookup(ANNOTATION_DOCS, word)).flatten()
+}
+
+/// Hover for a `{{variable}}`, a method or an annotation keyword.
+pub fn hover_at(content: &str, pos: Position) -> Option<Hover> {
+    let line = content.lines().nth(pos.line as usize).unwrap_or("");
+
+    // {{variable}} hover: show its @set expression or note it's an env var
+    if let Some(var_name) = var_at_cursor(line, pos.character as usize) {
+        let value = find_set_expr(content, var_name)
+            .map(|expr| format!("**`{{{{{var_name}}}}}`** → `{expr}`"))
+            .unwrap_or_else(|| format!("**`{{{{{var_name}}}}}`**: environment variable"));
+        return Some(markdown(value));
+    }
+
+    let word = word_at(line, pos.character as usize);
+    let docs = keyword_docs(line, word, offset_in(line, word))?;
+    Some(markdown(docs.to_string()))
 }
 
 #[cfg(test)]
@@ -166,6 +219,16 @@ mod tests {
     fn the_annotation_docs_do_not_leak_onto_ordinary_lines() {
         // "name" only means "@name" inside a `# @` annotation line.
         assert!(hover_at("name\n", pos(0, 2)).is_none());
+    }
+
+    /// FIXED: method docs showed for any such word, and `@name` docs for the
+    /// word "name" anywhere on an annotation line.
+    #[test]
+    fn docs_show_only_for_the_method_and_annotation_keywords() {
+        assert!(hover_at("{\"delete\": true}\n", pos(0, 3)).is_none());
+        assert!(hover_at("Accept: text/get\n", pos(0, 14)).is_none());
+        assert!(hover_at("# @description set the name\n", pos(0, 24)).is_none());
+        assert!(hover_at("# @description set the name\n", pos(0, 5)).is_some());
     }
 
     #[test]

@@ -4,7 +4,7 @@
 
 use super::json::Body;
 use super::{LogEntry, MessageLog};
-use crate::components::clip::clip_body;
+use crate::components::clip::ClippedLines;
 use crate::components::json_tree::JsonLines;
 use crate::components::selection::{
     Scroller, SelectableLines, SelectionHost, TextLines, TextSelection,
@@ -58,7 +58,7 @@ impl<T: LogEntry> SelectionHost for MessageLog<T> {
                 rows: &json.rows,
                 value: &json.value,
             })),
-            _ => Some(Box::new(TextLines::new(clip_body(entry.body())))),
+            _ => Some(Box::new(ClippedLines::new(entry.body()))),
         }
     }
 

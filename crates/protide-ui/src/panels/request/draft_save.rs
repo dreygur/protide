@@ -65,6 +65,7 @@ impl<E: WebSocketExecutor> RequestPanel<E> {
             grpc_method_name: self.grpc_method.as_ref().map(|m| m.full_name.clone()),
             trpc_procedure: self.trpc_procedure.clone(),
             trpc_params: self.trpc_params_editor.read(cx).value().to_string(),
+            ws_message: self.ws_message_editor.read(cx).value().to_string(),
             sio_namespace: self.sio_namespace.clone(),
             sio_event_name: self.sio_event_name.clone(),
             sio_payload: self.sio_payload_editor.read(cx).value().to_string(),
@@ -193,6 +194,11 @@ impl<E: WebSocketExecutor> RequestPanel<E> {
             self.queue_editor(PendingEditor::TrpcParams, draft.trpc_params.clone());
         }
 
+        // WebSocket
+        if !draft.ws_message.is_empty() {
+            self.queue_editor(PendingEditor::WsMessage, draft.ws_message.clone());
+        }
+
         // Socket.IO
         self.sio_namespace = draft.sio_namespace.clone();
         self.sio_event_name = draft.sio_event_name.clone();
@@ -206,6 +212,8 @@ impl<E: WebSocketExecutor> RequestPanel<E> {
             .set_room_events(Some(&draft.sio_join_event), Some(&draft.sio_leave_event));
         self.sio.auth = draft.sio_auth.clone();
 
+        // URL sync keeps disabled params; a restored request starts with none.
+        self.params = vec![KeyValuePair::default()];
         self.sync_params_from_url(cx);
         cx.notify();
     }

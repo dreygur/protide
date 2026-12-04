@@ -26,6 +26,8 @@ struct Spec<'a> {
     schemes: HashMap<String, SecuritySchemeInfo>,
     /// Swagger 2 `consumes`, the fallback for operations that name none
     consumes: Vec<String>,
+    /// Swagger 2 `produces`, the fallback for operations that name none
+    produces: Vec<String>,
     /// Root `security`, applied to operations without their own
     security: Vec<Value>,
 }
@@ -120,6 +122,7 @@ pub fn parse_openapi(input: &str) -> Result<ImportResult, String> {
         root: &root,
         schemes: extract_security_schemes(&root, &mut import),
         consumes: string_list(root.get("consumes")),
+        produces: string_list(root.get("produces")),
         security: root
             .get("security")
             .and_then(Value::as_array)

@@ -81,18 +81,14 @@ impl<E: WebSocketExecutor> RequestPanel<E> {
             }
         };
         let url = substitute(&self.url);
-        let procedure = substitute(&self.trpc_procedure);
+        // The call URL is `{url}/{procedure}`, so the API key query rides on
+        // the procedure; the input query is appended after it.
+        let procedure = self.with_auth_query(substitute(&self.trpc_procedure), &substitute);
         let params = self.trpc_params_editor.read(cx).value().to_string();
+        let headers = self.wire_headers(&substitute);
 
-        let mut headers: Vec<(String, String)> = self
-            .headers
-            .iter()
-            .filter(|h| h.enabled && !h.key.is_empty())
-            .map(|h| (substitute(&h.key), substitute(&h.value)))
-            .collect();
-        headers.extend(self.build_auth_headers(&substitute));
-
-        log::info!("tRPC {} {}", url, procedure);
+        // As written: the sent URL carries resolved secrets.
+        log::info!("tRPC {} {}", self.url, self.trpc_procedure);
 
         self.spawn_request(
             move |cancel| {

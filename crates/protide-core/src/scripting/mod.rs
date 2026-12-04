@@ -375,6 +375,83 @@ mod tests {
         );
     }
 
+    /// REGRESSION: a number or object handed to `env.set` or `setHeader`
+    /// came back as "", since only real JS strings converted.
+    #[test]
+    fn non_string_values_are_coerced_to_strings() {
+        let engine = ScriptEngine::new().unwrap();
+        let mut ctx = ScriptContext::new().with_request(RequestData::new("GET", "http://h/"));
+        let outcome = engine
+            .run_pre_script("env.set('id', 7); request.setHeader('X-N', 5);", &mut ctx)
+            .unwrap();
+        assert_eq!(
+            outcome.env_changes,
+            vec![("id".to_string(), "7".to_string())]
+        );
+        assert_eq!(
+            outcome.modified_request.headers_to_set,
+            vec![("X-N".to_string(), "5".to_string())]
+        );
+    }
+
+    /// REGRESSION: `env.get` turned a variable holding "" into null.
+    #[test]
+    fn an_empty_variable_reads_back_empty() {
+        let engine = ScriptEngine::new().unwrap();
+        let env = HashMap::from([("empty".to_string(), String::new())]);
+        let mut ctx = ScriptContext::new().with_env(env);
+        let outcome = engine
+            .run_pre_script("console.log(JSON.stringify(env.get('empty')));", &mut ctx)
+            .unwrap();
+        assert_eq!(outcome.console_output, vec![r#""""#]);
+    }
+
+    /// REGRESSION: a thrown error showed only a generic QuickJS message.
+    #[test]
+    fn a_thrown_error_keeps_its_message() {
+        let engine = ScriptEngine::new().unwrap();
+        let err = engine
+            .run_pre_script("throw new Error('bad token');", &mut ScriptContext::new())
+            .expect_err("a throw must fail the script");
+        assert!(err.to_string().contains("bad token"), "{err}");
+    }
+
+    /// REGRESSION: QuickJS had no memory limit, so a script could allocate
+    /// until the deadline. 600 MiB in a bounded loop stays safe without it.
+    #[test]
+    fn a_script_cannot_allocate_past_the_memory_limit() {
+        let engine = ScriptEngine::new_with_timeout_ms(30_000).unwrap();
+        let script =
+            "const a = []; for (let i = 0; i < 600; i++) { a.push(new Uint8Array(1 << 20)); }";
+        let err = engine
+            .run_pre_script(script, &mut ScriptContext::new())
+            .expect_err("allocation past the limit must fail");
+        assert!(err.to_string().contains("memory"), "{err}");
+    }
+
+    /// REGRESSION: `btoa` encoded UTF8 bytes while `atob` returned Latin1
+    /// characters, and neither rejected bad input as browsers do.
+    #[test]
+    fn btoa_and_atob_follow_browser_semantics() {
+        let engine = ScriptEngine::new().unwrap();
+        let outcome = engine
+            .run_pre_script(
+                "console.log(atob(btoa('\\u00ff')) === '\\u00ff');",
+                &mut ScriptContext::new(),
+            )
+            .unwrap();
+        assert_eq!(outcome.console_output, vec!["true"]);
+        for bad in ["btoa('\\u20ac')", "atob('@@')"] {
+            let err = engine
+                .run_pre_script(bad, &mut ScriptContext::new())
+                .expect_err(bad);
+            assert!(
+                err.to_string().contains("btoa") || err.to_string().contains("atob"),
+                "{err}"
+            );
+        }
+    }
+
     #[test]
     fn test_to_equal_undefined_property_differs_from_absent() {
         let engine = ScriptEngine::new().unwrap();

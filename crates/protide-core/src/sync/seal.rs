@@ -14,6 +14,12 @@ use super::types::{CrdtEntry, GroupSecret};
 /// Length of the random ChaCha20Poly1305 nonce that prefixes a seal.
 pub(super) const NONCE_LEN: usize = 12;
 
+/// Largest sealed entry read from a sync folder or carried in one gossip
+/// message. Workspace files travel whole, so it leaves room for large
+/// request bodies while bounding what a hostile folder or peer can make
+/// this node load.
+pub(super) const MAX_SEALED_LEN: usize = 8 * 1024 * 1024;
+
 /// Cipher for the sync data of the group of `secret`, keyed under its own
 /// context so the key is independent of the topic derived from the secret.
 fn data_cipher(secret: &GroupSecret) -> ChaCha20Poly1305 {

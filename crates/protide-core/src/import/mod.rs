@@ -49,18 +49,8 @@ impl ImportFormat {
             return Some(Self::Curl);
         }
 
-        // Bruno .bru format (has "meta {" block)
-        if trimmed.contains("meta {")
-            && (trimmed.contains("get {")
-                || trimmed.contains("post {")
-                || trimmed.contains("put {")
-                || trimmed.contains("delete {")
-                || trimmed.contains("patch {"))
-        {
-            return Some(Self::Bruno);
-        }
-
-        // Try to parse as JSON
+        // JSON first: a Postman or OpenAPI document can hold Bruno looking
+        // text (`meta {`, `post {`) inside a body or script.
         if let Ok(json) = serde_json::from_str::<serde_json::Value>(trimmed) {
             if json.get("info").and_then(|i| i.get("schema")).is_some() {
                 return Some(Self::Postman);
@@ -71,6 +61,17 @@ impl ImportFormat {
             if json.get("swagger").is_some() {
                 return Some(Self::OpenApi);
             }
+        }
+
+        // Bruno .bru format (has "meta {" block)
+        if trimmed.contains("meta {")
+            && (trimmed.contains("get {")
+                || trimmed.contains("post {")
+                || trimmed.contains("put {")
+                || trimmed.contains("delete {")
+                || trimmed.contains("patch {"))
+        {
+            return Some(Self::Bruno);
         }
 
         // Try YAML (OpenAPI)
@@ -145,5 +146,19 @@ pub fn import(content: &str) -> Result<ImportResult, String> {
         ImportFormat::Postman => parse_postman(content),
         ImportFormat::OpenApi => parse_openapi(content),
         ImportFormat::Bruno => parse_bruno(content),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// FIXED: the Bruno substring check ran before the JSON parse, so a
+    /// Postman collection quoting Bruno text was imported as Bruno.
+    #[test]
+    fn a_postman_collection_quoting_bruno_text_is_postman() {
+        let json = r#"{"info": {"schema": "v2.1"}, "item": [{"name": "meta {", "request":
+            {"method": "POST", "url": "https://x.test", "body": {"mode": "raw", "raw": "post {"}}}]}"#;
+        assert_eq!(ImportFormat::detect(json), Some(ImportFormat::Postman));
     }
 }

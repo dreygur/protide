@@ -60,6 +60,9 @@ fn annotation_completions() -> Vec<CompletionItem> {
         ),
         ("@depends", "Declare dependency on named request"),
         ("@proto", "Path to .proto file for gRPC"),
+        ("@pre-script", "JavaScript run before the request is sent"),
+        ("@post-script", "JavaScript run after the response arrives"),
+        ("@tests", "JavaScript assertions on the response"),
         (
             "@namespace",
             "Socket.IO namespace; the first is the connection's own, later ones are extra",
@@ -244,6 +247,17 @@ mod tests {
             "@auth",
         ] {
             assert!(labels.contains(&label), "{label} missing");
+        }
+    }
+
+    /// FIXED: the script markers had neither completion nor hover.
+    #[test]
+    fn script_markers_are_completed_and_documented() {
+        let items = complete("# @\n", pos(0, 3));
+        for marker in ["@pre-script", "@post-script", "@tests"] {
+            assert!(labels(&items).contains(&marker), "{marker} missing");
+            let hover = crate::hover::hover_at(&format!("# {marker}\n"), pos(0, 4));
+            assert!(hover.is_some(), "{marker} has no hover");
         }
     }
 

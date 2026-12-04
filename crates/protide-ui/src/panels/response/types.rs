@@ -59,10 +59,13 @@ pub struct ParsedCookie {
     pub expires: Option<String>,
     pub secure: bool,
     pub http_only: bool,
+    pub same_site: Option<String>,
+    pub max_age: Option<String>,
 }
 
 impl ParsedCookie {
-    /// Parse a Set-Cookie header value
+    /// Parse a Set-Cookie header value. Attribute names are case
+    /// insensitive (RFC 6265 section 5.2).
     pub fn parse(header_value: &str) -> Option<Self> {
         let mut parts = header_value.split(';');
         let name_value = parts.next()?.trim();
@@ -82,30 +85,24 @@ impl ParsedCookie {
             expires: None,
             secure: false,
             http_only: false,
+            same_site: None,
+            max_age: None,
         };
 
         for part in parts {
-            let part = part.trim();
-            let lower = part.to_lowercase();
-            if lower == "secure" {
-                cookie.secure = true;
-            } else if lower == "httponly" {
-                cookie.http_only = true;
-            } else if let Some(val) = part
-                .strip_prefix("Path=")
-                .or_else(|| part.strip_prefix("path="))
-            {
-                cookie.path = Some(val.to_string());
-            } else if let Some(val) = part
-                .strip_prefix("Domain=")
-                .or_else(|| part.strip_prefix("domain="))
-            {
-                cookie.domain = Some(val.to_string());
-            } else if let Some(val) = part
-                .strip_prefix("Expires=")
-                .or_else(|| part.strip_prefix("expires="))
-            {
-                cookie.expires = Some(val.to_string());
+            let (key, value) = match part.split_once('=') {
+                Some((key, value)) => (key.trim(), Some(value.trim().to_string())),
+                None => (part.trim(), None),
+            };
+            match key.to_ascii_lowercase().as_str() {
+                "secure" => cookie.secure = true,
+                "httponly" => cookie.http_only = true,
+                "path" => cookie.path = value,
+                "domain" => cookie.domain = value,
+                "expires" => cookie.expires = value,
+                "samesite" => cookie.same_site = value,
+                "max-age" => cookie.max_age = value,
+                _ => {}
             }
         }
         Some(cookie)
@@ -178,7 +175,7 @@ pub(super) fn pretty_xml(src: &str) -> String {
             } else {
                 i = b.len();
             }
-        } else if i + 8 <= b.len() && &src[i..i + 8] == "![CDATA[" {
+        } else if src[i..].starts_with("![CDATA[") {
             if let Some(r) = src[i..].find("]]>") {
                 i += r + 3;
             } else {

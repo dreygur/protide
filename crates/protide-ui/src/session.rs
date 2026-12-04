@@ -6,10 +6,14 @@ use base64::engine::general_purpose::STANDARD as BASE64;
 use log::warn;
 use protide_core::sync::GroupSecret;
 use serde::{Deserialize, Serialize};
-use std::collections::HashMap;
-use std::path::{Path, PathBuf};
+use std::collections::{HashMap, HashSet};
+use std::path::PathBuf;
+
+use crate::json_store;
 
 const KEYCHAIN_SERVICE: &str = "protide";
+/// File name in the config folder.
+const FILE: &str = "session.json";
 
 type SecretSlot = fn(&mut RequestDraft) -> &mut String;
 
@@ -34,6 +38,10 @@ pub struct SessionState {
     pub current_workspace: Option<PathBuf>,
     /// Per-workspace entries, keyed by the workspace directory path (as a string).
     pub workspaces: HashMap<String, WorkspaceEntry>,
+    /// Keychain keys whose read failed at load. Saving leaves them alone
+    /// while empty: writing nothing back would delete the stored secret.
+    #[serde(skip)]
+    unreadable: HashSet<String>,
 }
 
 /// State captured for a single open workspace.
@@ -100,6 +108,9 @@ pub struct RequestDraft {
     pub trpc_procedure: String,
     pub trpc_params: String,
 
+    /// The WebSocket message editor's text.
+    pub ws_message: String,
+
     // ── Socket.IO ────────────────────────────────────────────────────────────
     pub sio_namespace: String,
     pub sio_event_name: String,
@@ -126,49 +137,30 @@ pub struct HeaderEntry {
 
 // ── Disk I/O ──────────────────────────────────────────────────────────────────
 
-fn config_path() -> Option<PathBuf> {
-    dirs::config_dir().map(|d| d.join("protide").join("session.json"))
-}
-
-/// Read the session at `file`. A missing, unreadable or malformed file yields
-/// the default session - never an error and never a panic.
-fn load_from(file: &Path) -> SessionState {
-    let text = match std::fs::read_to_string(file) {
-        Ok(t) => t,
-        Err(_) => return SessionState::default(),
-    };
-    serde_json::from_str(&text).unwrap_or_default()
-}
-
-fn save_to(file: &Path, state: &SessionState) {
-    if let Some(dir) = file.parent() {
-        let _ = std::fs::create_dir_all(dir);
-    }
-    if let Ok(text) = serde_json::to_string(state) {
-        let _ = std::fs::write(file, text);
-    }
-}
+/// A store that could not be read, such as a locked keychain.
+#[derive(Debug)]
+struct Unreadable;
 
 /// Where draft secrets live. A seam so tests never touch the real keychain.
 trait SecretStore {
-    /// The stored value, or `None` when absent or the store failed.
-    fn get(&self, key: &str) -> Option<String>;
+    /// The stored value, `None` when absent, `Unreadable` when the store failed.
+    fn get(&self, key: &str) -> Result<Option<String>, Unreadable>;
     /// Store `value`; an empty value removes the entry.
     fn set(&self, key: &str, value: &str);
 }
 
-/// The OS keychain. Failures are logged and treated as "no secret" so a
+/// The OS keychain. A failed read is logged and restores no secret, so a
 /// broken keychain never blocks session restore.
 struct Keychain;
 
 impl SecretStore for Keychain {
-    fn get(&self, key: &str) -> Option<String> {
+    fn get(&self, key: &str) -> Result<Option<String>, Unreadable> {
         match keyring::Entry::new(KEYCHAIN_SERVICE, key).and_then(|e| e.get_password()) {
-            Ok(value) => Some(value),
-            Err(keyring::Error::NoEntry) => None,
+            Ok(value) => Ok(Some(value)),
+            Err(keyring::Error::NoEntry) => Ok(None),
             Err(e) => {
                 warn!("Keychain read failed for {key}: {e}");
-                None
+                Err(Unreadable)
             }
         }
     }
@@ -202,18 +194,35 @@ fn for_each_secret(state: &mut SessionState, mut visit: impl FnMut(String, &mut 
 
 /// Fill secrets from `store`. A value still present (an older session file
 /// written before the keychain) wins, so it migrates on the next save.
+/// A key the store cannot read goes in `unreadable`.
 fn hydrate(state: &mut SessionState, store: &dyn SecretStore) {
+    let mut unreadable = HashSet::new();
     for_each_secret(state, |key, value| {
-        if value.is_empty()
-            && let Some(secret) = store.get(&key)
-        {
-            *value = secret;
+        if !value.is_empty() {
+            return;
+        }
+        match store.get(&key) {
+            Ok(Some(secret)) => *value = secret,
+            Ok(None) => {}
+            Err(Unreadable) => {
+                unreadable.insert(key);
+            }
         }
     });
+    state.unreadable = unreadable;
 }
 
+/// Writes every secret, except an empty one whose read failed: its stored
+/// value is unknown, and writing nothing would delete it. A value typed
+/// since then is written.
 fn stash(state: &mut SessionState, store: &dyn SecretStore) {
-    for_each_secret(state, |key, value| store.set(&key, value));
+    let unreadable = std::mem::take(&mut state.unreadable);
+    for_each_secret(state, |key, value| {
+        if !(value.is_empty() && unreadable.contains(&key)) {
+            store.set(&key, value);
+        }
+    });
+    state.unreadable = unreadable;
 }
 
 /// Keychain entry holding this node's sync group secret. Workspace keys are
@@ -221,7 +230,7 @@ fn stash(state: &mut SessionState, store: &dyn SecretStore) {
 const GROUP_SECRET_KEY: &str = "sync#group_secret";
 
 fn read_group_secret(store: &dyn SecretStore) -> Option<GroupSecret> {
-    let bytes = BASE64.decode(store.get(GROUP_SECRET_KEY)?).ok()?;
+    let bytes = BASE64.decode(store.get(GROUP_SECRET_KEY).ok()??).ok()?;
     <[u8; 32]>::try_from(bytes).ok().map(GroupSecret)
 }
 
@@ -242,16 +251,20 @@ pub fn save_group_secret(secret: &GroupSecret) {
 
 /// Load session from disk, or return an empty default if the file doesn't exist.
 pub fn load() -> SessionState {
-    let mut state = config_path().map(|p| load_from(&p)).unwrap_or_default();
+    let mut state = json_store::config_file(FILE)
+        .map(|p| json_store::load(&p))
+        .unwrap_or_default();
     hydrate(&mut state, &Keychain);
     state
 }
 
 /// Write session to disk synchronously. Use before app exit where blocking is fine.
 pub fn save_sync(state: &SessionState) {
-    let Some(path) = config_path() else { return };
+    let Some(path) = json_store::config_file(FILE) else {
+        return;
+    };
     stash(&mut state.clone(), &Keychain);
-    save_to(&path, state);
+    json_store::save(&path, state);
 }
 
 /// Spawn a background thread to write the session so the UI thread isn't blocked.
@@ -268,9 +281,16 @@ mod tests {
     #[derive(Default)]
     struct MockStore(RefCell<HashMap<String, String>>);
 
-    impl SecretStore for MockStore {
-        fn get(&self, key: &str) -> Option<String> {
+    impl MockStore {
+        /// What the store holds for `key`.
+        fn held(&self, key: &str) -> Option<String> {
             self.0.borrow().get(key).cloned()
+        }
+    }
+
+    impl SecretStore for MockStore {
+        fn get(&self, key: &str) -> Result<Option<String>, Unreadable> {
+            Ok(self.held(key))
         }
 
         fn set(&self, key: &str, value: &str) {
@@ -280,6 +300,34 @@ mod tests {
                 self.0.borrow_mut().insert(key.into(), value.into());
             }
         }
+    }
+
+    /// A locked keychain: every read fails, yet what it holds stays held.
+    struct MockLockedStore(MockStore);
+
+    impl SecretStore for MockLockedStore {
+        fn get(&self, _key: &str) -> Result<Option<String>, Unreadable> {
+            Err(Unreadable)
+        }
+
+        fn set(&self, key: &str, value: &str) {
+            self.0.set(key, value);
+        }
+    }
+
+    // FIXED: a failed keychain read left the secret empty, and the next
+    // save wrote that empty value back, which deletes the stored entry.
+    #[test]
+    fn a_failed_read_never_deletes_the_stored_secret() {
+        let store = MockLockedStore(MockStore::default());
+        store.0.set("/ws#bearer_token", "tok");
+        let mut state = populated();
+        let draft = state.workspaces.get_mut("/ws").unwrap().draft.as_mut();
+        draft.unwrap().bearer_token = String::new();
+
+        hydrate(&mut state, &store);
+        stash(&mut state, &store);
+        assert_eq!(store.0.held("/ws#bearer_token").as_deref(), Some("tok"));
     }
 
     fn with_secrets() -> SessionState {
@@ -327,14 +375,14 @@ mod tests {
         let mock_store = MockStore::default();
         stash(&mut with_secrets(), &mock_store);
         assert_eq!(
-            mock_store.get("/ws#basic_password").as_deref(),
+            mock_store.held("/ws#basic_password").as_deref(),
             Some("pw-secret")
         );
 
         let tmp = TempDir::new("session-secrets");
         let file = tmp.join("session.json");
-        save_to(&file, &with_secrets());
-        let mut back = load_from(&file);
+        json_store::save(&file, &with_secrets());
+        let mut back = json_store::load::<SessionState>(&file);
         hydrate(&mut back, &mock_store);
         let draft = back.workspaces["/ws"].draft.as_ref().unwrap();
         assert_eq!(draft.bearer_token, "tok");
@@ -351,17 +399,17 @@ mod tests {
             r#"{"workspaces":{"/ws":{"draft":{"bearer_token":"tok-secret","basic_password":"pw-secret"}}}}"#,
         );
         let mock_store = MockStore::default();
-        let mut back = load_from(&file);
+        let mut back = json_store::load::<SessionState>(&file);
         hydrate(&mut back, &mock_store);
         let draft = back.workspaces["/ws"].draft.as_ref().unwrap();
         assert_eq!(draft.bearer_token, "tok-secret", "inline value restores");
 
         stash(&mut back, &mock_store);
         assert_eq!(
-            mock_store.get("/ws#bearer_token").as_deref(),
+            mock_store.held("/ws#bearer_token").as_deref(),
             Some("tok-secret")
         );
-        save_to(&file, &back);
+        json_store::save(&file, &back);
         let text = std::fs::read_to_string(&file).unwrap();
         assert!(!text.contains("-secret"), "{text}");
     }
@@ -410,6 +458,7 @@ mod tests {
             grpc_proto_path: Some(PathBuf::from("/protos/a.proto")),
             grpc_service: Some("Svc".into()),
             grpc_method_name: Some("Call".into()),
+            ws_message: "{\"op\": \"sub\"}".into(),
             sio_ack: true,
             sio_namespaces: vec!["/chat".into()],
             sio_rooms: vec!["lobby".into()],
@@ -419,7 +468,7 @@ mod tests {
         };
         let mut state = SessionState {
             current_workspace: Some(PathBuf::from("/ws")),
-            workspaces: HashMap::new(),
+            ..Default::default()
         };
         state.workspaces.insert(
             "/ws".into(),
@@ -438,8 +487,8 @@ mod tests {
     fn round_trips_every_field_through_disk() {
         let tmp = TempDir::new("session");
         let file = tmp.join("session.json");
-        save_to(&file, &populated());
-        let back = load_from(&file);
+        json_store::save(&file, &populated());
+        let back = json_store::load::<SessionState>(&file);
 
         assert_eq!(back.current_workspace, Some(PathBuf::from("/ws")));
         let entry = back.workspaces.get("/ws").expect("workspace restored");
@@ -466,6 +515,7 @@ mod tests {
         assert_eq!(draft.headers[0].value, "e\u{0301}tag");
         assert!(draft.headers[0].enabled);
         assert!(!draft.headers[1].enabled, "disabled rows stay disabled");
+        assert_eq!(draft.ws_message, "{\"op\": \"sub\"}");
         assert!(draft.sio_ack);
         assert_eq!(draft.sio_namespaces, ["/chat"]);
         assert_eq!(draft.sio_rooms, ["lobby"]);
@@ -482,14 +532,14 @@ mod tests {
     fn creates_missing_parent_directories() {
         let tmp = TempDir::new("session-mkdir");
         let file = tmp.join("a").join("b").join("session.json");
-        save_to(&file, &SessionState::default());
+        json_store::save(&file, &SessionState::default());
         assert!(file.exists(), "save_to must create intermediate dirs");
     }
 
     #[test]
     fn missing_file_loads_the_default_session() {
         let tmp = TempDir::new("session-missing");
-        let back = load_from(&tmp.join("nope.json"));
+        let back = json_store::load::<SessionState>(&tmp.join("nope.json"));
         assert!(back.current_workspace.is_none());
         assert!(back.workspaces.is_empty());
     }
@@ -497,7 +547,11 @@ mod tests {
     #[test]
     fn a_directory_in_place_of_the_file_loads_the_default_session() {
         let tmp = TempDir::new("session-isdir");
-        assert!(load_from(tmp.path()).workspaces.is_empty());
+        assert!(
+            json_store::load::<SessionState>(tmp.path())
+                .workspaces
+                .is_empty()
+        );
     }
 
     #[test]
@@ -524,7 +578,7 @@ mod tests {
             ("nul-bytes.json", "\0\0\0"),
         ] {
             let file = tmp.write(name, body);
-            let back = load_from(&file);
+            let back = json_store::load::<SessionState>(&file);
             assert!(
                 back.current_workspace.is_none() && back.workspaces.is_empty(),
                 "{name} should load as the default session"
@@ -537,7 +591,11 @@ mod tests {
         let tmp = TempDir::new("session-binary");
         let file = tmp.join("session.json");
         std::fs::write(&file, [0xffu8, 0xfe, 0x00, 0x80, 0x9f]).unwrap();
-        assert!(load_from(&file).workspaces.is_empty());
+        assert!(
+            json_store::load::<SessionState>(&file)
+                .workspaces
+                .is_empty()
+        );
     }
 
     // FIXED: none of these structs used to carry `#[serde(default)]`, so a
@@ -557,7 +615,7 @@ mod tests {
                  "draft":{"url":"https://x.test","method":"GET"},
                  "expanded_folders":["/ws"]}}}"#,
         );
-        let back = load_from(&file);
+        let back = json_store::load::<SessionState>(&file);
         assert_eq!(back.current_workspace, Some(PathBuf::from("/ws")));
         let entry = back.workspaces.get("/ws").expect("workspace survived");
         assert_eq!(entry.active_file, Some(PathBuf::from("/ws/a.http")));
@@ -574,7 +632,7 @@ mod tests {
         let tmp = TempDir::new("session-no-map");
         let file = tmp.write("session.json", r#"{"current_workspace":"/ws"}"#);
         assert_eq!(
-            load_from(&file).current_workspace,
+            json_store::load::<SessionState>(&file).current_workspace,
             Some(PathBuf::from("/ws")),
             "the current workspace must survive an absent workspaces map"
         );
@@ -584,7 +642,7 @@ mod tests {
     fn an_empty_json_object_is_a_valid_empty_session() {
         let tmp = TempDir::new("session-empty-obj");
         let file = tmp.write("session.json", "{}");
-        let back = load_from(&file);
+        let back = json_store::load::<SessionState>(&file);
         assert!(back.current_workspace.is_none());
         assert!(back.workspaces.is_empty());
     }
@@ -597,7 +655,7 @@ mod tests {
             r#"{"current_workspace":"/ws","workspaces":{},"future_field":{"a":1}}"#,
         );
         assert_eq!(
-            load_from(&file).current_workspace,
+            json_store::load::<SessionState>(&file).current_workspace,
             Some(PathBuf::from("/ws"))
         );
     }
@@ -606,9 +664,9 @@ mod tests {
     fn saving_replaces_rather_than_appends() {
         let tmp = TempDir::new("session-replace");
         let file = tmp.join("session.json");
-        save_to(&file, &populated());
-        save_to(&file, &SessionState::default());
-        let back = load_from(&file);
+        json_store::save(&file, &populated());
+        json_store::save(&file, &SessionState::default());
+        let back = json_store::load::<SessionState>(&file);
         assert!(
             back.workspaces.is_empty(),
             "a shorter session must not leave the previous payload's tail behind"
@@ -624,7 +682,11 @@ mod tests {
         state
             .workspaces
             .insert(key.into(), WorkspaceEntry::default());
-        save_to(&file, &state);
-        assert!(load_from(&file).workspaces.contains_key(key));
+        json_store::save(&file, &state);
+        assert!(
+            json_store::load::<SessionState>(&file)
+                .workspaces
+                .contains_key(key)
+        );
     }
 }

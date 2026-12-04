@@ -627,6 +627,30 @@ fn a_variable_prefixed_url_on_its_own_line_is_recognised() {
     assert_eq!(ok("GET\n{{base_url}}/users\n")[0].url, "{{base_url}}/users");
 }
 
+/// Hand written files end a body with blank lines before the next `###`;
+/// those are layout, not body, and stay trimmed.
+#[test]
+fn trailing_blank_lines_of_a_hand_written_body_are_trimmed() {
+    let requests = ok("POST https://a.test\n\n{\"a\": 1}\n\n  \n\n### next\nGET https://b.test\n");
+    assert_eq!(requests[0].body.as_deref(), Some("{\"a\": 1}"));
+    assert_eq!(requests.len(), 2);
+}
+
+/// FIXED: the `HTTP/1.1` suffix other .http tools write stayed in the URL.
+#[test]
+fn a_trailing_http_version_is_not_part_of_the_url() {
+    assert_eq!(ok("GET https://a.test HTTP/1.1\n")[0].url, "https://a.test");
+    assert_eq!(
+        ok("GET\nhttps://a.test/x HTTP/2\n")[0].url,
+        "https://a.test/x"
+    );
+    assert_eq!(ok("GET\n{{base}}/x HTTP/1.0\n")[0].url, "{{base}}/x");
+    assert_eq!(
+        ok("GET https://a.test/HTTP/1.1\n")[0].url,
+        "https://a.test/HTTP/1.1"
+    );
+}
+
 #[test]
 fn a_body_that_is_only_a_variable_stays_a_body() {
     let requests = ok("POST https://api.test/x\n\n{{payload}}\n");

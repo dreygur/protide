@@ -1,12 +1,25 @@
 use crate::semantic_tokens::try_request_line;
 use tower_lsp::lsp_types::*;
 
+/// Which part of a request block a line is in, as the lexer reads it.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Region {
+    /// Annotations and comments above the request line.
+    Before,
+    /// Request line seen, blank line not yet.
+    Headers,
+    /// After the blank line, until a `#` line.
+    Body,
+    /// `@set` lines and scripts after the body: never reformatted.
+    After,
+}
+
+/// Header name casing and JSON bodies pretty printed, as line edits.
 pub fn format_document(content: &str) -> Vec<TextEdit> {
     let mut edits = Vec::new();
     let lines: Vec<&str> = content.lines().collect();
 
-    let mut in_headers = false;
-    let mut in_body = false;
+    let mut region = Region::Before;
     let mut body_lines: Vec<usize> = Vec::new();
     let mut is_json = false;
 
@@ -16,29 +29,39 @@ pub fn format_document(content: &str) -> Vec<TextEdit> {
         if trimmed.starts_with("###") {
             flush_body(&lines, &body_lines, is_json, &mut edits);
             body_lines.clear();
-            in_headers = false;
-            in_body = false;
+            region = Region::Before;
             is_json = false;
             continue;
         }
 
-        if in_body {
-            body_lines.push(i);
-            continue;
+        // A `#` line ends a body, as it does in the lexer; what follows is
+        // `@set` lines and scripts, whose text is not headers.
+        if region == Region::Body && trimmed.starts_with('#') {
+            flush_body(&lines, &body_lines, is_json, &mut edits);
+            body_lines.clear();
+            region = Region::After;
         }
 
-        // A blank line ends the header block and opens the body region - but
-        // only once a request line has actually been seen. Blank lines above
-        // the request (after `# @name` annotations, say) used to flip this
-        // flag, swallowing the whole request into a phantom "body" so nothing
-        // in the block was ever formatted.
+        match region {
+            Region::Body => {
+                body_lines.push(i);
+                continue;
+            }
+            Region::After => continue,
+            Region::Before | Region::Headers => {}
+        }
+
+        // A blank line opens the body only once a request line was seen:
+        // blank lines between annotations and the request are not a body.
         if trimmed.is_empty() {
-            in_body = in_headers;
+            if region == Region::Headers {
+                region = Region::Body;
+            }
             continue;
         }
 
         if try_request_line(trimmed).is_some() {
-            in_headers = true;
+            region = Region::Headers;
             continue;
         }
 
@@ -257,6 +280,19 @@ content-type: application/json
             "headers after a `# @name` block must still be normalised, got {out:?}",
         );
         assert!(out.contains("\"a\": 1"), "got {out:?}");
+    }
+
+    /// FIXED: the body ran to the next `###`, so `@set` or script lines after
+    /// a JSON body made it invalid JSON and it was never formatted.
+    #[test]
+    fn a_json_body_followed_by_annotations_is_formatted() {
+        let content = "POST https://x.com\nContent-Type: application/json\n\n{\"a\":1}\n\n# @set id = $.id\n# @tests\nlabel: x\n";
+        let out = formatted(content);
+        assert!(out.contains("\"a\": 1"), "got {out:?}");
+        assert!(
+            out.contains("# @tests\nlabel: x"),
+            "scripts are not headers: {out:?}"
+        );
     }
 
     #[test]

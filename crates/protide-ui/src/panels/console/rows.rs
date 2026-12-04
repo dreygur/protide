@@ -65,16 +65,30 @@ fn status_color(entry: &ConsoleEntry, theme: &crate::theme::Theme) -> Hsla {
 }
 
 /// The 3px level bar: a team event, or the entry's level when it is not Info.
-fn level_bar(entry: &ConsoleEntry, theme: &crate::theme::Theme) -> Hsla {
-    if entry.source == ConsoleEntrySource::Team {
-        return theme.colors.team_accent;
-    }
-    match entry.level {
+/// The levels whose rows carry a coloured bar, as the legend lists them.
+/// Info is the unmarked default, so it has no bar and no legend entry.
+pub(super) const LEGEND: [(LogLevel, &str); 3] = [
+    (LogLevel::Debug, "DEBUG"),
+    (LogLevel::Warn, "WARN"),
+    (LogLevel::Error, "ERROR"),
+];
+
+/// The bar colour of a row at `level`, shared with the legend so the two
+/// cannot disagree.
+pub(super) fn level_color(level: LogLevel, theme: &crate::theme::Theme) -> Hsla {
+    match level {
         LogLevel::Error => theme.colors.error,
         LogLevel::Warn => theme.colors.warning,
         LogLevel::Debug => theme.colors.info,
         LogLevel::Info => gpui::transparent_black(),
     }
+}
+
+fn level_bar(entry: &ConsoleEntry, theme: &crate::theme::Theme) -> Hsla {
+    if entry.source == ConsoleEntrySource::Team {
+        return theme.colors.team_accent;
+    }
+    level_color(entry.level, theme)
 }
 
 /// The URL column's text colour: a warning or error message (an entry with
@@ -153,4 +167,27 @@ pub(super) fn render_entry_row(
             el.child(tag("TEAM", c.team_tag_fg, c.team_tag_bg))
         }))
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    // FIXED: the legend showed INFO in green, which no row uses, and left
+    // out WARN, which rows do.
+    #[test]
+    fn the_legend_lists_exactly_the_levels_with_a_bar() {
+        let theme = crate::theme::Theme::dark();
+        let levels = [
+            LogLevel::Info,
+            LogLevel::Debug,
+            LogLevel::Warn,
+            LogLevel::Error,
+        ];
+        for level in levels {
+            let has_bar = level_color(level, &theme) != gpui::transparent_black();
+            let listed = LEGEND.iter().any(|(l, _)| *l == level);
+            assert_eq!(listed, has_bar, "{level:?}");
+        }
+    }
 }

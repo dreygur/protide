@@ -1,16 +1,23 @@
-//! Collection runner - executes all requests in a folder sequentially.
+//! Collection runner: executes all requests in a folder sequentially.
 //! Environment changes from each request carry forward to the next.
 
+mod build;
+mod collect;
 pub mod data_driven;
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
 use async_channel::Sender;
-use http_parser::{Protocol, Request};
+use http_parser::Request;
 
-use crate::execution::{self, ExecutionBody, ExecutionMode, ExecutionRequest, ExecutionResult};
+use crate::execution::{self, CancelToken, ExecutionResult};
 use crate::scripting::trust::TrustStore;
+use build::build_execution_request;
+use collect::{Found, collect_requests};
+
+/// Request timeout when the caller sets none.
+const DEFAULT_TIMEOUT_SECS: u64 = 30;
 
 /// Progress event sent through the channel during a run.
 #[derive(Debug, Clone)]
@@ -40,6 +47,22 @@ pub struct RequestRunResult {
     pub result: Result<ExecutionResult, String>,
 }
 
+/// Transport settings every request of a run uses.
+#[derive(Debug, Clone)]
+pub struct RunSettings {
+    pub timeout_secs: u64,
+    pub verify_ssl: bool,
+}
+
+impl Default for RunSettings {
+    fn default() -> Self {
+        Self {
+            timeout_secs: DEFAULT_TIMEOUT_SECS,
+            verify_ssl: true,
+        }
+    }
+}
+
 /// Configuration for a collection run.
 pub struct RunConfig {
     pub collection_path: PathBuf,
@@ -47,6 +70,10 @@ pub struct RunConfig {
     pub stop_on_failure: bool,
     /// Scripts the user agreed to run; any other script refuses its request.
     pub trust: TrustStore,
+    /// Cancelling it ends the run: the request in flight is dropped and no
+    /// further request starts.
+    pub stop: CancelToken,
+    pub settings: RunSettings,
 }
 
 /// Refuse a request read from `path` whose scripts the user has not
@@ -66,49 +93,64 @@ fn check_trusted(req: &Request, path: &Path, trust: &TrustStore) -> Result<(), S
     ))
 }
 
+/// Fold one finished request's variable changes into the run's env.
+fn carry_env(env: &mut HashMap<String, String>, res: &ExecutionResult) {
+    for (k, v) in res.env_changes.iter().chain(&res.extracted_vars) {
+        env.insert(k.clone(), v.clone());
+    }
+    for k in &res.env_removals {
+        env.remove(k);
+    }
+}
+
+/// Run one entry: refuse it when its file failed or its scripts are not
+/// trusted, else send it on a thread of its own so a panic stays contained.
+fn run_one(
+    found: &Found,
+    env: &HashMap<String, String>,
+    config: &RunConfig,
+) -> Result<ExecutionResult, String> {
+    let req = found.request.as_ref().map_err(String::clone)?;
+    check_trusted(req, &found.path, &config.trust)?;
+    let exec_req = build_execution_request(req, env, &config.settings)?;
+    let stop = config.stop.clone();
+    std::thread::spawn(move || execution::execute(exec_req, &stop))
+        .join()
+        .unwrap_or_else(|_| Err("Request thread panicked".to_string()))
+}
+
 /// Run all requests in a collection directory sequentially (blocking).
-/// Call from a background thread; progress is sent over `tx`.
+/// Call from a background thread; progress is sent over `tx`. Every send
+/// ignores a closed channel: the listener going away is no reason to fail.
 pub fn run_collection(config: RunConfig, tx: Sender<RunProgress>) {
     let requests = collect_requests(&config.collection_path);
     let total = requests.len();
     let mut env = config.env_vars.clone();
-    let names = requests.iter().map(|(name, ..)| name.clone()).collect();
+    let names = requests.iter().map(|found| found.name.clone()).collect();
     let _ = tx.send_blocking(RunProgress::Queued { names });
 
-    for (index, (name, path, req)) in requests.into_iter().enumerate() {
+    for (index, found) in requests.into_iter().enumerate() {
+        if config.stop.is_cancelled() {
+            break;
+        }
         let _ = tx.send_blocking(RunProgress::Starting {
             index,
             total,
-            name: name.clone(),
+            name: found.name.clone(),
         });
 
-        let result = check_trusted(&req, &path, &config.trust).and_then(|()| {
-            let exec_req = build_execution_request(&req, &env);
-            std::thread::spawn(move || execution::execute(exec_req, &Default::default()))
-                .join()
-                .unwrap_or_else(|_| Err("Request thread panicked".to_string()))
-        });
-
-        // Carry forward env changes
-        if let Ok(ref res) = result {
-            for (k, v) in &res.env_changes {
-                env.insert(k.clone(), v.clone());
-            }
-            for (k, v) in &res.extracted_vars {
-                env.insert(k.clone(), v.clone());
-            }
+        let result = run_one(&found, &env, &config);
+        if let Ok(res) = &result {
+            carry_env(&mut env, res);
         }
-
         let failed = result
             .as_ref()
             .map(|r| r.test_results.iter().any(|t| !t.passed))
             .unwrap_or(true);
 
-        let run_result = RequestRunResult { name, path, result };
-        let _ = tx.send_blocking(RunProgress::Completed {
-            index,
-            result: run_result,
-        });
+        let Found { name, path, .. } = found;
+        let result = RequestRunResult { name, path, result };
+        let _ = tx.send_blocking(RunProgress::Completed { index, result });
 
         if config.stop_on_failure && failed {
             break;
@@ -118,137 +160,9 @@ pub fn run_collection(config: RunConfig, tx: Sender<RunProgress>) {
     let _ = tx.send_blocking(RunProgress::Done);
 }
 
-/// Collect all requests from all .http files under `dir`, sorted dirs-first alphabetically.
-fn collect_requests(dir: &Path) -> Vec<(String, PathBuf, Request)> {
-    let mut out = Vec::new();
-    collect_dir(dir, &mut out);
-    out
-}
-
-fn collect_dir(dir: &Path, out: &mut Vec<(String, PathBuf, Request)>) {
-    let mut entries: Vec<std::fs::DirEntry> = match std::fs::read_dir(dir) {
-        Ok(it) => it.filter_map(|e| e.ok()).collect(),
-        Err(_) => return,
-    };
-    entries.sort_by_key(|e| {
-        let path = e.path();
-        (
-            !path.is_dir(),
-            e.file_name().to_string_lossy().to_lowercase(),
-        )
-    });
-
-    for entry in entries {
-        let path = entry.path();
-        let name = entry.file_name().to_string_lossy().to_string();
-        if name.starts_with('.') {
-            continue;
-        }
-        if path.is_dir() {
-            collect_dir(&path, out);
-        } else if path.extension().and_then(|e| e.to_str()) == Some("http")
-            && let Ok(content) = std::fs::read_to_string(&path)
-            && let Ok(requests) = http_parser::parse(&content)
-        {
-            for (i, req) in requests.into_iter().enumerate() {
-                let req_name = req.meta.name.clone().unwrap_or_else(|| {
-                    let stem = path
-                        .file_stem()
-                        .and_then(|s| s.to_str())
-                        .unwrap_or("request");
-                    if i == 0 {
-                        stem.to_string()
-                    } else {
-                        format!("{} #{}", stem, i + 1)
-                    }
-                });
-                out.push((req_name, path.clone(), req));
-            }
-        }
-    }
-}
-
-/// Build an ExecutionRequest from a parsed http_parser::Request + current env vars.
-fn build_execution_request(req: &Request, env: &HashMap<String, String>) -> ExecutionRequest {
-    let sub = |s: &str| substitute(s, env);
-
-    let url = sub(&req.url);
-    let headers: Vec<(String, String)> = req
-        .headers
-        .iter()
-        .filter(|h| h.enabled)
-        .map(|h| (h.key.clone(), sub(&h.value)))
-        .collect();
-
-    let body_str = req.body.as_deref().map(sub).unwrap_or_default();
-
-    let (body, mode) = if req.protocol() == Protocol::GraphQL {
-        // Body is JSON like {"query": "...", "variables": {...}}
-        if let Ok(json) = serde_json::from_str::<serde_json::Value>(&body_str) {
-            let query = json["query"].as_str().unwrap_or("").to_string();
-            let vars = json
-                .get("variables")
-                .map(|v| serde_json::to_string(v).unwrap_or_default())
-                .unwrap_or_default();
-            let op = json["operationName"].as_str().map(|s| s.to_string());
-            (
-                ExecutionBody::None,
-                ExecutionMode::GraphQL {
-                    query,
-                    variables: vars,
-                    operation_name: op,
-                },
-            )
-        } else {
-            (
-                ExecutionBody::Text(body_str),
-                ExecutionMode::GraphQL {
-                    query: String::new(),
-                    variables: String::new(),
-                    operation_name: None,
-                },
-            )
-        }
-    } else {
-        let eb = if body_str.is_empty() {
-            ExecutionBody::None
-        } else {
-            ExecutionBody::Text(body_str)
-        };
-        (eb, ExecutionMode::Http)
-    };
-
-    ExecutionRequest {
-        method: req.method.as_str().to_string(),
-        url,
-        headers,
-        body,
-        mode,
-        pre_script: req.scripts.pre_script.clone().unwrap_or_default(),
-        post_script: req.scripts.post_script.clone().unwrap_or_default(),
-        tests: req.scripts.tests.clone().unwrap_or_default(),
-        env_vars: env.clone(),
-        variable_extractions: req.meta.variable_extractions.clone(),
-        timeout_secs: 30,
-        verify_ssl: true,
-        impersonate_browser: false,
-    }
-}
-
-/// Substitute `{{var}}` in `input` using `env`.
-///
-/// Delegates to `Environment::substitute`, which performs a single left-to-right
-/// scan rather than N sequential whole-string replaces - this avoids cascading
-/// substitution when a variable's value itself contains `{{...}}`-shaped text
-/// (e.g. a value captured via `@set` from a prior response in the chain).
-pub(crate) fn substitute(input: &str, env: &HashMap<String, String>) -> String {
-    let mut environment = crate::models::Environment::new(String::new());
-    environment.variables = env.iter().map(|(k, v)| (k.clone(), v.clone())).collect();
-    environment.substitute(input)
-}
-
 #[cfg(test)]
 mod tests {
+    use super::build::substitute;
     use super::*;
     use crate::test_support::TempDir;
 
@@ -304,21 +218,26 @@ mod tests {
 
         let requests = collect_requests(tmp.path());
         assert_eq!(requests.len(), 1);
-        assert_eq!(requests[0].0, "myReq");
+        assert_eq!(requests[0].name, "myReq");
     }
 
     /// Run `dir` with `trust` and return each request's result. The URL is
     /// a closed loopback port, so a request that does get sent fails fast
     /// without touching the network.
-    fn run(dir: &Path, trust: TrustStore) -> Vec<Result<ExecutionResult, String>> {
-        let (tx, rx) = async_channel::unbounded();
-        let config = RunConfig {
+    fn config(dir: &Path, trust: TrustStore) -> RunConfig {
+        RunConfig {
             collection_path: dir.to_path_buf(),
             env_vars: HashMap::new(),
             stop_on_failure: false,
             trust,
-        };
-        run_collection(config, tx);
+            stop: CancelToken::default(),
+            settings: RunSettings::default(),
+        }
+    }
+
+    fn run(dir: &Path, trust: TrustStore) -> Vec<Result<ExecutionResult, String>> {
+        let (tx, rx) = async_channel::unbounded();
+        run_collection(config(dir, trust), tx);
         std::iter::from_fn(|| rx.try_recv().ok())
             .filter_map(|event| match event {
                 RunProgress::Completed { result, .. } => Some(result.result),
@@ -335,19 +254,101 @@ mod tests {
         tmp.write("a.http", b"# @name first\nGET http://127.0.0.1:1/\n");
         tmp.write("b.http", b"# @name second\nGET http://127.0.0.1:1/\n");
         let (tx, rx) = async_channel::unbounded();
-        let config = RunConfig {
-            collection_path: tmp.path().to_path_buf(),
-            env_vars: HashMap::new(),
-            stop_on_failure: false,
-            trust: TrustStore::default(),
-        };
-
-        run_collection(config, tx);
+        run_collection(config(tmp.path(), TrustStore::default()), tx);
 
         match rx.try_recv() {
             Ok(RunProgress::Queued { names }) => assert_eq!(names, ["first", "second"]),
             other => panic!("expected Queued first, got {other:?}"),
         }
+    }
+
+    /// REGRESSION: WebSocket, gRPC, Socket.IO and tRPC requests were sent
+    /// as plain HTTP.
+    #[test]
+    fn a_request_of_another_protocol_is_reported_unsupported() {
+        let tmp = TempDir::new("protide_runner_protocol");
+        tmp.write(
+            "ws.http",
+            b"# @protocol websocket\nGET http://127.0.0.1:1/\n",
+        );
+        let results = run(tmp.path(), TrustStore::default());
+        let err = results[0].as_ref().unwrap_err();
+        assert!(err.contains("not supported"), "{err}");
+    }
+
+    /// REGRESSION: Stop only stopped the panel listening; the core kept
+    /// sending every request.
+    #[test]
+    fn a_stopped_run_sends_nothing_more() {
+        let tmp = TempDir::new("protide_runner_stop");
+        tmp.write("a.http", b"GET http://127.0.0.1:1/\n");
+        let (tx, rx) = async_channel::unbounded();
+        let stop = CancelToken::default();
+        stop.cancel();
+        let config = RunConfig {
+            stop,
+            ..config(tmp.path(), TrustStore::default())
+        };
+        run_collection(config, tx);
+        let events: Vec<RunProgress> = std::iter::from_fn(|| rx.try_recv().ok()).collect();
+        assert!(
+            !events.iter().any(|e| matches!(
+                e,
+                RunProgress::Starting { .. } | RunProgress::Completed { .. }
+            )),
+            "{events:?}"
+        );
+        assert!(matches!(events.last(), Some(RunProgress::Done)));
+    }
+
+    /// REGRESSION: a file that failed to parse vanished from the run.
+    #[test]
+    fn an_unparsable_file_is_reported() {
+        let tmp = TempDir::new("protide_runner_unparsable");
+        tmp.write("bad.http", b"GET\n# a comment\n");
+        let results = run(tmp.path(), TrustStore::default());
+        let err = results[0].as_ref().unwrap_err();
+        assert!(err.contains("bad.http"), "{err}");
+    }
+
+    /// REGRESSION: a symlink to a parent folder recursed until the stack
+    /// overflowed.
+    #[cfg(unix)]
+    #[test]
+    fn a_symlink_loop_is_walked_once() {
+        let tmp = TempDir::new("protide_runner_symlink");
+        tmp.write("a.http", b"GET http://127.0.0.1:1/\n");
+        std::os::unix::fs::symlink(tmp.path(), tmp.path().join("loop")).expect("symlink");
+        assert_eq!(collect_requests(tmp.path()).len(), 1);
+    }
+
+    /// REGRESSION: a GraphQL body that was not JSON was dropped and an
+    /// empty query sent.
+    #[test]
+    fn an_invalid_graphql_body_is_an_error() {
+        let tmp = TempDir::new("protide_runner_graphql");
+        tmp.write(
+            "q.http",
+            b"# @protocol graphql\nPOST http://127.0.0.1:1/\n\n{not json\n",
+        );
+        let results = run(tmp.path(), TrustStore::default());
+        let err = results[0].as_ref().unwrap_err();
+        assert!(err.contains("GraphQL"), "{err}");
+    }
+
+    /// REGRESSION: header names kept their `{{var}}` while the UI
+    /// substitutes them, and the timeout was fixed at 30 s.
+    #[test]
+    fn header_names_are_substituted_and_settings_come_from_the_caller() {
+        let req = &http_parser::parse("GET http://h/\n{{name}}: v\n").expect("parse")[0];
+        let env = HashMap::from([("name".to_string(), "X-Key".to_string())]);
+        let settings = RunSettings {
+            timeout_secs: 7,
+            verify_ssl: false,
+        };
+        let exec = build_execution_request(req, &env, &settings).expect("build");
+        assert_eq!(exec.headers, vec![("X-Key".to_string(), "v".to_string())]);
+        assert_eq!((exec.timeout_secs, exec.verify_ssl), (7, false));
     }
 
     const SCRIPTED: &str = "GET http://127.0.0.1:1/\n\n# @pre-script\nenv.set('ran', 'yes');\n";
@@ -367,7 +368,8 @@ mod tests {
     fn a_trusted_script_lets_its_request_run() {
         let tmp = TempDir::new("protide_runner_trusted");
         tmp.write("shared.http", SCRIPTED.as_bytes());
-        let script = collect_requests(tmp.path())[0].2.scripts.pre_script.clone();
+        let found = collect_requests(tmp.path()).remove(0);
+        let script = found.request.expect("parse").scripts.pre_script;
         let mut trust = TrustStore::default();
         trust.trust(&script.unwrap()).unwrap();
 

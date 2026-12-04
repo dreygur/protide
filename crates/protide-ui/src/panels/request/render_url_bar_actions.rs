@@ -40,7 +40,7 @@ impl<E: WebSocketExecutor> RequestPanel<E> {
             RequestMode::SocketIo => match self.sio_state {
                 SioConnectionState::Connected => Some(true),
                 SioConnectionState::Connecting => None,
-                SioConnectionState::Disconnected => Some(false),
+                SioConnectionState::Disconnected | SioConnectionState::Error => Some(false),
             },
             _ => return SendAction::Send,
         };

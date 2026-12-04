@@ -14,8 +14,7 @@ pub(super) fn setup_storage(ctx: &Ctx<'_>) -> Result<(), ScriptError> {
         globalThis.__storage = {
             consoleOutput: [],
             testResults: [],
-            envChanges: [],
-            envRemovals: [],
+            envOps: [],
             requestMods: {
                 url: null,
                 headersToSet: [],
@@ -71,18 +70,19 @@ pub(super) fn setup_env_js(
     let env_js = r#"
         const env = {
             get(name) {
-                return globalThis.__envData[name] || null;
+                return globalThis.__envData[name] ?? null;
             },
             set(name, value) {
+                value = String(value);
                 globalThis.__envData[name] = value;
-                globalThis.__storage.envChanges.push([name, value]);
+                globalThis.__storage.envOps.push(['set', String(name), value]);
             },
             has(name) {
                 return name in globalThis.__envData;
             },
             remove(name) {
                 delete globalThis.__envData[name];
-                globalThis.__storage.envRemovals.push(name);
+                globalThis.__storage.envOps.push(['remove', String(name)]);
             }
         };
         globalThis.env = env;
@@ -133,18 +133,23 @@ pub(super) fn setup_request_js(
     if matches!(script_type, ScriptType::PreRequest) {
         let mutation_js = r#"
             request.setUrl = function(url) {
+                url = String(url);
                 this.url = url;
                 globalThis.__storage.requestMods.url = url;
             };
             request.setHeader = function(name, value) {
+                name = String(name);
+                value = String(value);
                 this.headers[name] = value;
                 globalThis.__storage.requestMods.headersToSet.push([name, value]);
             };
             request.removeHeader = function(name) {
+                name = String(name);
                 delete this.headers[name];
                 globalThis.__storage.requestMods.headersToRemove.push(name);
             };
             request.setBody = function(body) {
+                body = typeof body === 'string' ? body : JSON.stringify(body);
                 this.body = body;
                 globalThis.__storage.requestMods.body = body;
             };
@@ -195,7 +200,7 @@ pub(super) fn setup_response_js(ctx: &Ctx<'_>, response: &ResponseData) -> Resul
             return JSON.parse(this.body);
         };
         response.getHeader = function(name) {
-            return this.headers[name.toLowerCase()] || null;
+            return this.headers[name.toLowerCase()] ?? null;
         };
     "#;
     ctx.eval::<Value, _>(json_js)
@@ -204,29 +209,39 @@ pub(super) fn setup_response_js(ctx: &Ctx<'_>, response: &ResponseData) -> Resul
     Ok(())
 }
 
-/// Set up `btoa`/`atob` utility functions via native Rust implementations.
+/// Set up `btoa`/`atob` on native helpers. The JS wrappers throw on bad
+/// input, as browsers do, since a native function returning `None` cannot.
 pub(super) fn setup_utils_js(ctx: &Ctx<'_>) -> Result<(), ScriptError> {
-    let btoa_fn = Function::new(ctx.clone(), |s: String| -> String {
-        use std::io::Write;
-        let mut buf = Vec::new();
-        {
-            let mut enc = super::base64::base64_encoder(&mut buf);
-            enc.write_all(s.as_bytes()).ok();
-        }
-        String::from_utf8(buf).unwrap_or_default()
-    })
-    .map_err(|e| ScriptError::new(format!("{}", e)))?;
+    let btoa_fn = Function::new(ctx.clone(), |s: String| super::base64::btoa(&s))
+        .map_err(|e| ScriptError::new(format!("{}", e)))?;
     ctx.globals()
-        .set("btoa", btoa_fn)
+        .set("__btoa", btoa_fn)
         .map_err(|e| ScriptError::new(format!("{}", e)))?;
 
-    let atob_fn = Function::new(ctx.clone(), |s: String| -> String {
-        super::base64::base64_decode(&s).unwrap_or_default()
-    })
-    .map_err(|e| ScriptError::new(format!("{}", e)))?;
-    ctx.globals()
-        .set("atob", atob_fn)
+    let atob_fn = Function::new(ctx.clone(), |s: String| super::base64::atob(&s))
         .map_err(|e| ScriptError::new(format!("{}", e)))?;
+    ctx.globals()
+        .set("__atob", atob_fn)
+        .map_err(|e| ScriptError::new(format!("{}", e)))?;
+
+    let wrappers_js = r#"
+        globalThis.btoa = function(s) {
+            const out = __btoa(String(s));
+            if (out === undefined || out === null) {
+                throw new Error('btoa: the string has a character outside Latin1');
+            }
+            return out;
+        };
+        globalThis.atob = function(s) {
+            const out = __atob(String(s));
+            if (out === undefined || out === null) {
+                throw new Error('atob: the string is not valid base64');
+            }
+            return out;
+        };
+    "#;
+    ctx.eval::<Value, _>(wrappers_js)
+        .map_err(|e| ScriptError::new(format!("Failed to setup btoa/atob: {}", e)))?;
 
     Ok(())
 }

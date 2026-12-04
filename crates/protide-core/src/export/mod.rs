@@ -2,6 +2,7 @@
 
 mod markdown;
 mod openapi;
+mod walk;
 
 pub use markdown::export_collection_markdown;
 pub use openapi::export_openapi;
@@ -96,7 +97,7 @@ fn markdown_to_html(md: &str) -> String {
             let mut first_data = true;
             for (ri, row) in rows.iter().enumerate() {
                 // Separator row: all cells are dashes/colons
-                let cells: Vec<&str> = row.trim_matches('|').split('|').collect();
+                let cells = table_cells(row);
                 if cells.iter().all(|c| {
                     c.trim()
                         .chars()
@@ -163,38 +164,101 @@ fn escape_html(s: &str) -> String {
         .replace('"', "&quot;")
 }
 
-fn inline_format(s: &str) -> String {
-    let escaped = escape_html(s);
-    let mut out = String::new();
-    let mut chars = escaped.chars().peekable();
-    let mut in_code = false;
-    let mut in_bold = false;
+/// Cells of a table row. `\|` is a pipe inside a cell, as GFM reads it.
+fn table_cells(row: &str) -> Vec<String> {
+    let inner = row.trim().strip_prefix('|').unwrap_or(row.trim());
+    let inner = match inner.strip_suffix('|') {
+        Some(rest) if !rest.ends_with('\\') => rest,
+        _ => inner,
+    };
+    let mut cells = Vec::new();
+    let mut cell = String::new();
+    let mut chars = inner.chars().peekable();
     while let Some(c) = chars.next() {
-        if c == '`' {
-            if in_code {
-                out.push_str("</code>");
-            } else {
-                out.push_str("<code>");
-            }
-            in_code = !in_code;
-        } else if c == '*' && chars.peek() == Some(&'*') {
+        if c == '\\' && chars.peek() == Some(&'|') {
+            cell.push('|');
             chars.next();
-            if in_bold {
-                out.push_str("</strong>");
-            } else {
-                out.push_str("<strong>");
-            }
-            in_bold = !in_bold;
+        } else if c == '|' {
+            cells.push(std::mem::take(&mut cell));
         } else {
-            out.push(c);
+            cell.push(c);
         }
     }
-    // close any unclosed tags
-    if in_code {
-        out.push_str("</code>");
+    cells.push(cell);
+    cells
+}
+
+/// Byte offset of the next backtick run exactly `len` long in `s`.
+fn closing_run(s: &str, len: usize) -> Option<usize> {
+    let bytes = s.as_bytes();
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] != b'`' {
+            i += 1;
+            continue;
+        }
+        let start = i;
+        while i < bytes.len() && bytes[i] == b'`' {
+            i += 1;
+        }
+        if i - start == len {
+            return Some(start);
+        }
+    }
+    None
+}
+
+/// Code spans (any backtick run, closed by a run of the same length) and
+/// `**bold**`; everything else is escaped text.
+fn inline_format(s: &str) -> String {
+    let mut out = String::new();
+    let mut in_bold = false;
+    let mut rest = s;
+    while let Some(c) = rest.chars().next() {
+        if c == '`' {
+            let len = rest.len() - rest.trim_start_matches('`').len();
+            let after = &rest[len..];
+            // An unclosed span runs to the end of the line.
+            let end = closing_run(after, len).unwrap_or(after.len());
+            let code = &after[..end];
+            let code = match code.strip_prefix(' ').and_then(|c| c.strip_suffix(' ')) {
+                Some(inner) if !inner.trim().is_empty() => inner,
+                _ => code,
+            };
+            out.push_str(&format!("<code>{}</code>", escape_html(code)));
+            rest = after.get(end + len..).unwrap_or("");
+        } else if let Some(after) = rest.strip_prefix("**") {
+            out.push_str(if in_bold { "</strong>" } else { "<strong>" });
+            in_bold = !in_bold;
+            rest = after;
+        } else {
+            out.push_str(&escape_html(&rest[..c.len_utf8()]));
+            rest = &rest[c.len_utf8()..];
+        }
     }
     if in_bold {
         out.push_str("</strong>");
     }
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// FIXED: table rows were split on every `|`, including the escaped
+    /// `\|` the Markdown export writes for a pipe inside a value.
+    #[test]
+    fn an_escaped_pipe_stays_inside_its_html_cell() {
+        let html = markdown_to_html("| Name | Value |\n|---|---|\n| `X-Note` | `a \\| b` |\n");
+        assert!(html.contains("<td><code>a | b</code></td>"), "{html}");
+        assert_eq!(html.matches("<td>").count(), 2, "{html}");
+    }
+
+    /// A code span opened by two backticks holds a single backtick.
+    #[test]
+    fn a_double_backtick_code_span_keeps_its_backtick() {
+        let html = markdown_to_html("``a`b``\n");
+        assert!(html.contains("<code>a`b</code>"), "{html}");
+    }
 }

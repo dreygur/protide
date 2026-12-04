@@ -1,27 +1,46 @@
-use super::graphql::dns_troubleshoot_hint;
+use super::console_log::error_entry;
 use super::*;
 use crate::components::message_log::{cut_at_close, spawn_batches, yield_now};
 use gpui::Context;
 
+/// The protocol and verb a failed WebSocket connect is logged under.
+const WS_PROTOCOL: &str = "WebSocket";
+const CONNECT_METHOD: &str = "CONNECT";
+/// The verb a failed on message script is logged under.
+const SCRIPT_METHOD: &str = "ON MESSAGE";
+
 impl<E: WebSocketExecutor> RequestPanel<E> {
-    fn apply_ws_events(
-        &mut self,
-        batch: Vec<WsEvent>,
-        explorer_panel: &Option<Entity<ExplorerPanel>>,
-        cx: &mut Context<Self>,
-    ) {
+    /// The script a WebSocket runs on every message. WebSocket mode has no
+    /// Scripts tab, so only the script a WebSocket request file carried
+    /// runs; a pre script left from another mode stays out.
+    pub(super) fn ws_on_message_script(&self, cx: &gpui::App) -> String {
+        let from_ws_file = self
+            .loaded_request
+            .as_ref()
+            .is_some_and(|req| req.protocol() == http_parser::Protocol::WebSocket);
+        if !from_ws_file {
+            return String::new();
+        }
+        self.pre_script_editor.read(cx).value().to_string()
+    }
+
+    pub(super) fn apply_ws_events(&mut self, batch: Vec<WsEvent>, cx: &mut Context<Self>) {
         let mut msgs = Vec::new();
         let mut failure = None;
         for event in batch {
             match event {
                 WsEvent::Connected => self.ws_state = WsConnectionState::Connected,
-                WsEvent::Message { msg, env_changes } => {
-                    if let Some(ep) = explorer_panel {
-                        for (k, v) in &env_changes {
-                            ep.update(cx, |p, cx| p.set_env_variable(k, v, cx));
-                        }
-                    }
+                WsEvent::Message {
+                    msg,
+                    env_changes,
+                    env_removals,
+                } => {
+                    self.apply_script_env(&env_changes, &env_removals, cx);
                     msgs.push(msg);
+                }
+                WsEvent::ScriptError(e) => {
+                    let entry = error_entry(WS_PROTOCOL, SCRIPT_METHOD, &self.url, e);
+                    self.log_console(entry, cx);
                 }
                 WsEvent::Disconnected => {
                     self.ws_state = WsConnectionState::Disconnected;
@@ -30,6 +49,8 @@ impl<E: WebSocketExecutor> RequestPanel<E> {
                 WsEvent::Error(e) => {
                     self.ws_state = WsConnectionState::Error;
                     self.ws_send_tx = None;
+                    let entry = error_entry(WS_PROTOCOL, CONNECT_METHOD, &self.url, e.clone());
+                    self.log_console(entry, cx);
                     failure = Some(WsMessage {
                         direction: WsDirection::Received,
                         content: format!("Connection failed: {}", e),
@@ -75,13 +96,8 @@ impl<E: WebSocketExecutor> RequestPanel<E> {
         };
 
         let url = substitute(&self.url);
-        let headers: Vec<(String, String)> = self
-            .headers
-            .iter()
-            .filter(|h| h.enabled && !h.key.is_empty())
-            .map(|h| (substitute(&h.key), substitute(&h.value)))
-            .collect();
-        let on_message_script = self.pre_script_editor.read(cx).value().to_string();
+        let headers = self.enabled_headers(&substitute);
+        let on_message_script = self.ws_on_message_script(cx);
         let env_vars: std::collections::HashMap<String, String> = env_state
             .as_ref()
             .and_then(|e| e.active())
@@ -92,15 +108,9 @@ impl<E: WebSocketExecutor> RequestPanel<E> {
                     .collect()
             })
             .unwrap_or_default();
-        let explorer_panel = self.explorer_panel.clone();
-        let ws_console_panel = self.console_panel.clone();
-        let ws_log_url = url.clone();
+        // As written: the sent URL carries resolved secrets.
+        let ws_log_url = self.url.clone();
         log::info!("WS connecting: {}", ws_log_url);
-        let ws_protocol = match self.request_mode {
-            RequestMode::SocketIo => "Socket.IO",
-            _ => "WebSocket",
-        }
-        .to_string();
 
         let handle = E::connect(WsConnectionParams {
             url,
@@ -124,26 +134,9 @@ impl<E: WebSocketExecutor> RequestPanel<E> {
                                 WsEvent::Disconnected => {
                                     log::info!("WS disconnected: {}", ws_log_url)
                                 }
-                                WsEvent::Message { .. } => {}
+                                WsEvent::Message { .. } | WsEvent::ScriptError(_) => {}
                                 WsEvent::Error(e) => {
                                     log::error!("WS error {}: {}", ws_log_url, e);
-                                    let hint = dns_troubleshoot_hint(e);
-                                    if let Some(ref console) = ws_console_panel {
-                                        let entry = ConsoleEntry {
-                                            timestamp: chrono::Local::now(),
-                                            level: LogLevel::Error,
-                                            source: ConsoleEntrySource::Request,
-                                            protocol: ws_protocol.clone(),
-                                            method: "CONNECT".to_string(),
-                                            url: ws_log_url.clone(),
-                                            status: 0,
-                                            duration_ms: 0,
-                                            error: Some(e.clone()),
-                                            response_body: String::new(),
-                                            troubleshoot_hint: hint,
-                                        };
-                                        console.update(cx, |panel, cx| panel.log(entry, cx));
-                                    }
                                 }
                             }
                         }
@@ -151,7 +144,7 @@ impl<E: WebSocketExecutor> RequestPanel<E> {
                             if this.ws_generation != my_generation {
                                 return;
                             }
-                            this.apply_ws_events(batch, &explorer_panel, cx);
+                            this.apply_ws_events(batch, cx);
                         });
                     });
                     if closed {

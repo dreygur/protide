@@ -1,11 +1,15 @@
-//! PAKE handshake state machine — split out of `engine.rs::poll` so the
-//! security-critical three-step exchange can be driven directly in tests
+//! PAKE handshake state machine, split out of `engine.rs::poll` so the
+//! security critical three step exchange can be driven directly in tests
 //! without a libp2p swarm.
 #![cfg(all(feature = "p2p-sync", feature = "pake-auth"))]
 
-use std::collections::HashMap;
 use std::time::{Duration, Instant};
 
+use zeroize::Zeroizing;
+
+use super::guess_window::GuessWindow;
+#[cfg(test)]
+use super::guess_window::{GUESS_WINDOW, MAX_GUESSES_PER_PEER};
 use super::pake::Role;
 use super::*;
 
@@ -19,14 +23,6 @@ const MAX_GUESSES_PER_CODE: u32 = 10;
 /// pairing window stays open. The next one pauses pairing until the window
 /// is opened again, so a sustained attack needs the user to keep reopening.
 const MAX_FORCED_ROTATIONS: u32 = 3;
-
-/// Length of the per peer throttle window.
-const GUESS_WINDOW: Duration = Duration::from_secs(60);
-
-/// Inits answered per peer in one window. A peer over it is dropped until
-/// the window ends; this only throttles that peer and never rotates the
-/// code or turns anyone else away.
-const MAX_GUESSES_PER_PEER: u32 = 3;
 
 /// How long a pending responder session accepts its peer's "confirm".
 /// Matches the UI's handshake timeout.
@@ -51,31 +47,26 @@ impl PendingSession {
     }
 }
 
-/// Guesses answered for the shown code, and per peer in the current
-/// throttle window. The per peer table only holds peers that spent one of
-/// the code's guesses, so it never outgrows MAX_GUESSES_PER_CODE.
-pub(super) struct GuessWindow {
-    start: Instant,
-    for_code: u32,
-    per_peer: HashMap<String, u32>,
-}
-
-impl Default for GuessWindow {
-    fn default() -> Self {
-        Self {
-            start: Instant::now(),
-            for_code: 0,
-            per_peer: HashMap::new(),
-        }
-    }
+/// What the initiator keeps after sending "init": the code and the seed
+/// its SPAKE2 state came from. Each "resp" is tried on a fresh copy of that
+/// state, so a forged one spends nothing and the real one still finishes.
+pub(super) struct PendingInit {
+    code: Zeroizing<String>,
+    seed: pake::PakeSeed,
+    since: Instant,
 }
 
 impl SyncEngine {
     /// Begin a handshake as Bob for `code`: store the B side state and
     /// return the serialised "init" payload to publish on the code's topic.
     pub(crate) fn start_handshake(&mut self, code: &str) -> Result<Vec<u8>, String> {
-        let (msg_b, state_b) = pake::pake_respond(code)?;
-        self.pake_pending = Some(state_b);
+        let seed = pake::pake_seed();
+        let (msg_b, _) = pake::pake_respond(code, &seed);
+        self.pake_pending = Some(PendingInit {
+            code: Zeroizing::new(code.to_string()),
+            seed,
+            since: Instant::now(),
+        });
         let payload = p2p::PakeMsgPayload {
             kind: "init".to_string(),
             node_name: self.config.node_name.clone(),
@@ -102,6 +93,29 @@ impl SyncEngine {
         self.guesses = GuessWindow::default();
     }
 
+    /// Cache `topic`, which the swarm derived for `code`, unless the code
+    /// was replaced since: inits are then answered with the code shown.
+    pub(super) fn accept_pake_topic(&mut self, code: String, topic: String) {
+        if self.config.pairing_code.as_deref() == Some(code.as_str()) {
+            self.pake_topic = Some(topic);
+        }
+    }
+
+    /// Drop our pending init once it has waited the pairing timeout with
+    /// no resp that verified, and report the failure. A resp that fails
+    /// to verify is not reported when it arrives: anyone can send one, and
+    /// the real resp may still follow.
+    pub(super) fn expire_pending_init(&mut self, events: &mut Vec<SyncEvent>) {
+        let expired = (self.pake_pending.as_ref())
+            .is_some_and(|p| p.since.elapsed() >= PENDING_PAIRING_TIMEOUT);
+        if expired {
+            self.pake_pending = None;
+            events.push(SyncEvent::HandshakeFailed {
+                reason: "PAKE mismatch or no answer".to_string(),
+            });
+        }
+    }
+
     /// Abandon every handshake in flight on either side and replace the
     /// shown code, so none begun before a group reset can finish and
     /// receive the new secret.
@@ -110,23 +124,6 @@ impl SyncEngine {
         self.pending_initiator = None;
         self.pake_pending = None;
         self.regenerate_pairing_code();
-    }
-
-    /// Spend one of the code's guesses for `peer`, or drop the init when
-    /// that peer is over its throttle for the current window.
-    fn take_guess(&mut self, peer: &str) -> bool {
-        let guesses = &mut self.guesses;
-        if guesses.start.elapsed() >= GUESS_WINDOW {
-            guesses.start = Instant::now();
-            guesses.per_peer.clear();
-        }
-        let spent = guesses.per_peer.get(peer).copied().unwrap_or(0);
-        if spent >= MAX_GUESSES_PER_PEER {
-            return false;
-        }
-        guesses.per_peer.insert(peer.to_string(), spent + 1);
-        guesses.for_code += 1;
-        true
     }
 
     /// Hold `session` for `peer` until it confirms, replacing that peer's
@@ -174,19 +171,18 @@ impl SyncEngine {
             "init" => {
                 if !self.accepting_pairing
                     || self.pake_topic.as_deref() != Some(topic.as_str())
-                    || !self.take_guess(&from)
+                    || !self.guesses.take(&from)
                 {
                     return None;
                 }
                 let code = self.config.pairing_code.clone()?;
                 let (msg_a, state_a) = pake::pake_initiate(&code).ok()?;
+                // Only a malformed message fails here, never an honest wrong
+                // code, so it is logged rather than shown to the user.
                 let session_a = match pake::pake_finish(state_a, pake_bytes) {
                     Ok(s) => s,
                     Err(_) => {
-                        info!("[PAKE] Handshake mismatch on 'init' from peer {}", from);
-                        events.push(SyncEvent::HandshakeFailed {
-                            reason: "PAKE mismatch".to_string(),
-                        });
+                        info!("[PAKE] Malformed 'init' from peer {}", from);
                         return None;
                     }
                 };
@@ -207,17 +203,18 @@ impl SyncEngine {
             // verifies do we send our own confirmation, and keep the session
             // to open the group Alice releases once she verified it.
             "resp" => {
-                let state_b = self.pake_pending.take()?;
+                let pending = self.pake_pending.as_ref()?;
+                let (_, state_b) = pake::pake_respond(&pending.code, &pending.seed);
                 let session_b = pake::pake_finish(state_b, pake_bytes).ok()?;
                 if !confirm
                     .is_some_and(|blob| pake::verify_confirm(&session_b, Role::Responder, blob))
                 {
+                    // Reported only if no valid resp comes before the init
+                    // expires: see expire_pending_init.
                     info!("[PAKE] Handshake mismatch on 'resp' from peer {}", from);
-                    events.push(SyncEvent::HandshakeFailed {
-                        reason: "PAKE mismatch".to_string(),
-                    });
                     return None;
                 }
+                self.pake_pending = None;
                 let confirm_b = pake::confirm_blob(&session_b, Role::Initiator);
                 let since = Instant::now();
                 let pending = PendingSession {
@@ -275,11 +272,13 @@ impl SyncEngine {
                         peer_id: from,
                         peer_name: node_name,
                     });
-                    // Always sealed: a node without a group starts one.
-                    let secret = *self
-                        .config
-                        .group_secret
-                        .get_or_insert_with(pake::generate_group_secret);
+                    // Always sealed: a node without a group starts one and
+                    // moves its swarm to that group's topic.
+                    let secret = self.config.group_secret.unwrap_or_else(|| {
+                        let secret = pake::generate_group_secret();
+                        self.join_group(secret);
+                        secret
+                    });
                     let sealed = pake::seal_group_secret(&pending.session, &secret).ok();
                     return self.reply(topic, "group", Vec::new(), None, sealed);
                 }
@@ -518,6 +517,20 @@ mod tests {
         assert!(ignores(&mut alice, confirm, "bob"));
     }
 
+    // REGRESSION: the topic the swarm reported was cached whatever code it
+    // belonged to, so a late report for a rotated code answered inits on
+    // the old code's topic with the new code.
+    #[test]
+    fn a_topic_reported_for_a_replaced_code_is_ignored() {
+        let mut alice = showing(CODE);
+        alice.regenerate_pairing_code();
+        alice.accept_pake_topic(CODE.to_string(), "old-topic".to_string());
+        assert!(alice.pake_topic.is_none());
+        let new_code = alice.config.pairing_code.clone().unwrap();
+        alice.accept_pake_topic(new_code, "new-topic".to_string());
+        assert_eq!(alice.pake_topic.as_deref(), Some("new-topic"));
+    }
+
     #[test]
     fn a_code_pairs_only_once() {
         let mut alice = showing(CODE);
@@ -600,6 +613,66 @@ mod tests {
         let resp = deliver(alice, "bob", init, &mut events).unwrap();
         let confirm = deliver(bob, "alice", resp, &mut events).unwrap();
         deliver(alice, "bob", confirm, &mut events).unwrap()
+    }
+
+    // REGRESSION: Bob consumed his pending state on the first "resp" from
+    // anyone, before verifying it, so one forged resp on any PAKE topic he
+    // listens on spoiled the real one.
+    #[test]
+    fn a_forged_resp_does_not_spoil_the_real_one() {
+        let (mut alice, mut bob) = (showing(CODE), engine("bob", None));
+        let mut events = Vec::new();
+        let init = (
+            alice.pake_topic.clone().unwrap(),
+            bob.start_handshake(CODE).unwrap(),
+        );
+        let (topic, resp) = deliver(&mut alice, "bob", init, &mut events).unwrap();
+        let mut forged: p2p::PakeMsgPayload = serde_json::from_slice(&resp).unwrap();
+        forged.pake_bytes = pake::pake_initiate(OTHER).unwrap().0;
+        let forged = (topic.clone(), serde_json::to_vec(&forged).unwrap());
+        let mut events_b = Vec::new();
+        assert!(deliver(&mut bob, "mallory", forged, &mut events_b).is_none());
+
+        let confirm = deliver(&mut bob, "alice", (topic, resp), &mut events_b).unwrap();
+        let group = deliver(&mut alice, "bob", confirm, &mut events).unwrap();
+        deliver(&mut bob, "alice", group, &mut events_b);
+        assert_eq!(paired_with(&events_b), Some("alice"));
+        assert!(!failed(&events_b), "a forged resp reported a failure");
+    }
+
+    /// A resp that fails to verify is only reported once the init it
+    /// answered expires with no valid resp, so a wrong code still shows.
+    #[test]
+    fn a_wrong_code_reports_a_mismatch_when_the_init_expires() {
+        let (mut alice, mut bob) = (showing(CODE), engine("bob", None));
+        let (_, events_b, _) = pair_with(&mut alice, &mut bob, OTHER);
+        assert!(!failed(&events_b));
+        if let Some(pending) = bob.pake_pending.as_mut() {
+            pending.since -= PENDING_PAIRING_TIMEOUT;
+        }
+        let mut events = Vec::new();
+        bob.expire_pending_init(&mut events);
+        assert!(failed(&events));
+        assert!(bob.pake_pending.is_none());
+    }
+
+    // REGRESSION: a malformed init reported a failure on the showing side,
+    // so any LAN peer could flash a pairing error there.
+    #[test]
+    fn a_malformed_init_is_ignored_quietly() {
+        let mut alice = showing(CODE);
+        let (_, init) = init_for(CODE);
+        let mut msg: p2p::PakeMsgPayload = serde_json::from_slice(&init).unwrap();
+        msg.pake_bytes = vec![1, 2, 3];
+        let topic = alice.pake_topic.clone().unwrap();
+        let init = (topic, serde_json::to_vec(&msg).unwrap());
+        assert!(ignores(&mut alice, init, "mallory"));
+    }
+
+    fn failed(events: &[SyncEvent]) -> bool {
+        events
+            .iter()
+            .any(|e| matches!(e, SyncEvent::HandshakeFailed { .. }))
     }
 
     /// `msg` with its sealed group replaced by `group`.

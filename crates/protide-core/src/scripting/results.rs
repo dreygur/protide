@@ -119,9 +119,21 @@ pub struct ScriptOutcome {
     pub modified_request: ModifiedRequest,
     /// Environment variable changes (key, value)
     pub env_changes: Vec<(String, String)>,
+    /// Environment variables removed; no key is also in `env_changes`.
+    pub env_removals: Vec<String>,
 }
 
 impl ScriptOutcome {
+    /// Apply this script's variable changes and removals to `env`.
+    pub fn apply_env(&self, env: &mut std::collections::HashMap<String, String>) {
+        for (key, value) in &self.env_changes {
+            env.insert(key.clone(), value.clone());
+        }
+        for key in &self.env_removals {
+            env.remove(key);
+        }
+    }
+
     pub fn success() -> Self {
         Self {
             success: true,

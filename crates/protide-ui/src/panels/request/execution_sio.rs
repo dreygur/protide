@@ -1,13 +1,20 @@
+use super::console_log::error_entry;
 use super::*;
 use crate::components::message_log::{cut_at_close, spawn_batches, yield_now};
 use gpui::Context;
 use protide_core::execution::sio::SioDirection;
 
+/// The protocol and verb a failed Socket.IO connect is logged under.
+const SIO_PROTOCOL: &str = "Socket.IO";
+const CONNECT_METHOD: &str = "CONNECT";
+
 impl<E: WebSocketExecutor> RequestPanel<E> {
-    /// A namespace was acked. The first is the main CONNECT, after which the
-    /// saved extra namespaces and rooms are restored.
+    /// A namespace was acked. The first ack of a connection is the main
+    /// CONNECT, after which the saved extra namespaces and rooms are
+    /// restored; a namespace added later restores nothing, even when every
+    /// other namespace has closed.
     pub(super) fn sio_connected(&mut self, namespace: String) {
-        let main = self.sio.namespaces.is_empty();
+        let main = self.sio_state == SioConnectionState::Connecting;
         self.sio_state = SioConnectionState::Connected;
         self.sio.namespace_connected(namespace);
         if main {
@@ -15,12 +22,12 @@ impl<E: WebSocketExecutor> RequestPanel<E> {
         }
     }
 
-    fn sio_closed(&mut self) {
-        self.sio_state = SioConnectionState::Disconnected;
+    fn sio_closed(&mut self, state: SioConnectionState) {
+        self.sio_state = state;
         self.sio_send_tx = None;
     }
 
-    fn apply_sio_events(&mut self, batch: Vec<SioUiEvent>, cx: &mut Context<Self>) {
+    pub(super) fn apply_sio_events(&mut self, batch: Vec<SioUiEvent>, cx: &mut Context<Self>) {
         let mut events = Vec::new();
         let mut failure = None;
         for event in batch {
@@ -30,10 +37,12 @@ impl<E: WebSocketExecutor> RequestPanel<E> {
                     self.sio.namespace_disconnected(&namespace)
                 }
                 SioUiEvent::Event(event) => events.push(event),
-                SioUiEvent::Disconnected => self.sio_closed(),
+                SioUiEvent::Disconnected => self.sio_closed(SioConnectionState::Disconnected),
                 SioUiEvent::Error(e) => {
                     log::error!("SIO error: {}", e);
-                    self.sio_closed();
+                    self.sio_closed(SioConnectionState::Error);
+                    let entry = error_entry(SIO_PROTOCOL, CONNECT_METHOD, &self.url, e.clone());
+                    self.log_console(entry, cx);
                     failure = Some(SioEvent {
                         direction: SioDirection::Received,
                         namespace: self.sio_namespace.clone(),
@@ -57,7 +66,10 @@ impl<E: WebSocketExecutor> RequestPanel<E> {
     }
 
     pub(super) fn connect_socketio(&mut self, cx: &mut Context<Self>) {
-        if self.sio_state != SioConnectionState::Disconnected {
+        if !matches!(
+            self.sio_state,
+            SioConnectionState::Disconnected | SioConnectionState::Error
+        ) {
             return;
         }
 
@@ -80,17 +92,13 @@ impl<E: WebSocketExecutor> RequestPanel<E> {
                 .map_or_else(|| s.to_string(), |e| e.substitute(s))
         };
 
-        let headers: Vec<(String, String)> = self
-            .headers
-            .iter()
-            .filter(|h| h.enabled && !h.key.is_empty())
-            .map(|h| (substitute(&h.key), substitute(&h.value)))
-            .collect();
+        let headers = self.enabled_headers(&substitute);
 
         let auth = (!self.sio.auth.trim().is_empty()).then(|| substitute(&self.sio.auth));
 
         let sio_url = substitute(&self.url);
-        log::info!("SIO connecting: {}", sio_url);
+        // As written: the sent URL carries resolved secrets.
+        log::info!("SIO connecting: {}", self.url);
         let handle = TungsteniteSocketIoExecutor::connect(SioConnectionParams {
             url: sio_url,
             namespace: self.sio_namespace.clone(),
@@ -124,8 +132,11 @@ impl<E: WebSocketExecutor> RequestPanel<E> {
                         if this.sio_generation != my_generation {
                             return;
                         }
-                        if this.sio_state != SioConnectionState::Disconnected {
-                            this.sio_closed();
+                        if !matches!(
+                            this.sio_state,
+                            SioConnectionState::Disconnected | SioConnectionState::Error
+                        ) {
+                            this.sio_closed(SioConnectionState::Disconnected);
                             cx.notify();
                         }
                     });

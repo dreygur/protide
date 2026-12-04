@@ -83,34 +83,11 @@ impl<E: WebSocketExecutor> RequestPanel<E> {
         match protide_core::import::import(&self.import_text) {
             Ok(result) => {
                 if let Some(request) = result.requests.into_iter().next() {
-                    let method = match request.method {
-                        http_parser::HttpMethod::Get => HttpMethod::Get,
-                        http_parser::HttpMethod::Post => HttpMethod::Post,
-                        http_parser::HttpMethod::Put => HttpMethod::Put,
-                        http_parser::HttpMethod::Patch => HttpMethod::Patch,
-                        http_parser::HttpMethod::Delete => HttpMethod::Delete,
-                        _ => HttpMethod::Get,
-                    };
-
-                    self.method = method;
-                    self.url = request.url;
-                    let len = self.url.chars().count();
-                    self.url_selection = len..len;
-
-                    self.headers = request
-                        .headers
-                        .into_iter()
-                        .map(|h| KeyValuePair {
-                            key: h.key,
-                            value: h.value,
-                            enabled: h.enabled,
-                        })
-                        .collect();
-                    self.headers.push(KeyValuePair::default());
-
-                    if let Some(body) = request.body {
-                        self.body = body.clone();
-                        self.queue_editor(PendingEditor::Body, body);
+                    // An import is a new request: it must not save over the
+                    // request that was open.
+                    self.load_from_parsed_request(&request, cx);
+                    self.clear_loaded_file(cx);
+                    if request.body.is_some() {
                         let is_json = self.headers.iter().any(|h| {
                             h.key.eq_ignore_ascii_case("content-type") && h.value.contains("json")
                         });

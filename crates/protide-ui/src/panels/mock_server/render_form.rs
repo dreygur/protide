@@ -143,7 +143,13 @@ impl MockServerPanel {
     pub(super) fn render_add_form(&mut self, cx: &mut Context<Self>) -> impl IntoElement {
         let c = theme::current(cx).colors;
         let accent = c.accent;
-        let is_recording = self.server.is_recording();
+        let import_offered = self.import_offered();
+        let inline_label = |label: &'static str| {
+            div()
+                .text_size(px(text::META))
+                .text_color(c.text_secondary)
+                .child(label)
+        };
 
         let mock = column(1.25)
             .child(
@@ -152,14 +158,15 @@ impl MockServerPanel {
                     .flex()
                     .items_center()
                     .gap(px(8.0))
-                    .child(
-                        div()
-                            .text_size(px(text::META))
-                            .text_color(c.text_secondary)
-                            .child("Status:"),
-                    )
+                    .child(inline_label("Status:"))
                     .child(
                         input_field(&self.status_input)
+                            .w(px(80.0))
+                            .font_family(MONO_FONT),
+                    )
+                    .child(inline_label("Delay ms:"))
+                    .child(
+                        input_field(&self.delay_input)
                             .w(px(80.0))
                             .font_family(MONO_FONT),
                     ),
@@ -167,6 +174,12 @@ impl MockServerPanel {
             .child(labelled(
                 "MOCK PATH",
                 mono_field(&self.mock_path_input),
+                None,
+                cx,
+            ))
+            .child(labelled(
+                "HEADERS",
+                mono_field(&self.headers_input).h(px(48.0)),
                 None,
                 cx,
             ))
@@ -205,7 +218,7 @@ impl MockServerPanel {
                 Some(toggle),
                 cx,
             ))
-            .when(is_recording, |el| {
+            .when(import_offered, |el| {
                 el.child(
                     add_button("import-recorded-btn", "Import Recorded Routes", cx)
                         .h(px(26.0))

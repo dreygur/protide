@@ -9,12 +9,11 @@ use libp2p::gossipsub;
 use libp2p::kad;
 use libp2p::{Multiaddr, PeerId, identity};
 
-use log::{error, info, warn};
+use log::{info, warn};
 
+use super::mdns_peers::MdnsPeers;
 pub use super::p2p_swarm::PakeMsgPayload;
-use super::p2p_swarm::{
-    bootstrap_kademlia, build_swarm, handle_swarm_event, switch_own_pake_topic,
-};
+use super::p2p_swarm::{build_swarm, handle_swarm_event, publish, report, switch_own_pake_topic};
 use super::p2p_topic::pake_topic;
 use super::types::NodeId;
 
@@ -44,6 +43,8 @@ pub enum SwarmCmd {
 pub enum P2PEvent {
     /// A sealed CRDT entry arrived on the sync topic, still unopened
     SyncMsg(Vec<u8>),
+    /// A peer subscribed to this gossip topic, which is not a PAKE topic
+    Subscribed(String),
     PeerJoined(PeerId),
     PeerLeft(PeerId),
     Error(String),
@@ -58,8 +59,12 @@ pub enum P2PEvent {
     /// Our own listen multiaddress - emitted once the swarm binds a port
     LocalAddr(String),
     /// The PAKE topic of our own pairing code, sent once the swarm thread
-    /// has derived it and subscribed
-    PakeTopic(String),
+    /// has derived it and subscribed. It names its code, so a topic that
+    /// arrives after the code was replaced is never cached for the new one.
+    PakeTopic {
+        code: String,
+        topic: String,
+    },
 }
 
 // ── P2PSync ───────────────────────────────────────────────────────────────────
@@ -109,10 +114,6 @@ impl P2PSync {
         std::thread::Builder::new()
             .name("protide-p2p".into())
             .spawn(move || {
-                // The PAKE topic comes from a slow KDF, so derive it here
-                // rather than on the caller's (UI) thread.
-                let own_pake_topic =
-                    (!pairing_code_owned.is_empty()).then(|| pake_topic(&pairing_code_owned));
                 let mut crdt_topic_thread = gossipsub::IdentTopic::new(sync_topic);
                 let rt = match tokio::runtime::Builder::new_current_thread()
                     .enable_all()
@@ -120,18 +121,19 @@ impl P2PSync {
                 {
                     Ok(rt) => rt,
                     Err(e) => {
-                        error!("[P2P] Failed to build Tokio runtime: {}", e);
+                        report(
+                            &event_tx_thread,
+                            format!("Failed to build Tokio runtime: {e}"),
+                        );
                         return;
                     }
                 };
 
                 rt.block_on(async move {
-                    let build = build_swarm(keypair);
-
-                    let mut swarm = match build {
+                    let mut swarm = match build_swarm(keypair) {
                         Ok(s) => s,
                         Err(e) => {
-                            error!("[P2P] Swarm setup failed: {}", e);
+                            report(&event_tx_thread, format!("Swarm setup failed: {e}"));
                             return;
                         }
                     };
@@ -141,17 +143,19 @@ impl P2PSync {
                         .gossipsub
                         .subscribe(&crdt_topic_thread)
                     {
-                        error!("[P2P] Failed to subscribe to CRDT topic: {:?}", e);
+                        let msg = format!("Failed to subscribe to the sync topic: {e:?}");
+                        report(&event_tx_thread, msg);
                         return;
                     }
 
-                    // Also subscribe to our own PAKE topic so we hear handshake requests
+                    // Also subscribe to our own PAKE topic so we hear handshake
+                    // requests. Its slow KDF runs here, off the UI thread.
                     let mut own_pake = None;
-                    if let Some(topic) = own_pake_topic {
+                    if !pairing_code_owned.is_empty() {
                         switch_own_pake_topic(
                             &mut swarm.behaviour_mut().gossipsub,
                             &mut own_pake,
-                            topic,
+                            pairing_code_owned,
                             &event_tx_thread,
                         );
                     }
@@ -162,7 +166,7 @@ impl P2PSync {
                             .parse()
                             .expect("valid tcp addr");
                     if let Err(e) = swarm.listen_on(tcp_addr) {
-                        error!("[P2P] TCP listen_on failed: {}", e);
+                        report(&event_tx_thread, format!("TCP listen failed: {e}"));
                         return;
                     }
 
@@ -171,18 +175,18 @@ impl P2PSync {
                         .parse()
                         .expect("valid quic addr");
                     if let Err(e) = swarm.listen_on(quic_addr) {
-                        warn!("[P2P] QUIC listen_on failed (TCP still active): {}", e);
+                        warn!("[P2P] QUIC listen failed, TCP still active: {}", e);
                     }
 
-                    // Kademlia: server mode makes us discoverable to remote peers
+                    // Server mode answers Kademlia queries from the peers
+                    // mDNS finds on the LAN.
                     swarm
                         .behaviour_mut()
                         .kademlia
                         .set_mode(Some(kad::Mode::Server));
 
-                    bootstrap_kademlia(&mut swarm);
-
                     let mut pake_topics: HashMap<String, gossipsub::IdentTopic> = HashMap::new();
+                    let mut mdns_peers = MdnsPeers::default();
 
                     'run: loop {
                         // Drain commands (subscribe / publish on dynamic topics)
@@ -201,7 +205,7 @@ impl P2PSync {
                                     switch_own_pake_topic(
                                         &mut swarm.behaviour_mut().gossipsub,
                                         &mut own_pake,
-                                        pake_topic(&code),
+                                        code,
                                         &event_tx_thread,
                                     );
                                     continue;
@@ -214,13 +218,8 @@ impl P2PSync {
                                     continue;
                                 }
                                 SwarmCmd::PublishSync(data) => {
-                                    if let Err(e) = swarm
-                                        .behaviour_mut()
-                                        .gossipsub
-                                        .publish(crdt_topic_thread.clone(), data)
-                                    {
-                                        warn!("[P2P] Sync publish failed: {}", e);
-                                    }
+                                    let topic = crdt_topic_thread.clone();
+                                    publish(&mut swarm, topic, data, &event_tx_thread);
                                     continue;
                                 }
                             };
@@ -231,11 +230,8 @@ impl P2PSync {
                                 let _ = swarm.behaviour_mut().gossipsub.subscribe(&t);
                                 pake_topics.insert(topic_str.clone(), t);
                             }
-                            if let Some(t) = pake_topics.get(&topic_str)
-                                && let Err(e) =
-                                    swarm.behaviour_mut().gossipsub.publish(t.clone(), data)
-                            {
-                                warn!("[P2P] Publish failed: {}", e);
+                            if let Some(t) = pake_topics.get(&topic_str) {
+                                publish(&mut swarm, t.clone(), data, &event_tx_thread);
                             }
                         }
 
@@ -251,7 +247,7 @@ impl P2PSync {
                             Err(_) => continue,
                         };
 
-                        handle_swarm_event(&mut swarm, event, &event_tx_thread);
+                        handle_swarm_event(&mut swarm, event, &mut mdns_peers, &event_tx_thread);
                     }
                 });
             })
@@ -312,5 +308,30 @@ impl P2PSync {
 
     pub fn known_peers(&self) -> &HashSet<PeerId> {
         &self.known_peers
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::net::TcpListener;
+    use std::time::Instant;
+
+    /// REGRESSION: a swarm that failed to start only logged it, so the
+    /// engine reported P2P ready while nothing listened.
+    #[test]
+    fn a_swarm_that_cannot_listen_reports_an_error() {
+        let taken = TcpListener::bind("0.0.0.0:0").unwrap();
+        let port = taken.local_addr().unwrap().port();
+        let p2p = P2PSync::start(NodeId::new(), Some(port), "", "t".into()).unwrap();
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while Instant::now() < deadline {
+            let events = p2p.poll_events();
+            if events.iter().any(|e| matches!(e, P2PEvent::Error(_))) {
+                return;
+            }
+            std::thread::yield_now();
+        }
+        panic!("the failed listen was not reported");
     }
 }

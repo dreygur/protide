@@ -6,12 +6,14 @@ mod drag;
 mod help;
 mod layout;
 mod overlays;
+mod panel_events;
 mod rail;
 mod render;
 mod select;
 pub(crate) mod shortcuts;
 mod statusbar;
 mod sync;
+mod sync_file;
 mod sync_folder;
 mod sync_group;
 mod titlebar;
@@ -43,8 +45,8 @@ gpui::actions!(
 
 use super::panels::presence::{ConnectionStatus, PeerSource, PresenceManager};
 use super::panels::{
-    ConsoleEntry, ConsolePanel, DocsPanel, ExplorerEvent, ExplorerPanel, MockServerPanel,
-    RequestPanel, ResponseEvent, ResponsePanel, RunnerPanel,
+    ConsoleEntry, ConsolePanel, DocsPanel, ExplorerPanel, MockServerPanel, RequestPanel,
+    ResponsePanel, RunnerPanel,
 };
 use crate::components::icons::{ICON_CLOSE, ICON_COPY, ICON_SM, icon};
 use crate::theme;
@@ -59,9 +61,17 @@ pub type StartSync = Rc<dyn Fn(Option<std::path::PathBuf>) -> SyncEngine>;
 /// Pref key of the request share of the request and response row.
 const REQUEST_RATIO_PREF: &str = "main.request_ratio";
 
+/// Pref key of the code generation panel width.
+const CODEGEN_WIDTH_PREF: &str = "main.codegen_panel_width";
+
 /// Pref key of the aside width for `view`.
 fn aside_pref(view: SidebarView) -> String {
     format!("main.aside_width.{}", view as usize)
+}
+
+/// Pref key of the dock height for `tab`.
+fn dock_pref(tab: DockTab) -> String {
+    format!("main.dock_height.{}", tab as usize)
 }
 
 /// Main window containing the application layout
@@ -110,8 +120,9 @@ pub struct MainWindow {
     /// Keeps the appearance-change subscription alive so the theme keeps
     /// tracking the OS light/dark setting for the lifetime of the window.
     pub(super) _appearance_sub: gpui::Subscription,
-    /// The explorer's view requests and the response panel's collapse button.
-    _panel_subs: [Subscription; 2],
+    /// The explorer's view requests, the response panel's collapse button
+    /// and the request panel's finished requests.
+    _panel_subs: [Subscription; 3],
     /// Collaboration presence manager
     pub(super) presence: PresenceManager,
     /// Sync engine for peer discovery and CRDT sync, present only while
@@ -192,17 +203,7 @@ impl MainWindow {
         let focus = cx.focus_handle();
         window.focus(&focus, cx);
 
-        let panel_subs = [
-            cx.subscribe(&explorer, |this, _, event: &ExplorerEvent, cx| {
-                let ExplorerEvent::ShowView(view) = *event;
-                this.show_sidebar_view(view, cx);
-            }),
-            cx.subscribe(&response_panel, |this, _, event: &ResponseEvent, cx| {
-                let ResponseEvent::ToggleCollapse = event;
-                this.response_collapsed = !this.response_collapsed;
-                cx.notify();
-            }),
-        ];
+        let panel_subs = Self::subscribe_panels(&explorer, &response_panel, &request_panel, cx);
 
         let sync_folder = crate::prefs::sync_folder();
         let sync_engine =
@@ -245,9 +246,9 @@ impl MainWindow {
             shown_mode: "",
             dock_open: false,
             dock_tab: DockTab::default(),
-            dock_heights: DockTab::ALL.map(DockTab::height),
+            dock_heights: DockTab::ALL.map(|t| crate::prefs::get_f32(&dock_pref(t), t.height())),
             drag_dock: None,
-            codegen_panel_width: crate::prefs::get_f32("main.codegen_panel_width", 400.0),
+            codegen_panel_width: crate::prefs::get_f32(CODEGEN_WIDTH_PREF, 400.0),
             drag_codegen: None,
             pending_alert: None,
             pending_delete: None,
@@ -277,8 +278,9 @@ impl MainWindow {
         cx: &mut Context<Self>,
     ) {
         self.show_dock(DockTab::Runner, cx);
+        let settings = self.request_panel.read(cx).run_settings(cx);
         self.runner_panel.update(cx, |panel, cx| {
-            panel.start(collection_path, env_vars, cx);
+            panel.start(collection_path, env_vars, settings, cx);
         });
     }
 
@@ -481,5 +483,96 @@ mod tests {
         window.read_with(cx, |mw, _| {
             assert!(mw.show_about, "{about} should open the About overlay");
         });
+    }
+
+    // FIXED: Save in the unsaved changes alert closed it even when the save
+    // failed, so the edits stayed unsaved and the choice was gone.
+    #[gpui::test]
+    fn a_failed_save_keeps_the_discard_alert_open(cx: &mut TestAppContext) {
+        // Alerts trap focus through gpui-component.
+        cx.update(gpui_component::init);
+        let (window, cx) = open_window(cx);
+        let tmp = crate::test_support::TempDir::new("discard-save");
+        let file = tmp.write("a.http", "GET http://localhost/a\n");
+        let explorer = window.read_with(cx, |mw, _| mw.explorer.clone());
+        explorer.update(cx, |e, cx| e.load_request_file(file.clone(), 0, cx));
+        // Gone from disk: rewriting its request fails.
+        std::fs::remove_file(&file).unwrap();
+
+        window.update(cx, |mw, cx| mw.confirm_discard(Box::new(|_, _| {}), cx));
+        cx.run_until_parked();
+        click(cx, "alert-ok");
+        assert!(cx.debug_bounds("alert").is_some(), "the alert stays open");
+    }
+
+    // FIXED: a dragged dock height was never saved, so every launch reset it.
+    #[gpui::test]
+    fn a_dragged_dock_height_is_saved(cx: &mut TestAppContext) {
+        let (window, cx) = open_window(cx);
+        let height = 333.0;
+        window.update(cx, |mw, cx| {
+            mw.dock_open = true;
+            mw.drag_dock = Some((0.0, height));
+            mw.dock_heights[DockTab::Console as usize] = height;
+            cx.notify();
+        });
+        cx.run_until_parked();
+        let at = crate::test_support::painted(cx, "dock-tab-Console".to_string()).center();
+        cx.simulate_mouse_up(at, gpui::MouseButton::Left, Modifiers::none());
+        cx.run_until_parked();
+        let saved = crate::prefs::get_f32(&super::dock_pref(DockTab::Console), 0.0);
+        assert_eq!(saved, height);
+    }
+
+    // FIXED: a peer's older version, replayed at startup, overwrote a local
+    // edit made while this node was closed. Now the newer local edit is kept,
+    // and a newer peer version is still written.
+    #[gpui::test]
+    fn a_synced_file_overwrites_only_an_older_local_one(cx: &mut TestAppContext) {
+        let (window, cx) = open_window(cx);
+        let tmp = crate::test_support::TempDir::new("synced-mtime");
+        let file = tmp.write("req.http", "GET /local");
+        let explorer = window.read_with(cx, |mw, _| mw.explorer.clone());
+        let root = tmp.path().to_path_buf();
+        explorer.update(cx, |e, cx| e.init_workspace(root, None, cx));
+        let hour_ago_ms = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_millis() as u64
+            - 3_600_000;
+        let receive = |at_ms: u64, cx: &mut VisualTestContext| {
+            window.update(cx, |mw, cx| {
+                mw.receive_file("req.http", "GET /peer", false, at_ms, cx);
+            });
+            std::fs::read_to_string(&file).unwrap()
+        };
+
+        assert_eq!(
+            receive(hour_ago_ms, cx),
+            "GET /local",
+            "the newer local edit stays"
+        );
+        assert_eq!(
+            receive(u64::MAX, cx),
+            "GET /peer",
+            "a newer peer version is written"
+        );
+    }
+
+    // FIXED: the collection runner ran every request with the default
+    // timeout and TLS checks, whatever the request panel's settings said.
+    #[gpui::test]
+    fn the_runner_uses_the_request_panel_settings(cx: &mut TestAppContext) {
+        let (window, cx) = open_window(cx);
+        click(cx, "tab-Settings");
+        click(cx, "ssl-toggle");
+        let tmp = crate::test_support::TempDir::new("runner-settings");
+        let collection = tmp.path().to_path_buf();
+        window.update(cx, |mw, cx| {
+            mw.open_runner(collection, Default::default(), cx);
+        });
+        let verify_ssl =
+            window.read_with(cx, |mw, cx| mw.runner_panel.read(cx).settings.verify_ssl);
+        assert!(!verify_ssl, "the runner checks TLS as the panel says");
     }
 }

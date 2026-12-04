@@ -1,3 +1,5 @@
+use std::path::PathBuf;
+
 /// Fallback used when a name sanitizes down to something unusable.
 const FALLBACK_NAME: &str = "untitled";
 
@@ -23,6 +25,17 @@ pub fn sanitize_filename(name: &str) -> String {
         return FALLBACK_NAME.to_string();
     }
     cleaned
+}
+
+/// A `/` separated folder path as nested folders, each segment sanitized.
+/// Empty, `.` and `..` segments are dropped, so the path never climbs out
+/// of the directory it is joined onto.
+pub fn folder_path(path: &str) -> PathBuf {
+    path.split('/')
+        .map(str::trim)
+        .filter(|segment| !matches!(*segment, "" | "." | ".."))
+        .map(sanitize_filename)
+        .collect()
 }
 
 #[cfg(test)]

@@ -9,14 +9,20 @@ use libp2p::identify;
 use libp2p::kad::{self, store::MemoryStore};
 use libp2p::mdns;
 use libp2p::swarm::{NetworkBehaviour, SwarmEvent};
-use libp2p::{Multiaddr, PeerId, Swarm, SwarmBuilder, identity};
+use libp2p::{PeerId, Swarm, SwarmBuilder, identity};
 
 use log::{debug, info, warn};
 
 use serde::{Deserialize, Serialize};
 
+use super::mdns_peers::MdnsPeers;
 use super::p2p::P2PEvent;
-use super::p2p_topic::PAKE_TOPIC_PREFIX;
+use super::p2p_topic::{PAKE_TOPIC_PREFIX, pake_topic};
+use super::seal::MAX_SEALED_LEN;
+
+/// Room in a gossip message for what wraps the sealed entry: topic,
+/// source key, signature and sequence number.
+const GOSSIP_FRAME_OVERHEAD: usize = 64 * 1024;
 
 /// Serialised payload for PAKE handshake messages over gossipsub
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -94,6 +100,41 @@ fn message_id(msg: &gossipsub::Message) -> gossipsub::MessageId {
     gossipsub::MessageId::from(&hasher.finalize().as_bytes()[..16])
 }
 
+/// Gossipsub settings shared by every message the swarm carries.
+pub(super) fn gossip_config() -> Result<gossipsub::Config, String> {
+    gossipsub::ConfigBuilder::default()
+        // Strict: every message must be signed by its source, so the
+        // PeerId the handshake binds sessions to is authenticated.
+        .validation_mode(gossipsub::ValidationMode::Strict)
+        .message_id_fn(message_id)
+        .max_transmit_size(MAX_SEALED_LEN + GOSSIP_FRAME_OVERHEAD)
+        .build()
+        .map_err(|e| format!("Gossipsub config error: {:?}", e))
+}
+
+/// Log a swarm failure and hand it to the engine, which shows it to the
+/// user as a sync error.
+pub(super) fn report(events: &Sender<P2PEvent>, msg: String) {
+    warn!("[P2P] {}", msg);
+    // The engine dropped the receiver only when it shut down; nobody is
+    // left to tell.
+    let _ = events.send(P2PEvent::Error(msg));
+}
+
+/// Publish `data` on `topic` and report a failure. Having no subscriber
+/// yet is routine for a node alone on the LAN and is not reported.
+pub(super) fn publish(
+    swarm: &mut Swarm<ProtideBehaviour>,
+    topic: gossipsub::IdentTopic,
+    data: Vec<u8>,
+    events: &Sender<P2PEvent>,
+) {
+    match swarm.behaviour_mut().gossipsub.publish(topic, data) {
+        Ok(_) | Err(gossipsub::PublishError::NoPeersSubscribedToTopic) => {}
+        Err(e) => report(events, format!("Publish failed: {e}")),
+    }
+}
+
 pub(super) fn build_swarm(keypair: identity::Keypair) -> Result<Swarm<ProtideBehaviour>, String> {
     Ok(SwarmBuilder::with_existing_identity(keypair)
         .with_tokio()
@@ -107,17 +148,9 @@ pub(super) fn build_swarm(keypair: identity::Keypair) -> Result<Swarm<ProtideBeh
         .with_behaviour(|key: &identity::Keypair| {
             let pid = key.public().to_peer_id();
 
-            let gs_config = gossipsub::ConfigBuilder::default()
-                // Strict: every message must be signed by its source, so the
-                // PeerId the handshake binds sessions to is authenticated.
-                .validation_mode(gossipsub::ValidationMode::Strict)
-                .message_id_fn(message_id)
-                .build()
-                .map_err(|e| format!("Gossipsub config error: {:?}", e))?;
-
             let gossipsub = gossipsub::Behaviour::new(
                 gossipsub::MessageAuthenticity::Signed(key.clone()),
-                gs_config,
+                gossip_config()?,
             )
             .map_err(|e| format!("Gossipsub error: {:?}", e))?;
 
@@ -157,68 +190,27 @@ pub(super) fn build_swarm(keypair: identity::Keypair) -> Result<Swarm<ProtideBeh
         .build())
 }
 
-pub(super) fn bootstrap_kademlia(swarm: &mut Swarm<ProtideBehaviour>) {
-    // Bootstrap into the global libp2p DHT so remote peers can find us.
-    // Note: libp2p does NOT use STUN. NAT traversal is handled by the DHT
-    // (peer discovery) + DCUtR hole-punch protocol. For strict CGNAT you
-    // would additionally need a circuit-relay server; that's a future step.
-    const BOOTSTRAP_PEERS: &[(&str, &str)] = &[
-        (
-            "/dnsaddr/bootstrap.libp2p.io",
-            "QmNnooDu7bfjPFoTZYxMNLWUQJyrVwtbZg5gBMjTezGAJN",
-        ),
-        (
-            "/dnsaddr/bootstrap.libp2p.io",
-            "QmQCU2EcMqAqQPR2i9bChDtGNJchTbq5TbXJJ16u19uLTa",
-        ),
-        (
-            "/dnsaddr/bootstrap.libp2p.io",
-            "QmbLHAnMoJPWSCR5Zhtx6BHJX9KiKNN6tpvbUcqanj75Nb",
-        ),
-        (
-            "/dnsaddr/bootstrap.libp2p.io",
-            "QmcZf59bWwK5XFi76CZX8cbJ4BhTzzA3gU1ZjYZcYW3dwt",
-        ),
-    ];
-    let mut added = 0usize;
-    for (addr_str, peer_str) in BOOTSTRAP_PEERS {
-        match (addr_str.parse::<Multiaddr>(), peer_str.parse::<PeerId>()) {
-            (Ok(addr), Ok(pid)) => {
-                swarm.behaviour_mut().kademlia.add_address(&pid, addr);
-                added += 1;
-            }
-            _ => warn!(
-                "[Kad] Failed to parse bootstrap entry: {} {}",
-                addr_str, peer_str
-            ),
-        }
-    }
-    debug!("[Kad] Added {} bootstrap peers", added);
-    match swarm.behaviour_mut().kademlia.bootstrap() {
-        Ok(qid) => debug!("[Kad] Bootstrap query started: {:?}", qid),
-        Err(e) => warn!("[Kad] Bootstrap failed (no known peers): {:?}", e),
-    }
-}
-
-/// Move our own PAKE subscription to `pake` and report it to the engine,
-/// which caches it so incoming messages never run the KDF.
+/// Move our own PAKE subscription to the topic of `code` and report it to
+/// the engine, which caches it so incoming messages never run the KDF.
 pub(super) fn switch_own_pake_topic(
     gossipsub: &mut gossipsub::Behaviour,
     own: &mut Option<gossipsub::IdentTopic>,
-    pake: String,
+    code: String,
     events: &Sender<P2PEvent>,
 ) {
+    let pake = pake_topic(&code);
     let topic = gossipsub::IdentTopic::new(&pake);
     if let Some(old) = own.replace(topic.clone()) {
         let _ = gossipsub.unsubscribe(&old);
     }
     let _ = gossipsub.subscribe(&topic);
-    let _ = events.send(P2PEvent::PakeTopic(pake));
+    let _ = events.send(P2PEvent::PakeTopic { code, topic: pake });
 }
 
 pub(super) fn handle_swarm_event(
     swarm: &mut Swarm<ProtideBehaviour>,
     event: SwarmEvent<ProtideBehaviourEvent>,
+    mdns_peers: &mut MdnsPeers,
     event_tx_thread: &Sender<P2PEvent>,
 ) {
     match event {
@@ -250,6 +242,17 @@ pub(super) fn handle_swarm_event(
                 let _ = event_tx_thread.send(P2PEvent::SyncMsg(message.data));
             }
         }
+        // The subscription exists once this fires, so a catch up the engine
+        // sends in answer reaches the new subscriber.
+        SwarmEvent::Behaviour(ProtideBehaviourEvent::Gossipsub(gossipsub::Event::Subscribed {
+            topic,
+            ..
+        })) => {
+            let topic = topic.to_string();
+            if !topic.starts_with(PAKE_TOPIC_PREFIX) {
+                let _ = event_tx_thread.send(P2PEvent::Subscribed(topic));
+            }
+        }
         SwarmEvent::Behaviour(ProtideBehaviourEvent::Mdns(mdns_event)) => match mdns_event {
             // Discovery alone opens no connection: without the dial and the
             // explicit gossipsub peer, every publish found nobody to send to.
@@ -259,16 +262,22 @@ pub(super) fn handle_swarm_event(
                     let behaviour = swarm.behaviour_mut();
                     behaviour.gossipsub.add_explicit_peer(&peer);
                     behaviour.kademlia.add_address(&peer, addr.clone());
+                    let joined = mdns_peers.add(peer, addr.clone());
                     if let Err(e) = swarm.dial(addr) {
                         debug!("[mDNS] Dial to {} failed: {}", peer, e);
                     }
-                    let _ = event_tx_thread.send(P2PEvent::PeerJoined(peer));
+                    if joined {
+                        let _ = event_tx_thread.send(P2PEvent::PeerJoined(peer));
+                    }
                 }
             }
+            // A peer leaves with its last address, not its first.
             mdns::Event::Expired(peers) => {
-                for (peer, _addr) in peers {
-                    swarm.behaviour_mut().gossipsub.remove_explicit_peer(&peer);
-                    let _ = event_tx_thread.send(P2PEvent::PeerLeft(peer));
+                for (peer, addr) in peers {
+                    if mdns_peers.remove(&peer, &addr) {
+                        swarm.behaviour_mut().gossipsub.remove_explicit_peer(&peer);
+                        let _ = event_tx_thread.send(P2PEvent::PeerLeft(peer));
+                    }
                 }
             }
         },

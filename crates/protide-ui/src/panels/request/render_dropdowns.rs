@@ -186,22 +186,29 @@ impl<E: WebSocketExecutor> RequestPanel<E> {
         cx: &mut Context<Self>,
     ) -> [AnyElement; 2] {
         let c = theme::current(cx).colors;
+        // Code generates an HTTP call, which a live connection or gRPC is not.
+        let offers_code = !matches!(
+            self.request_mode,
+            RequestMode::WebSocket | RequestMode::SocketIo | RequestMode::Grpc
+        );
         let menu = menu_surface(cx)
             .id("more-menu")
             .absolute()
             .top(px(MENU_TOP))
             .right_0()
             .w(px(160.0))
-            .child(
-                menu_item("more-code", cx)
-                    .debug_selector(|| "more-code".to_string())
-                    .child(icon(ICON_CODE, ICON_MD, c.text_soft))
-                    .child("Code")
-                    .on_click(cx.listener(|this, _, window, cx| {
-                        this.more_menu_open = false;
-                        this.generate_code(this.codegen_language, window, cx);
-                    })),
-            )
+            .when(offers_code, |menu| {
+                menu.child(
+                    menu_item("more-code", cx)
+                        .debug_selector(|| "more-code".to_string())
+                        .child(icon(ICON_CODE, ICON_MD, c.text_soft))
+                        .child("Code")
+                        .on_click(cx.listener(|this, _, window, cx| {
+                            this.more_menu_open = false;
+                            this.generate_code(this.codegen_language, window, cx);
+                        })),
+                )
+            })
             .child(
                 menu_item("more-import", cx)
                     .debug_selector(|| "more-import".to_string())

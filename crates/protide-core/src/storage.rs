@@ -58,8 +58,13 @@ pub fn save_json<T: Serialize>(path: &Path, value: &T) -> io::Result<()> {
     refuse_symlink(path)?;
     let text = serde_json::to_string_pretty(value).map_err(io::Error::other)?;
     let tmp = dir.join(format!(".{}.tmp", uuid::Uuid::new_v4()));
+    // Flush to disk before the rename: otherwise a power loss can leave the
+    // renamed file empty on filesystems that reorder data and metadata writes.
     let result = create_private(&tmp)
-        .and_then(|mut file| file.write_all(text.as_bytes()))
+        .and_then(|mut file| {
+            file.write_all(text.as_bytes())
+                .and_then(|()| file.sync_all())
+        })
         .and_then(|()| std::fs::rename(&tmp, path));
     if result.is_err() {
         let _ = std::fs::remove_file(&tmp);

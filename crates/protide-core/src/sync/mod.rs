@@ -23,7 +23,10 @@ pub mod pake;
 pub mod types;
 
 mod engine;
+mod folder_io;
+mod guess_window;
 mod handshake;
+mod mdns_peers;
 mod p2p_seal;
 mod p2p_swarm;
 mod p2p_topic;
@@ -48,6 +51,7 @@ fn push_entry_event(entry: types::CrdtEntry, events: &mut Vec<SyncEvent>) {
                 relative_path: v["path"].as_str().unwrap_or_default().to_string(),
                 content: v["content"].as_str().unwrap_or_default().to_string(),
                 deleted: v["deleted"].as_bool().unwrap_or(false),
+                timestamp_ms: entry.timestamp,
             });
         }
     } else {
@@ -76,9 +80,9 @@ pub struct SyncEngine {
     event_rx: Receiver<SyncEvent>,
     /// Number of events processed
     event_count: u64,
-    /// Pending PAKE handshake state (Bob's side - stored until Alice's response arrives)
+    /// Pending PAKE handshake of Bob's side, kept until a "resp" verifies
     #[cfg(all(feature = "p2p-sync", feature = "pake-auth"))]
-    pake_pending: Option<spake2::Spake2<spake2::Ed25519Group>>,
+    pake_pending: Option<handshake::PendingInit>,
     /// Alice's derived sessions by the PeerId of the init sender, each held
     /// after sending "resp" until that peer's "confirm" proves it derived
     /// the same key.
@@ -99,7 +103,7 @@ pub struct SyncEngine {
     accepting_pairing: bool,
     /// Online guesses answered in the current window, in total and per peer
     #[cfg(all(feature = "p2p-sync", feature = "pake-auth"))]
-    guesses: handshake::GuessWindow,
+    guesses: guess_window::GuessWindow,
     /// Codes replaced because their guess budget ran out since the pairing
     /// window was opened
     #[cfg(all(feature = "p2p-sync", feature = "pake-auth"))]
@@ -109,10 +113,7 @@ pub struct SyncEngine {
 impl SyncEngine {
     /// Create a new sync engine with the given configuration.
     pub fn new(config: SyncConfig) -> Self {
-        let node_id = match &config.node_id_path {
-            Some(path) => types::load_or_create_node_id(path),
-            None => NodeId::new(),
-        };
+        let node_id = config.node_id.clone().unwrap_or_default();
         let store = CrdtStore::new(node_id.clone());
         let (event_tx, event_rx) = mpsc::channel::<SyncEvent>();
 
@@ -144,6 +145,24 @@ impl SyncEngine {
         }
     }
 
+    /// Merge the entries found in the sync folder at startup and report the
+    /// ones other members wrote, so files changed while this node was
+    /// closed reach disk. Our own writes are already in our workspace.
+    fn load_folder_entries(&mut self, entries: Vec<types::CrdtEntry>) {
+        let mut events = Vec::new();
+        for entry in entries {
+            if entry.node_id == self.node_id.0 {
+                self.store.merge_remote(entry);
+            } else {
+                self.merge_remote_entry(entry, &mut events);
+            }
+        }
+        for event in events {
+            // The receiver lives in `self`, so this send cannot fail.
+            let _ = self.event_tx.send(event);
+        }
+    }
+
     /// Initialize all configured backends. Call this after creating the engine.
     pub fn init(&mut self) -> Result<(), String> {
         let node_id = self.node_id.clone();
@@ -153,12 +172,9 @@ impl SyncEngine {
         if let Some(ref sync_folder) = self.config.sync_folder {
             match FileSync::open(sync_folder, node_id.clone()) {
                 Ok(fs) => {
-                    // Load existing entries from disk
                     let entries = fs.read_all_entries(self.config.group_secret.as_ref());
-                    for entry in &entries {
-                        self.store.merge_remote(entry.clone());
-                    }
                     self.file_sync = Some(fs);
+                    self.load_folder_entries(entries);
                     let _ = event_tx.send(SyncEvent::BackendStatus {
                         backend: SyncBackend::FileSystem,
                         ready: true,
@@ -317,6 +333,24 @@ mod tests {
         assert!(!engine.is_p2p_active());
         assert!(engine.live_probe.is_none());
         assert!(engine.drain_events().is_empty(), "no backend came online");
+    }
+
+    /// REGRESSION: a received file carried no time, so the UI could not
+    /// tell a stale folder copy from a local edit made while offline.
+    #[test]
+    fn a_received_file_carries_its_write_time() {
+        let data = r#"{"path":"a.http","content":"GET /","deleted":false}"#;
+        let mut entry = CrdtEntry::new(DataType::WorkspaceFile, data.into(), &NodeId::new());
+        entry.timestamp = 1234;
+        let mut events = Vec::new();
+        push_entry_event(entry, &mut events);
+        assert!(matches!(
+            &events[..],
+            [SyncEvent::FileReceived {
+                timestamp_ms: 1234,
+                ..
+            }]
+        ));
     }
 
     #[test]

@@ -1,35 +1,33 @@
-use super::DocsPanel;
 use super::select::{BODY, DESCRIPTION, HEADER_KEY, HEADER_VALUE, NAME, URL};
+use super::{Detail, DocsPanel, NO_REQUESTS};
 use crate::components::selection::{selectable, surface_of};
 use crate::theme::{self, text as type_scale};
 use gpui::{Context, FontWeight, ParentElement, Styled, div, prelude::*, px};
-use std::{fs, path::PathBuf};
 
 impl DocsPanel {
     pub(super) fn render_detail_inner(
         &self,
-        path: &PathBuf,
+        detail: &Detail,
         cx: &Context<Self>,
     ) -> gpui::AnyElement {
         let theme = theme::current(cx);
         let c = &theme.colors;
-        let note = |message: &'static str, color| {
-            div()
-                .p(px(16.0))
-                .text_size(px(type_scale::BODY))
-                .text_color(color)
-                .child(message)
-                .into_any()
+        let req = match &detail.request {
+            Ok(req) => req,
+            Err(message) => {
+                let color = match *message {
+                    NO_REQUESTS => c.text_muted,
+                    _ => c.error,
+                };
+                return div()
+                    .p(px(16.0))
+                    .text_size(px(type_scale::BODY))
+                    .text_color(color)
+                    .child(*message)
+                    .into_any();
+            }
         };
-        let Ok(source) = fs::read_to_string(path) else {
-            return note("Failed to read file", c.error);
-        };
-        let Ok(requests) = http_parser::parse(&source) else {
-            return note("Failed to parse", c.error);
-        };
-        let Some(req) = requests.first() else {
-            return note("No requests in file", c.text_muted);
-        };
+        let path = &detail.path;
         let name = req.meta.name.clone().unwrap_or_else(|| {
             path.file_stem()
                 .map(|s| s.to_string_lossy().to_string())

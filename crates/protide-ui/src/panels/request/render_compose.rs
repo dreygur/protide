@@ -1,6 +1,6 @@
-//! What the WebSocket and Socket.IO tabs share: the log over a compose area
-//! split by a drag resized divider, the bordered payload editor, section
-//! titles, and the buttons (Send / Emit, Add / Join).
+//! What the WebSocket and Socket.IO tabs share: the log filter, the log over
+//! a compose area split by a drag resized divider, the bordered payload
+//! editor, section titles, and the buttons (Send / Emit, Add / Join).
 
 use gpui::{
     AnyElement, Axis, Context, Div, Entity, FontWeight, MouseButton, MouseDownEvent,
@@ -8,15 +8,25 @@ use gpui::{
 };
 use gpui_component::input::InputState;
 
+use super::super::request_types::EditTarget;
 use super::RequestPanel;
+use super::render_kv_input::BoxFrame;
 use crate::components::code_editor;
+use crate::components::icons::{ICON_SEARCH, ICON_SM, icon};
 use crate::components::ui_kit::{ButtonKind, KbdStyle, button, kbd, resize_handle, tooltip_text};
 use crate::main_window::shortcuts::{SEND_KEYS, shortcut_label};
-use crate::theme::{self, space, text};
+use crate::theme::{self, sizes, space, text};
 use protide_core::execution::ws::WebSocketExecutor;
 
 /// Heights a compose area can be dragged to.
 const MAX_COMPOSE_H: f32 = 500.0;
+/// The 44px row holding a log filter.
+const FILTER_ROW_H: f32 = 44.0;
+/// The filter's text starts after its search icon.
+const FILTER_FRAME: BoxFrame = BoxFrame {
+    height: sizes::INPUT_SM,
+    pad: 28.0,
+};
 
 /// Which compose area a divider resizes.
 #[derive(Clone, Copy)]
@@ -107,6 +117,56 @@ pub(super) fn send_button(
 }
 
 impl<E: WebSocketExecutor> RequestPanel<E> {
+    /// The filter row over a message log, a search icon leading its text.
+    pub(super) fn render_log_filter(
+        &mut self,
+        target: EditTarget,
+        placeholder: &'static str,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
+        let c = theme::current(cx).colors;
+        let editing = self.active_edit == Some(target);
+        let selection = if editing {
+            self.edit_selection.clone()
+        } else {
+            0..0
+        };
+        let text = self.get_edit_text(target).to_string();
+        let field = self
+            .render_edit_box(
+                format!("field-{target:?}"),
+                target,
+                &text,
+                placeholder,
+                editing,
+                selection,
+                FILTER_FRAME,
+                None,
+                cx,
+            )
+            .flex_1()
+            .child(
+                div()
+                    .absolute()
+                    .left_0()
+                    .top_0()
+                    .bottom_0()
+                    .pl(px(space::MD))
+                    .flex()
+                    .items_center()
+                    .child(icon(ICON_SEARCH, ICON_SM, c.text_secondary)),
+            );
+        div()
+            .flex_none()
+            .h(px(FILTER_ROW_H))
+            .px(px(space::XL))
+            .flex()
+            .items_center()
+            .border_b_1()
+            .border_color(c.border)
+            .child(field)
+    }
+
     fn compose_h_mut(&mut self, which: Compose) -> &mut f32 {
         match which {
             Compose::Ws => &mut self.ws_compose_h,

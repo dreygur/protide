@@ -2,9 +2,12 @@
 //!
 //! Parses cURL commands into HTTP requests.
 
+mod args;
+
 use http_parser::{HttpMethod, KeyValue, Request, RequestMeta};
 
 use super::ImportResult;
+use args::parse_curl_args;
 
 /// Parse a cURL command into requests
 pub fn parse_curl(input: &str) -> Result<ImportResult, String> {
@@ -54,7 +57,8 @@ pub fn parse_curl(input: &str) -> Result<ImportResult, String> {
 fn parse_single_curl(input: &str) -> Result<Request, String> {
     let args = parse_curl_args(input)?;
 
-    let mut method = HttpMethod::Get;
+    let mut explicit_method: Option<HttpMethod> = None;
+    let mut data_in_query = false;
     let mut url = String::new();
     let mut headers: Vec<KeyValue> = Vec::new();
     let mut body: Option<String> = None;
@@ -68,8 +72,10 @@ fn parse_single_curl(input: &str) -> Result<Request, String> {
             "-X" | "--request" => {
                 i += 1;
                 if i < args.len() {
-                    method = HttpMethod::from_str(&args[i])
-                        .ok_or_else(|| format!("Unknown HTTP method: {}", args[i]))?;
+                    explicit_method = Some(
+                        HttpMethod::from_str(&args[i])
+                            .ok_or_else(|| format!("Unknown HTTP method: {}", args[i]))?,
+                    );
                 }
             }
             "-H" | "--header" => {
@@ -86,19 +92,12 @@ fn parse_single_curl(input: &str) -> Result<Request, String> {
                 i += 1;
                 if i < args.len() {
                     append_body(&mut body, &args[i]);
-                    // Implicitly use POST if no method specified
-                    if method == HttpMethod::Get {
-                        method = HttpMethod::Post;
-                    }
                 }
             }
             "--data-urlencode" => {
                 i += 1;
                 if i < args.len() {
-                    append_body(&mut body, &urlencoding::encode(&args[i]));
-                    if method == HttpMethod::Get {
-                        method = HttpMethod::Post;
-                    }
+                    append_body(&mut body, &urlencode_data(&args[i]));
                 }
             }
             "-u" | "--user" => {
@@ -137,10 +136,10 @@ fn parse_single_curl(input: &str) -> Result<Request, String> {
                 }
             }
             "-I" | "--head" => {
-                method = HttpMethod::Head;
+                explicit_method = Some(HttpMethod::Head);
             }
             "-G" | "--get" => {
-                method = HttpMethod::Get;
+                data_in_query = true;
             }
             // Ignored flags
             "-k" | "--insecure" | "-s" | "--silent" | "-S" | "--show-error" | "-L"
@@ -186,6 +185,18 @@ fn parse_single_curl(input: &str) -> Result<Request, String> {
         url = format!("http://{}", url);
     }
 
+    // `-G` sends the data as the query string, which keeps the request a GET
+    if data_in_query && let Some(data) = body.take() {
+        let separator = if url.contains('?') { '&' } else { '?' };
+        url = format!("{url}{separator}{data}");
+    }
+    // curl sends data as POST unless a method was named
+    let method = match (explicit_method, &body) {
+        (Some(method), _) => method,
+        (None, Some(_)) => HttpMethod::Post,
+        (None, None) => HttpMethod::Get,
+    };
+
     let mut request = Request::new(method, url);
     request.headers = headers;
     request.body = body;
@@ -197,6 +208,16 @@ fn parse_single_curl(input: &str) -> Result<Request, String> {
     Ok(request)
 }
 
+/// `--data-urlencode` encodes only the content: `name=content` keeps
+/// `name=`, and a leading `=` is dropped.
+fn urlencode_data(arg: &str) -> String {
+    match arg.split_once('=') {
+        Some(("", content)) => urlencoding::encode(content).into_owned(),
+        Some((name, content)) => format!("{name}={}", urlencoding::encode(content)),
+        None => urlencoding::encode(arg).into_owned(),
+    }
+}
+
 /// Append a data segment to the body, joining repeated segments with '&'.
 fn append_body(body: &mut Option<String>, part: &str) {
     match body {
@@ -206,62 +227,6 @@ fn append_body(body: &mut Option<String>, part: &str) {
         }
         None => *body = Some(part.to_string()),
     }
-}
-
-/// Parse cURL command into arguments, handling quotes
-fn parse_curl_args(input: &str) -> Result<Vec<String>, String> {
-    let mut args = Vec::new();
-    let mut current = String::new();
-    let mut in_single_quote = false;
-    let mut in_double_quote = false;
-    let mut escape_next = false;
-
-    // Skip "curl" prefix
-    let input = input.trim_start_matches("curl").trim_start();
-
-    for ch in input.chars() {
-        if escape_next {
-            escape_next = false;
-            if ch != '\n' {
-                current.push(ch);
-            }
-            continue;
-        }
-
-        match ch {
-            '\\' if !in_single_quote => {
-                escape_next = true;
-            }
-            '\'' if !in_double_quote => {
-                in_single_quote = !in_single_quote;
-            }
-            '"' if !in_single_quote => {
-                in_double_quote = !in_double_quote;
-            }
-            ' ' | '\t' | '\n' if !in_single_quote && !in_double_quote => {
-                if !current.is_empty() {
-                    args.push(current.clone());
-                    current.clear();
-                }
-            }
-            _ => {
-                current.push(ch);
-            }
-        }
-    }
-
-    if !current.is_empty() {
-        args.push(current);
-    }
-
-    if in_single_quote {
-        return Err("Unterminated single quote".to_string());
-    }
-    if in_double_quote {
-        return Err("Unterminated double quote".to_string());
-    }
-
-    Ok(args)
 }
 
 /// Parse a header string "Key: Value" into (key, value)
@@ -515,6 +480,53 @@ mod tests {
             1,
             "the failed command must be reported, not silently dropped"
         );
+    }
+
+    /// FIXED: data flags turned an explicit `-X GET` into POST.
+    #[test]
+    fn an_explicit_get_with_data_stays_get() {
+        let result = parse_curl("curl -X GET -d '{}' https://es.example.com/_search").unwrap();
+        assert_eq!(result.requests[0].method, HttpMethod::Get);
+        assert_eq!(result.requests[0].body.as_deref(), Some("{}"));
+    }
+
+    /// FIXED: `-G` kept the data in the body instead of the query string.
+    #[test]
+    fn get_flag_moves_data_into_the_query() {
+        let result = parse_curl("curl -G -d q=x -d n=1 https://api.example.com/s?a=0").unwrap();
+        let req = &result.requests[0];
+        assert_eq!(req.method, HttpMethod::Get);
+        assert_eq!(req.url, "https://api.example.com/s?a=0&q=x&n=1");
+        assert_eq!(req.body, None);
+    }
+
+    /// FIXED: the whole `name=value` was encoded, `=` included.
+    #[test]
+    fn data_urlencode_encodes_only_the_value() {
+        let result =
+            parse_curl("curl --data-urlencode 'q=a b' --data-urlencode '=c&d' https://x.test")
+                .unwrap();
+        assert_eq!(result.requests[0].body.as_deref(), Some("q=a%20b&c%26d"));
+    }
+
+    /// FIXED: bash `$'...'` quoting, which "copy as cURL" emits for bodies
+    /// with quotes or newlines, kept the `$` and broke on `\'`.
+    #[test]
+    fn ansi_c_quoting_is_decoded() {
+        let result = parse_curl(r#"curl https://x.test --data-raw $'{"a":"it\'s\nok"}'"#).unwrap();
+        assert_eq!(
+            result.requests[0].body.as_deref(),
+            Some("{\"a\":\"it's\nok\"}")
+        );
+    }
+
+    /// FIXED: `-XPOST` and `-H'X: 1'` were ignored.
+    #[test]
+    fn attached_short_flag_values_are_read() {
+        let result = parse_curl("curl -XDELETE -H'X-A: 1' https://x.test/a").unwrap();
+        let req = &result.requests[0];
+        assert_eq!(req.method, HttpMethod::Delete);
+        assert_eq!(req.get_header("X-A"), Some("1"));
     }
 
     #[test]

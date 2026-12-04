@@ -7,13 +7,27 @@ use super::{JsonRow, PrimVal, RowKind};
 /// What a row shows between its key and its value.
 pub(super) const KEY_SEP: &str = ": ";
 
-pub(super) fn quoted_key(key: &str) -> String {
-    format!("\"{key}\"")
+/// `text` with each control char drawn as a space, so a newline or tab in
+/// a key or string never breaks its row. Char for char the same as `text`.
+pub(super) fn without_controls(text: &str) -> Cow<'_, str> {
+    if !text.chars().any(char::is_control) {
+        return Cow::Borrowed(text);
+    }
+    Cow::Owned(
+        text.chars()
+            .map(|c| if c.is_control() { ' ' } else { c })
+            .collect(),
+    )
 }
 
-/// Bytes a row's key takes before its value or bracket.
+/// `key` as drawn: quoted, its control chars spaces.
+pub(super) fn quoted_key(key: &str) -> String {
+    format!("\"{}\"", without_controls(key))
+}
+
+/// Bytes a row's key takes, as drawn, before its value or bracket.
 pub(super) fn key_len(key: Option<&str>) -> usize {
-    key.map_or(0, |k| k.len() + 2 + KEY_SEP.len())
+    key.map_or(0, |k| quoted_key(k).len() + KEY_SEP.len())
 }
 
 /// The middle of a folded block, between its brackets.

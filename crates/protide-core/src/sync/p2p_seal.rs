@@ -29,6 +29,32 @@ impl SyncEngine {
         }
     }
 
+    /// Every entry we hold, tombstones included, sealed for the group, one
+    /// message each so every message stays under the gossip size cap, when
+    /// `topic` is our sync topic; nothing for any other. Only members can
+    /// derive that topic, and receivers drop what they already have.
+    pub(super) fn catch_up(&self, topic: &str) -> Vec<Vec<u8>> {
+        if topic != self.sync_topic() {
+            return Vec::new();
+        }
+        let entries = self.store.all_entries();
+        entries
+            .into_iter()
+            .filter_map(|e| self.seal_for_sync(e))
+            .collect()
+    }
+
+    /// A peer subscribed to `topic`: when it is our group's topic, send it
+    /// everything we hold so a member that joined late catches up.
+    pub(super) fn send_catch_up(&self, topic: &str) {
+        let Some(ref p2p) = self.p2p_sync else {
+            return;
+        };
+        for data in self.catch_up(topic) {
+            p2p.publish_sync(data);
+        }
+    }
+
     /// Open a message from the sync topic under the current group key and
     /// merge it. Anything that does not open came from outside the group,
     /// from a group we left, or was altered, and is dropped unread.
@@ -106,6 +132,36 @@ mod tests {
         assert!(!accepts(&mut alice, &entry, &forged));
         let plaintext = serde_json::to_vec(&entry).unwrap();
         assert!(!accepts(&mut alice, &entry, &plaintext));
+    }
+
+    /// REGRESSION: gossipsub kept its 64 KiB default, so a sealed workspace
+    /// file over that failed to publish and never reached a peer.
+    #[test]
+    fn a_large_workspace_file_fits_one_gossip_message() {
+        let mut alice = member([1; 32]);
+        let ws = std::path::Path::new("/ws");
+        let content = "x".repeat(1024 * 1024);
+        let entry = alice
+            .broadcast_workspace_file(ws, &ws.join("big.http"), content, false)
+            .unwrap();
+        let wire = alice.seal_for_sync(&entry).unwrap();
+        let limit = super::super::p2p_swarm::gossip_config()
+            .unwrap()
+            .max_transmit_size();
+        assert!(wire.len() < limit, "{} over {limit}", wire.len());
+    }
+
+    /// REGRESSION: gossip only carried live messages, so a member that
+    /// subscribed late never got the entries made before it joined.
+    #[test]
+    fn a_member_that_subscribes_late_catches_up() {
+        let (mut alice, mut bob) = (member([1; 32]), member([1; 32]));
+        let (entry, _) = publish(&mut alice);
+        assert!(alice.catch_up("another-topic").is_empty());
+        for wire in alice.catch_up(&bob.sync_topic()) {
+            bob.accept_sync_msg(&wire, &mut Vec::new());
+        }
+        assert_eq!(bob.store.get(&entry.id).unwrap().data, entry.data);
     }
 
     #[test]

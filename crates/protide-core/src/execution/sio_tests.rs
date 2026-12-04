@@ -105,6 +105,66 @@ fn connect_carries_the_auth_object() {
     );
 }
 
+/// REGRESSION: the main namespace was used as typed, so `admin` went out
+/// as the malformed CONNECT `40admin,`; emits had the same flaw.
+#[test]
+fn a_namespace_without_its_slash_is_normalized() {
+    let server = SioTestServer::spawn();
+    let handle = connect(SioConnectionParams {
+        namespace: " admin".to_string(),
+        ..params(&server)
+    });
+    emit(&handle, "admin", "hello", "1");
+    assert_eq!(next_received(&handle).namespace, "/admin");
+
+    let rec = server.recording();
+    assert_eq!(rec.connects[0].0, "/admin");
+    assert_eq!(rec.events[0].0, "/admin");
+}
+
+/// REGRESSION: every EIO PING before the CONNECT ack resent the CONNECT,
+/// so the server opened a second socket for the namespace.
+#[test]
+fn a_ping_before_the_ack_does_not_resend_connect() {
+    let server = SioTestServer::spawn_pinging();
+    let handle = connect(params(&server));
+    emit(&handle, "/", "after", "1");
+    next_received(&handle);
+    assert_eq!(server.recording().connects.len(), 1);
+}
+
+/// REGRESSION: BINARY_EVENT packets and their attachments were ignored.
+#[test]
+fn a_binary_event_arrives_with_its_attachment() {
+    use tokio_tungstenite::tungstenite::Message;
+    let server = SioTestServer::spawn_sending(vec![
+        Message::Text(r#"451-["file",{"_placeholder":true,"num":0}]"#.into()),
+        Message::Binary(vec![1, 2].into()),
+    ]);
+    let handle = connect(params(&server));
+    let event = next_received(&handle);
+    assert_eq!(event.event_name, "file");
+    assert!(event.payload.contains("AQI="), "{}", event.payload);
+}
+
+/// REGRESSION: Disconnect dropped the socket without a SIO DISCONNECT.
+#[test]
+fn disconnect_tells_the_server() {
+    let server = SioTestServer::spawn();
+    let handle = connect(params(&server));
+    handle
+        .cmd_tx
+        .send(SioCommand::Disconnect)
+        .expect("session alive");
+    assert!(matches!(next_event(&handle), SioUiEvent::Disconnected));
+
+    let deadline = std::time::Instant::now() + EVENT_TIMEOUT;
+    while server.recording().disconnects.is_empty() && std::time::Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    assert_eq!(server.recording().disconnects, vec!["/".to_string()]);
+}
+
 /// Extra namespaces share the socket: each is acked, takes emits, and can
 /// leave while the first namespace keeps working.
 #[test]

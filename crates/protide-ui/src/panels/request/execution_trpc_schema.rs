@@ -69,7 +69,7 @@ impl<E: WebSocketExecutor> RequestPanel<E> {
         cx.spawn(
             async move |this: gpui::WeakEntity<Self>, cx: &mut gpui::AsyncApp| {
                 let result = run_blocking(cx, move || {
-                    let raw = protide_core::protocols::trpc::fetch_trpc_schema_raw(&url)?;
+                    let raw = protide_core::protocols::trpc::fetch_trpc_schema_raw(&url, &[])?;
                     protide_core::protocols::trpc::parse_trpc_schema(&raw)
                 })
                 .await
@@ -122,21 +122,22 @@ impl<E: WebSocketExecutor> RequestPanel<E> {
         self.trpc_pg_schema_error = None;
         cx.notify();
 
-        let url = self.url.clone();
         let env_state = self
             .explorer_panel
             .as_ref()
             .map(|p| p.read(cx).env_state().clone());
-        let url = if let Some(ref env) = env_state {
-            env.substitute(&url)
-        } else {
-            url
+        let substitute = |s: &str| {
+            env_state
+                .as_ref()
+                .map_or_else(|| s.to_string(), |env| env.substitute(s))
         };
+        let url = self.with_auth_query(substitute(&self.url), &substitute);
+        let headers = self.wire_headers(&substitute);
 
         cx.spawn(
             async move |this: gpui::WeakEntity<Self>, cx: &mut gpui::AsyncApp| {
                 let result = run_blocking(cx, move || {
-                    let raw = protide_core::protocols::trpc::fetch_trpc_schema_raw(&url);
+                    let raw = protide_core::protocols::trpc::fetch_trpc_schema_raw(&url, &headers);
                     raw.and_then(|json| protide_core::protocols::trpc::parse_trpc_schema(&json))
                 })
                 .await

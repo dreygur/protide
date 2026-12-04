@@ -1,6 +1,11 @@
 //! Saving a request loaded from a multi request .http file.
 
+use crate::panels::console::ConsolePanel;
 use crate::panels::request::{RequestMode, RequestPanel};
+use crate::panels::request_types::{
+    ApiKeyLocation, AuthType, BodyType, FormField, FormFieldType, HttpMethod, KeyValuePair,
+    PendingEditor,
+};
 use crate::panels::response::ResponsePanel;
 use crate::test_support::{TempDir, init_theme};
 use gpui::{AppContext, Entity, TestAppContext, VisualTestContext};
@@ -235,4 +240,161 @@ async fn a_history_load_detaches_the_editor_from_its_file(cx: &mut TestAppContex
     // With no loaded location a save asks for a file instead of
     // overwriting request 1.
     p.read_with(cx, |p, _| assert_eq!(p.loaded_location(), None));
+}
+
+#[gpui::test]
+async fn a_websocket_message_survives_load_and_save(cx: &mut TestAppContext) {
+    let tmp = TempDir::new("save-ws-message");
+    let text = "### Echo\n# @protocol websocket\n\nWEBSOCKET ws://h.test\n\nHello from Protide!\n";
+    let file = tmp.write("ws.http", text);
+    let (p, cx) = panel(cx);
+    load(&p, cx, &file, 0);
+
+    p.read_with(cx, |p, cx| {
+        assert_eq!(p.ws_message_editor.read(cx).value(), "Hello from Protide!")
+    });
+    p.update(cx, |p, cx| assert!(p.save_request(cx)));
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), text);
+}
+
+#[gpui::test]
+async fn an_api_key_in_the_query_is_saved_in_the_url(cx: &mut TestAppContext) {
+    let (p, cx) = panel(cx);
+    p.update(cx, |p, cx| {
+        p.url = "https://h.test/x".into();
+        p.auth_type = AuthType::ApiKey;
+        p.api_key_location = ApiKeyLocation::QueryParam;
+        p.api_key_name = "api key".into();
+        p.api_key_value = "{{key}}".into();
+        assert_eq!(p.build_request(cx).url, "https://h.test/x?api+key={{key}}");
+    });
+}
+
+#[gpui::test]
+async fn basic_auth_with_only_a_password_is_sent_as_saved(cx: &mut TestAppContext) {
+    let (p, cx) = panel(cx);
+    p.update(cx, |p, cx| {
+        p.auth_type = AuthType::Basic;
+        p.basic_password = "pw".into();
+        let saved = p.build_request(cx).headers;
+        let sent = p.build_auth_headers(&|s: &str| s.to_string());
+        assert_eq!(saved.len(), 1);
+        assert_eq!(sent, vec![(saved[0].key.clone(), saved[0].value.clone())]);
+    });
+}
+
+#[gpui::test]
+async fn an_import_keeps_a_head_method(cx: &mut TestAppContext) {
+    let (p, cx) = panel(cx);
+    p.update(cx, |p, cx| {
+        p.import_text = "curl -X HEAD https://h.test/x".into();
+        p.execute_import(cx);
+        assert_eq!(p.method, HttpMethod::Custom("HEAD".into()));
+    });
+}
+
+#[gpui::test]
+async fn an_import_detaches_the_editor_from_its_file(cx: &mut TestAppContext) {
+    let tmp = TempDir::new("save-import");
+    let file = tmp.write("users.http", USERS);
+    let (p, cx) = panel(cx);
+    load(&p, cx, &file, 1);
+
+    p.update(cx, |p, cx| {
+        p.import_text = "curl https://h.test/other".into();
+        p.execute_import(cx);
+    });
+
+    // A save now asks for a file instead of overwriting request 1.
+    p.read_with(cx, |p, _| assert_eq!(p.loaded_location(), None));
+}
+
+#[gpui::test]
+async fn a_form_with_a_file_saves_only_its_text_fields(cx: &mut TestAppContext) {
+    let (p, cx) = panel(cx);
+    p.update(cx, |p, cx| {
+        p.method = HttpMethod::Post;
+        p.body_type = BodyType::Form;
+        p.form_data = vec![
+            FormField {
+                key: "a".into(),
+                value: "b".into(),
+                enabled: true,
+                ..FormField::default()
+            },
+            FormField {
+                key: "doc".into(),
+                value: "r.pdf".into(),
+                field_type: FormFieldType::File,
+                file_path: Some("r.pdf".into()),
+                enabled: true,
+            },
+        ];
+        assert_eq!(p.build_request(cx).body.as_deref(), Some("a=b"));
+    });
+}
+
+#[gpui::test]
+async fn a_failed_save_reports_why_in_the_console(cx: &mut TestAppContext) {
+    let tmp = TempDir::new("save-gone");
+    let file = tmp.write("users.http", USERS);
+    let (p, cx) = panel(cx);
+    let console = cx.new(ConsolePanel::new);
+    p.update(cx, |p, cx| p.set_console_panel(console.clone(), cx));
+    load(&p, cx, &file, 0);
+    std::fs::remove_file(&file).unwrap();
+
+    p.update(cx, |p, cx| assert!(!p.save_request(cx)));
+    console.read_with(cx, |c, _| {
+        let entry = c.entries.back().expect("the failure is logged");
+        assert!(entry.error_details().contains("users.http"));
+    });
+}
+
+#[gpui::test]
+async fn editing_the_url_keeps_disabled_params(cx: &mut TestAppContext) {
+    let (p, cx) = panel(cx);
+    p.update(cx, |p, cx| {
+        p.url = "https://h.test/x?a=1".into();
+        p.sync_params_from_url(cx);
+        p.params.insert(
+            1,
+            KeyValuePair {
+                key: "off".into(),
+                value: "2".into(),
+                enabled: false,
+            },
+        );
+        p.url = "https://h.test/x?a=1&c=3".into();
+        p.sync_params_from_url(cx);
+        let keys: Vec<_> = p
+            .params
+            .iter()
+            .map(|k| (k.key.as_str(), k.enabled))
+            .collect();
+        assert_eq!(
+            keys,
+            [("a", true), ("c", true), ("off", false), ("", false)]
+        );
+    });
+}
+
+#[gpui::test]
+async fn a_session_draft_keeps_the_websocket_message(cx: &mut TestAppContext) {
+    let (p, cx) = panel(cx);
+    p.update(cx, |p, cx| {
+        p.queue_editor(PendingEditor::WsMessage, "ping 1".into());
+        cx.notify();
+    });
+    cx.run_until_parked();
+    let draft = p.read_with(cx, |p, cx| p.capture_draft(cx));
+    p.update(cx, |p, cx| {
+        p.queue_editor(PendingEditor::WsMessage, "other".into());
+        p.restore_from_draft(&draft, cx);
+        cx.notify();
+    });
+    cx.run_until_parked();
+    p.read_with(cx, |p, cx| {
+        assert_eq!(p.ws_message_editor.read(cx).value(), "ping 1")
+    });
 }

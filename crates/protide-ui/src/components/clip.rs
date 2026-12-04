@@ -3,18 +3,66 @@
 
 use std::borrow::Cow;
 
+use crate::components::selection::{Pos, SelectableLines, TextLines};
+
 /// Longest run of text laid out in full.
 const MAX_BODY_CHARS: usize = 10_000;
 
+/// The byte `clip_body` cuts `text` at, `None` when it fits.
+fn clip_end(text: &str) -> Option<usize> {
+    text.char_indices().nth(MAX_BODY_CHARS).map(|(end, _)| end)
+}
+
 /// `text` cut to `MAX_BODY_CHARS` characters, saying how much was cut.
 pub(crate) fn clip_body(text: &str) -> Cow<'_, str> {
-    match text.char_indices().nth(MAX_BODY_CHARS) {
+    match clip_end(text) {
         None => Cow::Borrowed(text),
-        Some((end, _)) => Cow::Owned(format!(
+        Some(end) => Cow::Owned(format!(
             "{}\n({} more bytes hidden)",
             &text[..end],
             text.len() - end
         )),
+    }
+}
+
+/// A text as `clip_body` draws it, for selecting. A selection reaching the
+/// "bytes hidden" line copies the hidden rest too, so a copy yields the text
+/// itself, never the cut one.
+pub(crate) struct ClippedLines<'a> {
+    shown: TextLines<'a>,
+    source: &'a str,
+    end: Option<usize>,
+}
+
+impl<'a> ClippedLines<'a> {
+    pub(crate) fn new(source: &'a str) -> Self {
+        Self {
+            shown: TextLines::new(clip_body(source)),
+            source,
+            end: clip_end(source),
+        }
+    }
+}
+
+impl SelectableLines for ClippedLines<'_> {
+    fn line_count(&self) -> usize {
+        self.shown.line_count()
+    }
+
+    fn line_text(&self, line: usize) -> Cow<'_, str> {
+        self.shown.line_text(line)
+    }
+
+    fn copy_text(&self, start: Pos, end: Pos) -> String {
+        let note = self.line_count() - 1;
+        let Some(cut) = self.end.filter(|_| start.line < note && end.line >= note) else {
+            return self.shown.copy_text(start, end);
+        };
+        let last_shown = Pos {
+            line: note - 1,
+            offset: usize::MAX,
+        };
+        self.shown.copy_text(start, last_shown) + &self.source[cut..]
     }
 }
 

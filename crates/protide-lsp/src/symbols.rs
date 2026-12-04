@@ -1,6 +1,43 @@
 use std::collections::HashMap;
 use tower_lsp::lsp_types::*;
 
+const NAME: &str = "# @name";
+const DEPENDS: &str = "# @depends";
+
+/// Width of `text` in UTF-16 code units, the unit of LSP `Position.character`.
+pub fn utf16_len(text: &str) -> u32 {
+    text.chars().map(char::len_utf16).sum::<usize>() as u32
+}
+
+/// Byte offset of `part`, a subslice of `line`, within `line`.
+pub fn offset_in(line: &str, part: &str) -> usize {
+    part.as_ptr() as usize - line.as_ptr() as usize
+}
+
+/// Value of the `prefix` annotation on `trimmed`, if the line is that
+/// annotation and the value is not blank. `# @name` does not match
+/// `# @namespace`.
+pub fn parse_annotation_value<'a>(trimmed: &'a str, prefix: &str) -> Option<&'a str> {
+    let rest = trimmed.strip_prefix(prefix)?;
+    if !rest.is_empty() && !rest.starts_with(char::is_whitespace) {
+        return None;
+    }
+    let value = rest.trim();
+    if value.is_empty() { None } else { Some(value) }
+}
+
+/// Names on a `# @depends a, b` line, split on commas as the parser splits
+/// them. Each is a subslice of `trimmed`.
+pub fn depends_list(trimmed: &str) -> Vec<&str> {
+    parse_annotation_value(trimmed, DEPENDS).map_or_else(Vec::new, |value| {
+        value
+            .split(',')
+            .map(str::trim)
+            .filter(|n| !n.is_empty())
+            .collect()
+    })
+}
+
 /// Convert a UTF-16 code-unit offset (as used by LSP's `Position.character`)
 /// into a byte offset into `line`.
 ///
@@ -23,6 +60,18 @@ pub fn utf16_offset_to_byte_offset(line: &str, utf16_offset: usize) -> usize {
         utf16_count += c.len_utf16();
     }
     line.len()
+}
+
+/// The dependency under `utf16_cursor` on a `# @depends` line, else the
+/// first one listed.
+pub fn depends_at(line: &str, utf16_cursor: usize) -> Option<&str> {
+    let names = depends_list(line.trim_start());
+    let cursor = utf16_offset_to_byte_offset(line, utf16_cursor);
+    let under = names.iter().copied().find(|name| {
+        let start = offset_in(line, name);
+        (start..=start + name.len()).contains(&cursor)
+    });
+    under.or_else(|| names.first().copied())
 }
 
 /// 0-indexed LSP line for a parsed request.
@@ -75,9 +124,8 @@ pub fn goto_definition_at(
     pos: Position,
 ) -> Option<GotoDefinitionResponse> {
     let line = content.lines().nth(pos.line as usize)?;
-    let trimmed = line.trim_start();
 
-    if let Some(dep_name) = parse_annotation_value(trimmed, "# @depends") {
+    if let Some(dep_name) = depends_at(line, pos.character as usize) {
         return goto_named_request(content, uri, dep_name);
     }
 
@@ -90,14 +138,11 @@ pub fn goto_definition_at(
 
 pub fn prepare_rename_at(content: &str, pos: Position) -> Option<PrepareRenameResponse> {
     let line = content.lines().nth(pos.line as usize)?;
-    let old_name = parse_annotation_value(line.trim_start(), "# @name")?;
-    // `old_name` is a subslice of `line`, so the distance between the two
-    // pointers *is* its start offset. Reconstructing it as
-    // `indent + "# @name ".len()` assumed exactly one space after the
-    // annotation, so `# @name  Greeting` (or a tab) handed the editor a range
-    // shifted left of the actual name.
-    let name_start = (old_name.as_ptr() as usize - line.as_ptr() as usize) as u32;
-    let name_end = name_start + old_name.len() as u32;
+    let old_name = parse_annotation_value(line.trim_start(), NAME)?;
+    // Measured from the subslice itself: assuming one space after the
+    // annotation shifted the range off `# @name  Greeting` or a tab.
+    let name_start = utf16_len(&line[..offset_in(line, old_name)]);
+    let name_end = name_start + utf16_len(old_name);
     Some(PrepareRenameResponse::RangeWithPlaceholder {
         range: Range {
             start: Position {
@@ -120,30 +165,37 @@ pub fn rename_symbol(
     new_name: &str,
 ) -> Option<WorkspaceEdit> {
     let line = content.lines().nth(pos.line as usize)?;
-    let old_name = parse_annotation_value(line.trim_start(), "# @name")?;
+    let old_name = parse_annotation_value(line.trim_start(), NAME)?;
 
     let mut edits = Vec::new();
     for (i, l) in content.lines().enumerate() {
         let t = l.trim_start();
-        let is_name = parse_annotation_value(t, "# @name") == Some(old_name);
-        let is_dep = parse_annotation_value(t, "# @depends") == Some(old_name);
-        if is_name || is_dep {
-            let prefix = if is_name { "# @name" } else { "# @depends" };
-            let indent = l.len() - t.len();
-            edits.push(TextEdit {
-                range: Range {
-                    start: Position {
-                        line: i as u32,
-                        character: 0,
-                    },
-                    end: Position {
-                        line: i as u32,
-                        character: l.len() as u32,
-                    },
+        let deps = depends_list(t);
+        let value = if parse_annotation_value(t, NAME) == Some(old_name) {
+            format!("{NAME} {new_name}")
+        } else if deps.contains(&old_name) {
+            let renamed: Vec<&str> = deps
+                .iter()
+                .map(|d| if *d == old_name { new_name } else { d })
+                .collect();
+            format!("{DEPENDS} {}", renamed.join(", "))
+        } else {
+            continue;
+        };
+        let indent = l.len() - t.len();
+        edits.push(TextEdit {
+            range: Range {
+                start: Position {
+                    line: i as u32,
+                    character: 0,
                 },
-                new_text: format!("{}{} {}", &l[..indent], prefix, new_name),
-            });
-        }
+                end: Position {
+                    line: i as u32,
+                    character: utf16_len(l),
+                },
+            },
+            new_text: format!("{}{value}", &l[..indent]),
+        });
     }
 
     if edits.is_empty() {
@@ -217,12 +269,6 @@ pub fn var_at_cursor(line: &str, utf16_cursor: usize) -> Option<&str> {
     let close = rest.find("}}")?;
     let name = &rest[..close];
     if name.is_empty() { None } else { Some(name) }
-}
-
-pub fn parse_annotation_value<'a>(trimmed: &'a str, prefix: &str) -> Option<&'a str> {
-    let rest = trimmed.strip_prefix(prefix)?;
-    let value = rest.trim();
-    if value.is_empty() { None } else { Some(value) }
 }
 
 #[cfg(test)]
@@ -449,6 +495,39 @@ GET https://example.com/me?t={{token}}
             &line[range.start.character as usize..range.end.character as usize],
             "Greeting",
         );
+    }
+
+    /// FIXED: the range end added the name's bytes to a UTF-16 column.
+    #[test]
+    fn prepare_rename_range_counts_utf16_units() {
+        let Some(PrepareRenameResponse::RangeWithPlaceholder { range, .. }) =
+            prepare_rename_at("# @name 日本語\nGET https://x.com\n", pos(0, 9))
+        else {
+            panic!("expected a rename range");
+        };
+        assert_eq!((range.start.character, range.end.character), (8, 11));
+    }
+
+    /// FIXED: a `@depends a, b` list was taken as one name by goto and rename.
+    #[test]
+    fn goto_and_rename_handle_a_depends_list() {
+        let content = "# @name A\nGET https://x.com/a\n\n###\n# @name B\nGET https://x.com/b\n\n###\n# @depends A, B\nGET https://x.com/c\n";
+        let Some(GotoDefinitionResponse::Scalar(loc)) =
+            goto_definition_at(content, &url(), pos(8, 14))
+        else {
+            panic!("expected a location for B");
+        };
+        assert_eq!(loc.range.start.line, 5);
+        let edit = rename_symbol(content, &url(), pos(4, 8), "C").unwrap();
+        let edits = &edit.changes.unwrap()[&url()];
+        assert_eq!(edits[1].new_text, "# @depends A, C");
+    }
+
+    /// FIXED: `# @name` matched the start of `# @namespace`, so a namespace
+    /// line offered a rename of "space /chat".
+    #[test]
+    fn a_namespace_line_is_not_a_name_line() {
+        assert!(prepare_rename_at("# @namespace /chat\nGET https://x.com\n", pos(0, 10)).is_none());
     }
 
     #[test]

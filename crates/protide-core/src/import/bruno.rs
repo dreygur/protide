@@ -1,9 +1,42 @@
 //! Bruno (.bru) file format import
 
+mod blocks;
+
 use super::ImportResult;
+use blocks::{auth_header, collect_kv, find_value, parse_blocks, split_kv};
 use http_parser::{HttpMethod, KeyValue, Protocol, Request, Scripts};
 use serde_json;
 
+const GRAPHQL_BODY: &str = "body:graphql";
+const MULTIPART_BODY: &str = "body:multipart-form";
+const NO_BODY: &str = "none";
+
+/// Bruno writes body modes as `multipartForm` but block names as
+/// `body:multipart-form`; both reduce to `multipartform`.
+fn mode_key(mode: &str) -> String {
+    mode.trim_start_matches("body:")
+        .replace('-', "")
+        .to_lowercase()
+}
+
+/// The body block the method block's `body:` mode selects. Bruno keeps
+/// blocks of other modes after a switch, so those are ignored; a file
+/// without a mode falls back to the last block.
+fn selected_body<'a>(
+    bodies: &'a [(String, String)],
+    mode: Option<&str>,
+) -> Option<&'a (String, String)> {
+    match mode {
+        Some(NO_BODY) => None,
+        Some(mode) => bodies
+            .iter()
+            .rev()
+            .find(|(block, _)| mode_key(block) == mode_key(mode)),
+        None => bodies.last(),
+    }
+}
+
+/// Parse one Bruno .bru file into a request.
 pub fn parse_bruno(content: &str) -> Result<ImportResult, String> {
     let mut result = ImportResult::new();
     let blocks = parse_blocks(content);
@@ -18,6 +51,8 @@ pub fn parse_bruno(content: &str) -> Result<ImportResult, String> {
     let mut protocol: Option<Protocol> = None;
     let mut scripts = Scripts::default();
     let mut graphql_vars: Option<String> = None;
+    let mut body_mode: Option<String> = None;
+    let mut bodies: Vec<(String, String)> = Vec::new();
 
     for (block_name, lines) in &blocks {
         match block_name.as_str() {
@@ -37,6 +72,7 @@ pub fn parse_bruno(content: &str) -> Result<ImportResult, String> {
                 if let Some(v) = find_value(lines, "url") {
                     url = v;
                 }
+                body_mode = find_value(lines, "body");
             }
             "headers" => collect_kv(lines, &mut headers),
             // `query` is the legacy block name; bru-lang v2 writes `params:query`.
@@ -71,12 +107,8 @@ pub fn parse_bruno(content: &str) -> Result<ImportResult, String> {
                     }
                 }
             }
-            "body:json" | "body:text" | "body:xml" => {
-                body = lines.join("\n").trim().to_string();
-            }
-            "body:graphql" => {
-                body = lines.join("\n").trim().to_string();
-                protocol = Some(Protocol::GraphQL);
+            "body:json" | "body:text" | "body:xml" | "body:graphql" => {
+                bodies.push((block_name.clone(), lines.join("\n").trim().to_string()));
             }
             "body:graphql:vars" => {
                 graphql_vars = Some(lines.join("\n").trim().to_string());
@@ -88,12 +120,7 @@ pub fn parse_bruno(content: &str) -> Result<ImportResult, String> {
                     .filter(|(k, _)| !k.starts_with('~'))
                     .map(|(k, v)| format!("{}={}", k, v))
                     .collect();
-                body = pairs.join("&");
-                headers.push(KeyValue {
-                    key: "Content-Type".to_string(),
-                    value: "multipart/form-data".to_string(),
-                    enabled: true,
-                });
+                bodies.push((block_name.clone(), pairs.join("&")));
             }
             "body:form-urlencoded" => {
                 let pairs: Vec<String> = lines
@@ -104,7 +131,7 @@ pub fn parse_bruno(content: &str) -> Result<ImportResult, String> {
                         format!("{}={}", urlencoding::encode(&k), urlencoding::encode(&v))
                     })
                     .collect();
-                body = pairs.join("&");
+                bodies.push((block_name.clone(), pairs.join("&")));
             }
             "script:pre-request" => {
                 scripts.pre_script = Some(lines.join("\n").trim().to_string());
@@ -123,12 +150,31 @@ pub fn parse_bruno(content: &str) -> Result<ImportResult, String> {
         return Err("No URL found in Bruno file".to_string());
     }
 
+    if let Some((block, text)) = selected_body(&bodies, body_mode.as_deref()) {
+        body = text.clone();
+        match block.as_str() {
+            GRAPHQL_BODY => protocol = Some(Protocol::GraphQL),
+            MULTIPART_BODY => headers.push(KeyValue {
+                key: "Content-Type".to_string(),
+                value: "multipart/form-data".to_string(),
+                enabled: true,
+            }),
+            _ => {}
+        }
+    }
+
     // Wrap GraphQL query in canonical {"query":...,"variables":...} JSON
     if protocol == Some(Protocol::GraphQL) && !body.is_empty() {
-        let vars_val = graphql_vars
-            .as_deref()
-            .and_then(|v| serde_json::from_str::<serde_json::Value>(v).ok())
-            .unwrap_or(serde_json::Value::Null);
+        let vars_val = match graphql_vars.as_deref().map(serde_json::from_str) {
+            Some(Ok(vars)) => vars,
+            Some(Err(e)) => {
+                result.add_warning(format!(
+                    "GraphQL variables are not valid JSON ({e}); not imported"
+                ));
+                serde_json::Value::Null
+            }
+            None => serde_json::Value::Null,
+        };
         let wrapped = if vars_val.is_null() {
             serde_json::json!({ "query": body })
         } else {
@@ -176,37 +222,8 @@ pub fn parse_bruno(content: &str) -> Result<ImportResult, String> {
     request.body = if body.is_empty() { None } else { Some(body) };
     request.scripts = scripts;
 
-    result.requests.push(request);
+    result.add_request(request);
     Ok(result)
-}
-
-/// First value for `key` among a block's lines.
-fn find_value(lines: &[String], key: &str) -> Option<String> {
-    lines
-        .iter()
-        .filter_map(|l| split_kv(l))
-        .find_map(|(k, v)| (k == key).then_some(v))
-}
-
-fn auth_header(value: String) -> KeyValue {
-    KeyValue {
-        key: "Authorization".to_string(),
-        value,
-        enabled: true,
-    }
-}
-
-/// Collect `key: value` lines, honouring Bruno's `~` disabled-entry prefix.
-fn collect_kv(lines: &[String], out: &mut Vec<KeyValue>) {
-    for line in lines {
-        if let Some((k, v)) = split_kv(line) {
-            out.push(KeyValue {
-                key: k.trim_start_matches('~').to_string(),
-                value: v,
-                enabled: !k.starts_with('~'),
-            });
-        }
-    }
 }
 
 /// Substitute Bruno `:name` path placeholders with their `params:path` values,
@@ -245,85 +262,6 @@ fn apply_path_params(url: &str, params: &[KeyValue]) -> (String, Vec<String>) {
         ));
     }
     (format!("{}{}", substituted, suffix), warnings)
-}
-
-fn count_unquoted_braces(line: &str) -> (i32, i32) {
-    let mut opens = 0i32;
-    let mut closes = 0i32;
-    let mut quote: Option<char> = None;
-    let mut chars = line.chars().peekable();
-    while let Some(c) = chars.next() {
-        match c {
-            '\\' if quote.is_some() => {
-                chars.next();
-            }
-            '\'' | '"' | '`' => {
-                if quote == Some(c) {
-                    quote = None;
-                } else if quote.is_none() {
-                    quote = Some(c);
-                }
-            }
-            '{' if quote.is_none() => opens += 1,
-            '}' if quote.is_none() => closes += 1,
-            _ => {}
-        }
-    }
-    (opens, closes)
-}
-
-fn parse_blocks(content: &str) -> Vec<(String, Vec<String>)> {
-    let mut blocks: Vec<(String, Vec<String>)> = Vec::new();
-    let mut current_name: Option<String> = None;
-    let mut current_lines: Vec<String> = Vec::new();
-    let mut depth = 0i32;
-
-    for line in content.lines() {
-        let trimmed = line.trim();
-
-        if current_name.is_none() {
-            // Block opener: "blockname {" (Bruno identifiers never contain spaces other than before `{`)
-            if let Some(block_name) = trimmed.strip_suffix('{').map(|s| s.trim().to_string())
-                && !block_name.is_empty()
-                && !block_name.contains(' ')
-            // guard against JS lines like "if (x) {"
-            {
-                current_name = Some(block_name);
-                current_lines.clear();
-                depth = 1;
-            }
-        } else {
-            let (opens, closes) = count_unquoted_braces(line);
-            depth += opens - closes;
-
-            if depth <= 0 {
-                // Block closed (the closing `}` may have been on this line)
-                blocks.push((current_name.take().unwrap(), current_lines.clone()));
-                current_lines.clear();
-                depth = 0;
-            } else {
-                current_lines.push(line.to_string());
-            }
-        }
-    }
-
-    // A block left open at EOF (truncated file, or a missing closing brace)
-    // must still be emitted - dropping it silently loses whatever it held.
-    if let Some(name) = current_name.take() {
-        blocks.push((name, current_lines));
-    }
-
-    blocks
-}
-
-/// Split `key: value` on the first colon. Skips blank lines and `#` comments.
-fn split_kv(line: &str) -> Option<(String, String)> {
-    let trimmed = line.trim();
-    if trimmed.is_empty() || trimmed.starts_with('#') {
-        return None;
-    }
-    let (k, v) = trimmed.split_once(':')?;
-    Some((k.trim().to_string(), v.trim().to_string()))
 }
 
 #[cfg(test)]
@@ -623,6 +561,40 @@ body:graphql:vars {
             "query lost when variables were unparseable: {}",
             body
         );
+    }
+
+    /// FIXED: unparsable GraphQL variables were dropped with no warning.
+    #[test]
+    fn invalid_graphql_variables_are_warned() {
+        let bru = "meta {\n  name: G\n  type: graphql\n}\n\npost {\n  url: https://x.test/gql\n}\n\nbody:graphql {\n  query { me }\n}\n\nbody:graphql:vars {\n  not json\n}\n";
+        let result = parse_bruno(bru).unwrap();
+        assert!(
+            result.warnings.iter().any(|w| w.contains("variables")),
+            "{:?}",
+            result.warnings
+        );
+    }
+
+    /// FIXED: the method block's `body:` mode was ignored, so a leftover
+    /// body block of another mode was imported.
+    #[test]
+    fn only_the_selected_body_mode_is_imported() {
+        let bru = "meta {\n  name: B\n}\n\npost {\n  url: https://x.test/a\n  body: text\n}\n\nbody:json {\n  {\"stale\": true}\n}\n\nbody:text {\n  fresh\n}\n";
+        assert_eq!(
+            parse_bruno(bru).unwrap().requests[0].body.as_deref(),
+            Some("fresh")
+        );
+
+        let none = "meta {\n  name: N\n}\n\npost {\n  url: https://x.test/a\n  body: none\n}\n\nbody:json {\n  {\"stale\": true}\n}\n";
+        assert_eq!(parse_bruno(none).unwrap().requests[0].body, None);
+    }
+
+    /// FIXED: the request bypassed `add_request`, leaving `request_folders`
+    /// shorter than `requests`.
+    #[test]
+    fn request_folders_match_requests() {
+        let result = parse_bruno(SAMPLE).unwrap();
+        assert_eq!(result.request_folders.len(), result.requests.len());
     }
 
     #[test]

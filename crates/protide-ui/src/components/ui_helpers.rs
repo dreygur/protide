@@ -57,8 +57,11 @@ pub fn tab_item(
     cx: &impl AppContext,
 ) -> Stateful<Div> {
     let c = theme::current(cx).colors;
+    let label: SharedString = label.into();
+    let selector = format!("tab-{label}");
     div()
         .id(id.into())
+        .debug_selector(move || selector.clone())
         .flex_none()
         .h_full()
         .px(px(12.0))
@@ -75,7 +78,7 @@ pub fn tab_item(
             el.text_color(c.text_secondary)
                 .hover(|s| s.text_color(c.text_primary))
         })
-        .child(label.into())
+        .child(label)
 }
 
 /// Input set in the mono font, for every code editor and text body view.

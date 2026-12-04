@@ -215,7 +215,10 @@ pub async fn run_http(
         .iter()
         .map(|(k, v)| (k.to_string(), v.to_str().unwrap_or("").to_string()))
         .collect();
-    let body_str = response.text().await.unwrap_or_default();
+    let body_str = response
+        .text()
+        .await
+        .map_err(|e| format!("Failed to read response body: {}", error_chain(&e)))?;
     let size = body_str.len();
 
     Ok(RawResponse {
@@ -726,6 +729,46 @@ mod tests {
         assert_eq!(resp.status, 500);
         assert_eq!(resp.status_text, "Internal Server Error");
         assert_eq!(resp.body, "boom");
+    }
+
+    /// REGRESSION: a body cut off midway came back as a success with an
+    /// empty body.
+    #[test]
+    fn a_truncated_body_is_an_error() {
+        let head = "HTTP/1.1 200 OK\r\nContent-Length: 100\r\nConnection: close\r\n\r\nshort";
+        let server = TestServer::spawn(vec![head.to_string()]);
+        send(&server.url("/"), "GET", &[], &ExecutionBody::None)
+            .expect_err("a body shorter than its Content-Length must error");
+    }
+
+    /// REGRESSION: the browser profile asks for gzip, but the client could
+    /// not decompress, so the body arrived as binary garbage.
+    #[test]
+    fn a_gzip_body_is_decompressed() {
+        use std::io::Write;
+        let mut encoder = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::default());
+        encoder.write_all(b"hello").expect("gzip");
+        let body = encoder.finish().expect("gzip");
+        let mut reply = format!(
+            "HTTP/1.1 200 OK\r\nContent-Encoding: gzip\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+            body.len()
+        )
+        .into_bytes();
+        reply.extend_from_slice(&body);
+        let server = TestServer::spawn_raw(vec![reply]);
+
+        let resp = block(run_http(
+            &server.url("/"),
+            "GET",
+            &[],
+            &ExecutionBody::None,
+            &ExecutionMode::Http,
+            5,
+            true,
+            true,
+        ))
+        .expect("send");
+        assert_eq!(resp.body, "hello");
     }
 
     #[test]

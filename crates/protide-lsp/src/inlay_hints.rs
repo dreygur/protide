@@ -1,3 +1,4 @@
+use crate::symbols::utf16_len;
 use std::collections::HashMap;
 use tower_lsp::lsp_types::*;
 
@@ -61,7 +62,7 @@ fn scan_line_vars(
             // raw byte offset drifted the hint right by one column per extra
             // UTF-8 byte earlier in the line.
             let byte_pos = offset + close + 2;
-            let char_pos = line[..byte_pos].chars().map(char::len_utf16).sum::<usize>() as u32;
+            let char_pos = utf16_len(&line[..byte_pos]);
             hints.push(InlayHint {
                 position: Position {
                     line: line_num,

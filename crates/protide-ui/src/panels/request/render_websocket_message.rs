@@ -6,6 +6,7 @@ use protide_core::execution::ws::{WsDirection, WsMessage};
 
 impl LogEntry for WsMessage {
     const EMPTY: &'static str = "No messages yet. Connect to start.";
+    const NO_MATCH: &'static str = "No messages match the filter.";
 
     fn body(&self) -> &str {
         &self.content
@@ -27,5 +28,11 @@ impl LogEntry for WsMessage {
             WsDirection::Sent => Some(|c| c.accent),
             WsDirection::Received => None,
         }
+    }
+
+    /// A message matches when its text holds the filter, case ignored.
+    fn matches(&self, filter: &str) -> bool {
+        let needle = filter.trim().to_lowercase();
+        needle.is_empty() || self.content.to_lowercase().contains(&needle)
     }
 }

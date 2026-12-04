@@ -1,21 +1,37 @@
 use super::RequestPanel;
+use super::in_flight::run_blocking;
 use super::script_trust::ALL_SCRIPTS;
-use super::select::{DATA_RESULT, DATA_ROW, DATA_STATUS};
+use super::select::{DATA_ERROR, DATA_RESULT, DATA_ROW, DATA_STATUS};
 use crate::components::ui_kit::{ButtonKind, button};
 use crate::panels::file_dialog::{self, Pick};
 use crate::panels::request_types::DataRunRow;
 use crate::theme::{self, MONO_FONT, text};
-use gpui::{
-    Context, FontWeight, IntoElement, MouseButton, ParentElement, Styled, div, prelude::*, px,
-};
+use gpui::{Context, IntoElement, MouseButton, ParentElement, Styled, div, prelude::*, px};
+use protide_core::collection_runner::data_driven::{DataDrivenProgress, run_data_driven};
 use protide_core::execution::ws::WebSocketExecutor;
 use std::collections::HashMap;
+
+/// The Data tab: a CSV of variables, one request per row.
+#[derive(Default)]
+pub(super) struct DataRun {
+    pub(super) csv_path: Option<std::path::PathBuf>,
+    pub(super) results: Vec<DataRunRow>,
+    pub(super) running: bool,
+    /// Why the last run stopped short, such as a CSV that does not parse.
+    pub(super) error: Option<String>,
+}
 
 impl<E: WebSocketExecutor> RequestPanel<E> {
     pub(super) fn render_data_tab(&mut self, cx: &mut Context<Self>) -> gpui::AnyElement {
         let c = theme::current(cx).colors;
-        let running = self.data_running;
+        let running = self.data.running;
+        let run_kind = if running {
+            ButtonKind::Disabled
+        } else {
+            ButtonKind::Primary
+        };
         let csv_name = self
+            .data
             .csv_path
             .as_ref()
             .and_then(|p| p.file_name()?.to_str().map(str::to_string));
@@ -68,30 +84,32 @@ impl<E: WebSocketExecutor> RequestPanel<E> {
                     ),
             )
             .child(
-                button("data-run-btn", ButtonKind::Primary, cx)
+                button("data-run-btn", run_kind, cx)
+                    .debug_selector(|| "data-run-btn".to_string())
                     .w_full()
-                    .when(running, |el| {
-                        el.bg(c.bg_chip)
-                            .text_color(c.text_muted)
-                            .font_weight(FontWeight::MEDIUM)
-                            .cursor_default()
-                            .hover(|s| s.bg(c.bg_chip))
-                    })
                     .on_mouse_down(
                         MouseButton::Left,
                         cx.listener(|this, _, _, cx| {
-                            if !this.data_running {
+                            if !this.data.running {
                                 this.run_trusted(ALL_SCRIPTS, Self::run_with_csv, cx);
                             }
                         }),
                     )
                     .child(if running {
-                        "Running…"
+                        "Running..."
                     } else {
                         "Run with CSV"
                     }),
             )
-            .when(!self.data_results.is_empty(), |el| {
+            .when_some(self.data.error.clone(), |el, error| {
+                el.child(
+                    div()
+                        .text_size(px(text::META))
+                        .text_color(c.error)
+                        .child(self.text(DATA_ERROR, 0, error, cx)),
+                )
+            })
+            .when(!self.data.results.is_empty(), |el| {
                 el.child(
                     div()
                         .flex()
@@ -108,7 +126,7 @@ impl<E: WebSocketExecutor> RequestPanel<E> {
                                 .text_color(c.text_muted)
                                 .children(cols.map(|col| cell(col).child(col.1))),
                         )
-                        .children(self.data_results.iter().enumerate().map(|(i, row)| {
+                        .children(self.data.results.iter().enumerate().map(|(i, row)| {
                             let status = row.status.map_or_else(|| "-".into(), |s| s.to_string());
                             let (result, color) = if row.passed {
                                 ("Passed".to_string(), c.success)
@@ -159,124 +177,86 @@ impl<E: WebSocketExecutor> RequestPanel<E> {
             Pick::File,
             |d| d.set_title("Select CSV File").add_filter("CSV", &["csv"]),
             |this, path, cx| {
-                this.csv_path = Some(path);
-                this.data_results.clear();
+                this.data.csv_path = Some(path);
+                this.data.results.clear();
+                this.data.error = None;
                 cx.notify();
             },
         );
     }
 
-    pub(super) fn run_with_csv(&mut self, cx: &mut Context<Self>) {
-        let Some(csv_path) = self.csv_path.clone() else {
+    fn data_row(&mut self, event: DataDrivenProgress, cx: &mut Context<Self>) {
+        let DataDrivenProgress::Completed { result, .. } = event else {
             return;
         };
+        self.data.results.push(DataRunRow {
+            row: result.row,
+            status: result.result.as_ref().ok().map(|r| r.status),
+            passed: result.result.is_ok(),
+            error: result.result.err(),
+        });
+        cx.notify();
+    }
+
+    /// Run the request once per CSV row. The request is the one a save
+    /// writes, so auth, the body type and `@set` lines all apply.
+    pub(super) fn run_with_csv(&mut self, cx: &mut Context<Self>) {
+        let Some(csv_path) = self.data.csv_path.clone() else {
+            return;
+        };
+        self.data.results.clear();
+        self.data.error = None;
         let csv_content = match std::fs::read_to_string(&csv_path) {
             Ok(s) => s,
             Err(e) => {
-                log::error!("Failed to read CSV: {e}");
+                self.data.error = Some(format!("Could not read {}: {e}", csv_path.display()));
+                cx.notify();
                 return;
             }
         };
 
-        let env_state = self
+        let env_vars: HashMap<String, String> = self
             .explorer_panel
             .as_ref()
-            .map(|p| p.read(cx).env_state().clone());
-        let env_vars: HashMap<String, String> = env_state
-            .as_ref()
-            .and_then(|e| e.active())
-            .map(|env| {
-                env.variables
-                    .iter()
-                    .map(|(k, v)| (k.clone(), v.clone()))
-                    .collect()
+            .and_then(|p| {
+                p.read(cx)
+                    .env_state()
+                    .active()
+                    .map(|env| env.variables.clone())
             })
+            .map(|vars| vars.into_iter().collect())
             .unwrap_or_default();
-
-        let request = self.build_http_request_model(cx);
-
-        self.data_results.clear();
-        self.data_running = true;
+        let request = self.build_request(cx);
+        let settings = self.run_settings(cx);
+        self.data.running = true;
         cx.notify();
 
-        let (tx, rx) = async_channel::unbounded::<
-            protide_core::collection_runner::data_driven::DataDrivenProgress,
-        >();
-
-        std::thread::spawn(move || {
-            let _ = protide_core::collection_runner::data_driven::run_data_driven(
-                &request,
-                &csv_content,
-                env_vars,
-                tx,
-            );
-        });
-
+        let (tx, rx) = async_channel::unbounded::<DataDrivenProgress>();
         cx.spawn(async move |panel, cx| {
             while let Ok(event) = rx.recv().await {
-                use protide_core::collection_runner::data_driven::DataDrivenProgress;
-                let done = matches!(event, DataDrivenProgress::Done);
-                panel
-                    .update(cx, |this, cx| match event {
-                        DataDrivenProgress::Starting { .. } => {}
-                        DataDrivenProgress::Completed { result, .. } => {
-                            let row = DataRunRow {
-                                row: result.row,
-                                status: result.result.as_ref().ok().map(|r| r.status),
-                                passed: result.result.is_ok(),
-                                error: result.result.err(),
-                            };
-                            this.data_results.push(row);
-                            cx.notify();
-                        }
-                        DataDrivenProgress::Done => {
-                            this.data_running = false;
-                            cx.notify();
-                        }
-                    })
-                    .ok();
-                if done {
-                    break;
+                if panel
+                    .update(cx, |this, cx| this.data_row(event, cx))
+                    .is_err()
+                {
+                    return;
                 }
             }
         })
         .detach();
-    }
-
-    pub(super) fn build_http_request_model(&self, cx: &gpui::App) -> http_parser::Request {
-        let body_content = self.body_editor.read(cx).value().to_string();
-        let pre = self.pre_script_editor.read(cx).value().to_string();
-        let post = self.post_script_editor.read(cx).value().to_string();
-        let tests = self.tests_editor.read(cx).value().to_string();
-
-        let headers: Vec<http_parser::KeyValue> = self
-            .headers
-            .iter()
-            .filter(|h| !h.key.is_empty())
-            .map(|h| http_parser::KeyValue {
-                key: h.key.clone(),
-                value: h.value.clone(),
-                enabled: h.enabled,
+        cx.spawn(async move |panel, cx| {
+            let result = run_blocking(cx, move || {
+                run_data_driven(&request, &csv_content, env_vars, &settings, tx)
             })
-            .collect();
-
-        http_parser::Request {
-            meta: http_parser::RequestMeta::default(),
-            method: http_parser::HttpMethod::from_str(self.method.as_str())
-                .unwrap_or(http_parser::HttpMethod::Get),
-            url: self.url.clone(),
-            headers,
-            body: if body_content.is_empty() {
-                None
-            } else {
-                Some(body_content)
-            },
-            scripts: http_parser::Scripts {
-                pre_script: if pre.is_empty() { None } else { Some(pre) },
-                post_script: if post.is_empty() { None } else { Some(post) },
-                tests: if tests.is_empty() { None } else { Some(tests) },
-            },
-            line: 0,
-        }
+            .await
+            .unwrap_or_else(|_| Err("Data run thread panicked".to_string()));
+            panel
+                .update(cx, |this, cx| {
+                    this.data.running = false;
+                    this.data.error = result.err();
+                    cx.notify();
+                })
+                .ok();
+        })
+        .detach();
     }
 }

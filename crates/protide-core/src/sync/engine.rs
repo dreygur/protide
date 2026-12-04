@@ -4,11 +4,19 @@
 use super::*;
 
 impl SyncEngine {
+    /// Hand `msg` to the UI as a sync error on its next drain.
+    fn report_error(&self, msg: String) {
+        // The receiver lives in `self`, so this send cannot fail.
+        let _ = self.event_tx.send(SyncEvent::SyncError(msg));
+    }
+
     /// Write `entry` to the sync folder, sealed under our group key. A node
     /// without a group writes nothing there.
     fn write_to_folder(&self, entry: &types::CrdtEntry) {
-        if let Some(ref fs) = self.file_sync {
-            let _ = fs.write_entry(self.config.group_secret.as_ref(), entry);
+        if let Some(ref fs) = self.file_sync
+            && let Err(e) = fs.write_entry(self.config.group_secret.as_ref(), entry)
+        {
+            self.report_error(e);
         }
     }
 
@@ -45,8 +53,10 @@ impl SyncEngine {
     pub fn delete_local_change(&mut self, id: uuid::Uuid) -> Option<types::CrdtEntry> {
         let entry = self.store.delete_local(id)?;
 
-        if let Some(ref fs) = self.file_sync {
-            let _ = fs.delete_entry(&id);
+        if let Some(ref fs) = self.file_sync
+            && let Err(e) = fs.delete_entry(&id)
+        {
+            self.report_error(e);
         }
         // Also write the tombstone
         self.write_to_folder(&entry);
@@ -58,7 +68,9 @@ impl SyncEngine {
         Some(entry)
     }
 
-    /// Broadcast a live activity event via UDP
+    /// Tell LAN peers about a finished request: call once per response.
+    /// The URL goes out stripped of query, fragment and credentials; a
+    /// send failure arrives as a `SyncError` on the next drain.
     pub fn broadcast_live_activity(
         &self,
         request_name: &str,
@@ -67,8 +79,10 @@ impl SyncEngine {
         method: &str,
         url: &str,
     ) {
-        if let Some(ref lp) = self.live_probe {
-            let _ = lp.broadcast(request_name, status, time_ms, method, url);
+        if let Some(ref lp) = self.live_probe
+            && let Err(e) = lp.broadcast(request_name, status, time_ms, method, url)
+        {
+            self.report_error(e);
         }
     }
 
@@ -126,6 +140,9 @@ impl SyncEngine {
                     p2p::P2PEvent::SyncMsg(data) => {
                         self.accept_sync_msg(&data, &mut events);
                     }
+                    p2p::P2PEvent::Subscribed(topic) => {
+                        self.send_catch_up(&topic);
+                    }
                     p2p::P2PEvent::PeerJoined(peer) => {
                         info!("[mDNS] Discovered peer: {}", peer);
                         events.push(SyncEvent::P2PDiagnostic(format!(
@@ -143,14 +160,12 @@ impl SyncEngine {
                     p2p::P2PEvent::LocalAddr(addr) => {
                         events.push(SyncEvent::LocalAddr(addr));
                     }
-                    p2p::P2PEvent::PakeTopic(topic) => {
+                    p2p::P2PEvent::PakeTopic { code, topic } => {
                         #[cfg(feature = "pake-auth")]
-                        {
-                            self.pake_topic = Some(topic);
-                        }
+                        self.accept_pake_topic(code, topic);
                         #[cfg(not(feature = "pake-auth"))]
                         {
-                            let _ = topic;
+                            let _ = (code, topic);
                         }
                     }
                     p2p::P2PEvent::PakeMsg {
@@ -188,6 +203,8 @@ impl SyncEngine {
                     p2p.publish_on_topic(&topic, data);
                 }
             }
+            #[cfg(feature = "pake-auth")]
+            self.expire_pending_init(&mut events);
         }
 
         // Poll live probe events

@@ -2,14 +2,17 @@ use std::sync::mpsc;
 
 use super::sio::SioUiEvent;
 use super::sio_codec::{parse_eio_type, parse_sio_header};
+use super::sio_session::OPEN_TIMEOUT;
+
+/// EIO PINGs answered while waiting for the ack before giving up.
+const MAX_HANDSHAKE_PINGS: u8 = 5;
 
 /// Wait for the SIO CONNECT ack. Returns true on success, false on error.
-/// Some servers send an EIO PING before the SIO CONNECT ack - we handle one
-/// such ping transparently before giving up.
+/// Some servers send EIO PINGs before the SIO CONNECT ack; up to
+/// [`MAX_HANDSHAKE_PINGS`] are answered while waiting.
 pub(super) async fn await_sio_connect_ack<W, R>(
     write: &mut W,
     read: &mut R,
-    connect_pkt: &str,
     event_tx: &mpsc::Sender<SioUiEvent>,
 ) -> bool
 where
@@ -29,7 +32,7 @@ where
 
     let mut pings_handled = 0u8;
     loop {
-        match tokio::time::timeout(std::time::Duration::from_secs(10), read.next()).await {
+        match tokio::time::timeout(OPEN_TIMEOUT, read.next()).await {
             Ok(Some(Ok(Message::Text(text)))) => match parse_eio_type(&text) {
                 Some(('4', sio)) => match parse_sio_header(sio) {
                     Some((0, _, _, _)) => return true,
@@ -50,10 +53,11 @@ where
                         return false;
                     }
                 },
-                // Some servers send EIO PINGs before the SIO CONNECT ack - reply and keep waiting
+                // The CONNECT already went out; resending it after a ping
+                // would open a second socket for the namespace.
                 Some(('2', probe)) => {
                     pings_handled += 1;
-                    if pings_handled > 5 {
+                    if pings_handled > MAX_HANDSHAKE_PINGS {
                         let _ = event_tx.send(SioUiEvent::Error(
                             "Too many EIO pings during connect".into(),
                         ));
@@ -65,8 +69,6 @@ where
                             event_tx.send(SioUiEvent::Error("Write error during connect".into()));
                         return false;
                     }
-                    // Re-send SIO CONNECT in case the server expects it after the ping
-                    let _ = write.send(Message::Text(connect_pkt.into())).await;
                 }
                 _ => {
                     let _ = event_tx.send(SioUiEvent::Error(

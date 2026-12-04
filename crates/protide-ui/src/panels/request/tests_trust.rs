@@ -153,3 +153,47 @@ async fn a_script_the_user_edited_is_trusted_on_send(cx: &mut TestAppContext) {
     assert!(is_trusted(SCRIPT, cx));
     assert_eq!(env_var(&explorer, cx).as_deref(), Some("yes"));
 }
+
+#[gpui::test]
+async fn a_script_env_remove_clears_the_variable(cx: &mut TestAppContext) {
+    let (panel, explorer, cx) = loaded_panel(cx, "env.remove('ran');");
+    explorer.update(cx, |e, cx| e.set_env_variable("ran", "old", cx));
+
+    send(&panel, cx);
+    panel.update(cx, |p, cx| p.resolve_trust(true, cx));
+    cx.run_until_parked();
+    assert_eq!(env_var(&explorer, cx), None);
+}
+
+#[gpui::test]
+async fn websocket_script_errors_and_removals_reach_the_ui(cx: &mut TestAppContext) {
+    use protide_core::execution::ws::{WsDirection, WsEvent, WsMessage};
+    let (panel, explorer, cx) = loaded_panel(cx, "");
+    let console = cx.new(crate::panels::console::ConsolePanel::new);
+    panel.update(cx, |p, cx| p.set_console_panel(console.clone(), cx));
+    explorer.update(cx, |e, cx| e.set_env_variable("ran", "old", cx));
+
+    let message = WsMessage {
+        direction: WsDirection::Received,
+        content: "{}".into(),
+        timestamp: chrono::Local::now(),
+    };
+    panel.update(cx, |p, cx| {
+        p.apply_ws_events(
+            vec![
+                WsEvent::ScriptError("boom".into()),
+                WsEvent::Message {
+                    msg: message,
+                    env_changes: vec![],
+                    env_removals: vec!["ran".into()],
+                },
+            ],
+            cx,
+        )
+    });
+    assert_eq!(env_var(&explorer, cx), None);
+    console.read_with(cx, |c, _| {
+        let entry = c.entries.back().expect("the script error is logged");
+        assert!(entry.error_details().contains("boom"));
+    });
+}

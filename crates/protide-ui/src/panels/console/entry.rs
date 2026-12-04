@@ -1,3 +1,5 @@
+use protide_core::codegen::{self, CodegenRequest, Language};
+
 /// Severity tier for a console log entry.
 #[derive(Clone, Debug, Copy, PartialEq, Eq, Default)]
 pub enum LogLevel {
@@ -104,9 +106,11 @@ impl ConsoleEntry {
         self.level == LogLevel::Error || self.error.is_some() || self.status >= 400
     }
 
-    /// Build a cURL command from this entry (best-effort, headers not stored).
+    /// Build a cURL command from this entry (headers are not stored). The
+    /// shared generator quotes for the shell, so a pasted URL never runs code.
     pub fn as_curl(&self) -> String {
-        format!("curl -X {} \"{}\"", self.method, self.url)
+        let request = CodegenRequest::new(&self.method, &self.url);
+        codegen::generate(&request, Language::Curl)
     }
 
     /// Full error detail string suitable for clipboard copy.
@@ -250,8 +254,23 @@ mod classification_tests {
 
     #[test]
     fn the_curl_snippet_carries_the_method_and_url() {
-        let curl = request_entry(200, None).as_curl();
-        assert_eq!(curl, "curl -X GET \"https://x.test/a\"");
+        let mut entry = request_entry(200, None);
+        entry.method = "POST".to_string();
+        assert_eq!(
+            entry.as_curl(),
+            "curl \\\n  -X 'POST' \\\n  'https://x.test/a'"
+        );
+    }
+
+    // FIXED: the URL sat in double quotes, so a pasted `$(cmd)` ran `cmd`.
+    #[test]
+    fn the_curl_snippet_quotes_the_url_for_the_shell() {
+        let mut entry = request_entry(200, None);
+        entry.url = "https://x.test/$(id)?q='a'".to_string();
+        assert_eq!(
+            entry.as_curl(),
+            "curl \\\n  'https://x.test/$(id)?q='\\''a'\\'''"
+        );
     }
 
     #[test]

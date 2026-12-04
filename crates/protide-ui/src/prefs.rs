@@ -4,41 +4,27 @@
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
+use crate::json_store;
+
 type Prefs = HashMap<String, serde_json::Value>;
+
+/// File name in the config folder.
+const FILE: &str = "prefs.json";
 
 const COLLABORATION_KEY: &str = "collab.enabled";
 const SYNC_FOLDER_KEY: &str = "collab.sync_folder";
 
-fn config_path() -> Option<PathBuf> {
-    dirs::config_dir().map(|d| d.join("protide").join("prefs.json"))
-}
-
-/// Read the prefs at `file`. A missing, unreadable or malformed file yields an
-/// empty map - never an error and never a panic.
-fn load_from(file: &Path) -> Prefs {
-    let text = match std::fs::read_to_string(file) {
-        Ok(t) => t,
-        Err(_) => return Prefs::new(),
-    };
-    serde_json::from_str(&text).unwrap_or_default()
-}
-
-fn save_to(file: &Path, map: &Prefs) {
-    if let Some(dir) = file.parent() {
-        let _ = std::fs::create_dir_all(dir);
-    }
-    if let Ok(text) = serde_json::to_string(map) {
-        let _ = std::fs::write(file, text);
-    }
-}
-
 fn load() -> Prefs {
-    config_path().map(|p| load_from(&p)).unwrap_or_default()
+    json_store::config_file(FILE)
+        .map(|p| json_store::load(&p))
+        .unwrap_or_default()
 }
 
 fn save(map: &Prefs) {
-    let Some(path) = config_path() else { return };
-    save_to(&path, map);
+    let Some(path) = json_store::config_file(FILE) else {
+        return;
+    };
+    json_store::save(&path, map);
 }
 
 /// `key` as an `f32`, falling back to `default` when absent or not a number.
@@ -130,8 +116,8 @@ mod tests {
             ("sidebar_width", Value::from(240.5)),
             ("last_workspace", Value::from("/w")),
         ]);
-        save_to(&file, &map);
-        let back = load_from(&file);
+        json_store::save(&file, &map);
+        let back = json_store::load::<Prefs>(&file);
         assert_eq!(f32_in(&back, "sidebar_width", 0.0), 240.5);
         assert_eq!(str_in(&back, "last_workspace").as_deref(), Some("/w"));
     }
@@ -140,7 +126,7 @@ mod tests {
     fn collaboration_is_off_until_the_user_opts_in() {
         assert!(!collaboration_in(&Prefs::new()));
         let tmp = TempDir::new("prefs-collab-corrupt");
-        assert!(!collaboration_in(&load_from(
+        assert!(!collaboration_in(&json_store::load::<Prefs>(
             &tmp.write("prefs.json", "}{")
         )));
         assert!(!collaboration_in(&prefs(&[(
@@ -154,8 +140,8 @@ mod tests {
         let tmp = TempDir::new("prefs-collab");
         let file = tmp.join("prefs.json");
         for on in [true, false] {
-            save_to(&file, &prefs(&[(COLLABORATION_KEY, Value::from(on))]));
-            assert_eq!(collaboration_in(&load_from(&file)), on);
+            json_store::save(&file, &prefs(&[(COLLABORATION_KEY, Value::from(on))]));
+            assert_eq!(collaboration_in(&json_store::load::<Prefs>(&file)), on);
         }
     }
 
@@ -163,21 +149,21 @@ mod tests {
     fn creates_missing_parent_directories() {
         let tmp = TempDir::new("prefs-mkdir");
         let file = tmp.join("a").join("b").join("prefs.json");
-        save_to(&file, &Prefs::new());
-        assert!(file.exists(), "save_to must create intermediate dirs");
+        json_store::save(&file, &Prefs::new());
+        assert!(file.exists(), "a save must create intermediate dirs");
     }
 
     #[test]
     fn missing_file_loads_empty() {
         let tmp = TempDir::new("prefs-missing");
-        assert!(load_from(&tmp.join("nope.json")).is_empty());
+        assert!(json_store::load::<Prefs>(&tmp.join("nope.json")).is_empty());
     }
 
     #[test]
     fn a_directory_in_place_of_the_file_loads_empty() {
         // read_to_string on a directory is an Err, not a panic.
         let tmp = TempDir::new("prefs-isdir");
-        assert!(load_from(tmp.path()).is_empty());
+        assert!(json_store::load::<Prefs>(tmp.path()).is_empty());
     }
 
     #[test]
@@ -194,7 +180,10 @@ mod tests {
             ("invalid-utf8-ish.json", "{\"k\": \"\u{fffd}\"}\u{0}"),
         ] {
             let file = tmp.write(name, body);
-            assert!(load_from(&file).is_empty(), "{name} should load as empty");
+            assert!(
+                json_store::load::<Prefs>(&file).is_empty(),
+                "{name} should load as empty"
+            );
         }
     }
 
@@ -202,7 +191,7 @@ mod tests {
     fn a_corrupt_file_still_yields_the_caller_defaults() {
         let tmp = TempDir::new("prefs-corrupt-defaults");
         let file = tmp.write("prefs.json", "not json");
-        let map = load_from(&file);
+        let map = json_store::load::<Prefs>(&file);
         assert_eq!(f32_in(&map, "sidebar_width", 260.0), 260.0);
         assert_eq!(str_in(&map, "last_workspace"), None);
     }
@@ -233,8 +222,8 @@ mod tests {
         let file = tmp.join("prefs.json");
         for bad in [f32::NAN, f32::INFINITY, f32::NEG_INFINITY] {
             let map = prefs(&[("w", Value::from(bad as f64))]);
-            save_to(&file, &map);
-            let back = load_from(&file);
+            json_store::save(&file, &map);
+            let back = json_store::load::<Prefs>(&file);
             assert_eq!(f32_in(&back, "w", 300.0), 300.0, "bad value {bad}");
         }
     }
@@ -250,9 +239,9 @@ mod tests {
         let tmp = TempDir::new("prefs-unicode");
         let file = tmp.join("prefs.json");
         let map = prefs(&[("路径 🗂", Value::from("/tmp/日本語/e\u{0301}mo🎉ji"))]);
-        save_to(&file, &map);
+        json_store::save(&file, &map);
         assert_eq!(
-            str_in(&load_from(&file), "路径 🗂").as_deref(),
+            str_in(&json_store::load::<Prefs>(&file), "路径 🗂").as_deref(),
             Some("/tmp/日本語/e\u{0301}mo🎉ji")
         );
     }
@@ -262,12 +251,12 @@ mod tests {
         // A shorter payload must not leave the tail of the previous one behind.
         let tmp = TempDir::new("prefs-replace");
         let file = tmp.join("prefs.json");
-        save_to(
+        json_store::save(
             &file,
             &prefs(&[("a", Value::from(1.0)), ("b", Value::from(2.0))]),
         );
-        save_to(&file, &prefs(&[("a", Value::from(1.0))]));
-        let back = load_from(&file);
+        json_store::save(&file, &prefs(&[("a", Value::from(1.0))]));
+        let back = json_store::load::<Prefs>(&file);
         assert_eq!(back.len(), 1, "stale keys must not survive a save");
         assert!(!back.contains_key("b"));
     }

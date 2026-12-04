@@ -22,6 +22,10 @@ impl<T> RingBuffer<T> {
     }
 
     pub fn push(&mut self, item: T) {
+        if self.cap == 0 {
+            self.first_seq += 1;
+            return;
+        }
         if self.buf.len() >= self.cap {
             self.buf.pop_front();
             self.first_seq += 1;
@@ -121,6 +125,14 @@ mod tests {
         assert_eq!(from(0), [(1, &"b"), (2, &"c")]);
         assert_eq!(from(2), [(2, &"c")]);
         assert!(from(9).is_empty());
+    }
+
+    /// REGRESSION: a zero capacity buffer still kept one entry.
+    #[test]
+    fn a_zero_capacity_buffer_holds_nothing() {
+        let rb = filled(0, &["a", "b"]);
+        assert!(rb.is_empty());
+        assert_eq!(rb.first_seq(), 2);
     }
 
     #[test]

@@ -13,6 +13,8 @@ mod sio_tests;
 pub(crate) mod test_server;
 mod tls;
 pub mod ws;
+#[cfg(test)]
+mod ws_test_server;
 
 use std::collections::HashMap;
 use std::time::Duration;
@@ -83,7 +85,9 @@ pub struct ExecutionRequest {
     pub variable_extractions: Vec<VariableExtraction>,
     pub timeout_secs: u64,
     pub verify_ssl: bool,
-    /// Send request with Chrome-profile TLS fingerprint (JA3/JA4) and HTTP/2 SETTINGS.
+    /// Send Chrome's browser headers (User-Agent, Accept, sec-ch-ua and the
+    /// rest), with explicit user headers winning. Headers only: the TLS and
+    /// HTTP/2 fingerprint stay reqwest's own.
     pub impersonate_browser: bool,
 }
 
@@ -101,6 +105,9 @@ pub struct ExecutionResult {
     pub test_results: Vec<TestResult>,
     pub console_output: Vec<String>,
     pub env_changes: Vec<(String, String)>,
+    /// Variables the scripts removed. Disjoint from `env_changes`: each key
+    /// lands in whichever list its last script operation chose.
+    pub env_removals: Vec<String>,
     pub extracted_vars: Vec<(String, String)>,
     /// Error messages for `@set` extractions that failed (e.g. JSONPath
     /// didn't match anything). Kept separate from `extracted_vars` so
@@ -117,6 +124,39 @@ fn ser_duration_millis<S: serde::Serializer>(d: &Duration, s: S) -> Result<S::Ok
 pub fn add_default_header(headers: &mut Vec<(String, String)>, name: &str, value: &str) {
     if !headers.iter().any(|(k, _)| k.eq_ignore_ascii_case(name)) {
         headers.push((name.to_string(), value.to_string()));
+    }
+}
+
+/// Variable changes across a request's scripts, folded to each key's final
+/// state: set (in `changes`) or removed (in `removals`), never both.
+#[derive(Default)]
+struct EnvDelta {
+    changes: Vec<(String, String)>,
+    removals: Vec<String>,
+}
+
+impl EnvDelta {
+    /// Fold `outcome`'s changes in, and apply them to `env` so the next
+    /// script sees them.
+    fn absorb(
+        &mut self,
+        outcome: &crate::scripting::ScriptOutcome,
+        env: &mut HashMap<String, String>,
+    ) {
+        for (key, value) in &outcome.env_changes {
+            self.forget(key);
+            self.changes.push((key.clone(), value.clone()));
+        }
+        for key in &outcome.env_removals {
+            self.forget(key);
+            self.removals.push(key.clone());
+        }
+        outcome.apply_env(env);
+    }
+
+    fn forget(&mut self, key: &str) {
+        self.changes.retain(|(k, _)| k != key);
+        self.removals.retain(|k| k != key);
     }
 }
 
@@ -141,7 +181,8 @@ pub fn execute(req: ExecutionRequest, cancel: &CancelToken) -> Result<ExecutionR
     let mut headers = req.headers.clone();
     let mut body = req.body.clone();
     let mut console_output: Vec<String> = Vec::new();
-    let mut env_changes: Vec<(String, String)> = Vec::new();
+    let mut env = req.env_vars.clone();
+    let mut delta = EnvDelta::default();
 
     // 1. Pre-script: may modify url / headers / body
     if !req.pre_script.trim().is_empty() {
@@ -152,20 +193,20 @@ pub fn execute(req: ExecutionRequest, cancel: &CancelToken) -> Result<ExecutionR
             .with_body(body.as_text().unwrap_or_default());
         let mut ctx = crate::scripting::ScriptContext::new()
             .with_request(script_req)
-            .with_env(req.env_vars.clone());
+            .with_env(env.clone());
 
         let outcome = engine
             .run_pre_script(&req.pre_script, &mut ctx)
             .map_err(|e| format!("Pre-script error: {}", e))?;
 
         if !outcome.success
-            && let Some(err) = outcome.error
+            && let Some(err) = &outcome.error
         {
             return Err(format!("Pre-script error: {}", err.message));
         }
 
+        delta.absorb(&outcome, &mut env);
         console_output.extend(outcome.console_output);
-        env_changes.extend(outcome.env_changes);
 
         if let Some(new_url) = outcome.modified_request.url {
             url = new_url;
@@ -209,15 +250,15 @@ pub fn execute(req: ExecutionRequest, cancel: &CancelToken) -> Result<ExecutionR
                         .with_time(raw.time.as_millis() as u64)
                         .with_size(raw.size);
 
-                let mut ctx = crate::scripting::ScriptContext::new().with_env(req.env_vars.clone());
+                let mut ctx = crate::scripting::ScriptContext::new().with_env(env.clone());
                 ctx.set_response(script_resp);
 
                 if !req.post_script.trim().is_empty() {
                     match engine.run_post_script(&req.post_script, &mut ctx) {
                         Ok(outcome) => {
                             let note = failure_note("Post-script", &outcome);
+                            delta.absorb(&outcome, &mut env);
                             console_output.extend(outcome.console_output);
-                            env_changes.extend(outcome.env_changes);
                             if let Some(note) = note {
                                 console_output.push(note);
                             }
@@ -268,7 +309,8 @@ pub fn execute(req: ExecutionRequest, cancel: &CancelToken) -> Result<ExecutionR
         size: raw.size,
         test_results,
         console_output,
-        env_changes,
+        env_changes: delta.changes,
+        env_removals: delta.removals,
         extracted_vars,
         extraction_errors,
     })
@@ -393,6 +435,41 @@ mod tests {
         );
         assert_eq!(result.test_results.len(), 2);
         assert!(result.test_results.iter().all(|t| t.passed));
+    }
+
+    /// REGRESSION: the post script started from the request's env, so a
+    /// value the pre script set read back stale.
+    #[test]
+    fn post_script_sees_pre_script_env_changes() {
+        let server = TestServer::json("{}");
+        let req = ExecutionRequest {
+            pre_script: "env.set('nonce', 'n1');".to_string(),
+            post_script: "env.set('seen', env.get('nonce'));".to_string(),
+            ..request(server.url("/"))
+        };
+        let result = execute(req, &CancelToken::default()).expect("execute");
+        assert!(
+            result
+                .env_changes
+                .contains(&("seen".to_string(), "n1".to_string())),
+            "{:?}",
+            result.env_changes
+        );
+    }
+
+    /// REGRESSION: `env.remove` never reached the caller, and a remove
+    /// after a set still persisted the set.
+    #[test]
+    fn env_removals_reach_the_result_in_script_order() {
+        let server = TestServer::json("{}");
+        let req = ExecutionRequest {
+            post_script: "env.set('a', '1'); env.remove('a'); env.remove('b'); env.set('b', '2');"
+                .to_string(),
+            ..request(server.url("/"))
+        };
+        let result = execute(req, &CancelToken::default()).expect("execute");
+        assert_eq!(result.env_removals, vec!["a".to_string()]);
+        assert_eq!(result.env_changes, vec![("b".to_string(), "2".to_string())]);
     }
 
     /// A post-response script that blows up must not fail the request (the

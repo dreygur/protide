@@ -7,7 +7,7 @@ use std::ops::Range;
 
 use serde_json::Value;
 
-use super::lines::{KEY_SEP, brackets, key_len, row_key, row_line_text, value_text};
+use super::lines::{KEY_SEP, brackets, key_len, quoted_key, row_key, row_line_text, value_text};
 use super::{JsonRow, PrimVal, RowKind};
 use crate::components::selectable_text::floor_char_boundary;
 
@@ -88,7 +88,7 @@ fn segments<'a>(row: &'a JsonRow, value: Option<&Value>, shown_len: usize) -> Ve
         at += len;
     };
     if let Some(key) = row_key(row) {
-        push(key.len() + 2, escaped(key), Kind::Str(key));
+        push(quoted_key(key).len(), escaped(key), Kind::Str(key));
         push(KEY_SEP.len(), KEY_SEP.to_string(), Kind::Verbatim);
     }
     match &row.kind {

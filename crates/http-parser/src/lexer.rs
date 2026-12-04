@@ -2,7 +2,8 @@
 //!
 //! Tokenizes .http file content into a stream of tokens for the parser.
 
-use crate::body_escape;
+use crate::body_escape::{self, Spot};
+use crate::line_kind::{is_header_name, method_of, without_version};
 
 /// Schemes that make a line unambiguously a URL rather than a header.
 const URL_SCHEMES: [&str; 5] = ["http://", "https://", "ws://", "wss://", "grpc://"];
@@ -70,6 +71,11 @@ pub struct Lexer<'a> {
     /// *URL position*: a bare `Token::Method` was just emitted, so the next
     /// line is the URL. Only there may a `{{`-prefixed line be one.
     expect_url: bool,
+    /// A request line was read since the last `###`.
+    in_request: bool,
+    /// A blank line followed that request line. Headers never come after
+    /// one, so a header or URL shaped line here opens the body.
+    after_blank: bool,
 }
 
 impl<'a> Lexer<'a> {
@@ -85,6 +91,8 @@ impl<'a> Lexer<'a> {
             in_body: false,
             pending_token: None,
             expect_url: false,
+            in_request: false,
+            after_blank: false,
         }
     }
 
@@ -127,23 +135,24 @@ impl<'a> Lexer<'a> {
                 self.current_line -= 1; // Re-process this line
                 return self.next_token();
             }
-            return span(Token::ScriptLine(line.to_string()));
+            return span(Token::ScriptLine(body_escape::unescape(line, Spot::Script)));
         }
 
         let trimmed = line.trim();
 
-        // Empty line
         if trimmed.is_empty() {
-            return span(if self.in_body {
-                Token::Body(String::new())
-            } else {
-                Token::EmptyLine
-            });
+            if self.in_body {
+                return span(Token::Body(line.to_string()));
+            }
+            self.after_blank = self.in_request;
+            return span(Token::EmptyLine);
         }
 
         // Request separator
         if trimmed.starts_with("###") {
             self.in_body = false;
+            self.in_request = false;
+            self.after_blank = false;
             // Title (if any) becomes a comment; separator itself has no text.
             return span(Token::RequestSeparator);
         }
@@ -163,23 +172,28 @@ impl<'a> Lexer<'a> {
 
         // If we're in body mode, everything is body content
         if self.in_body {
-            return span(Token::Body(body_escape::unescape(line)));
+            return span(Token::Body(line.to_string()));
         }
 
-        // Check for HTTP method at start of line
-        let parts: Vec<&str> = trimmed.splitn(2, char::is_whitespace).collect();
-        if let Some(method) = parts.first() {
-            let method_upper = method.to_uppercase();
-            if is_http_method(&method_upper) {
-                // A URL on the method's own line becomes a pending token; a bare
-                // method instead puts the lexer in URL position for the next line.
-                let url = parts.get(1).map(|s| s.trim()).filter(|u| !u.is_empty());
-                self.expect_url = url.is_none();
-                if let Some(url) = url {
-                    self.pending_token = Some(span(Token::Url(url.to_string())));
-                }
-                return span(Token::Method(method_upper));
+        if let Some(method) = method_of(trimmed) {
+            // A URL on the method's own line becomes a pending token; a bare
+            // method instead puts the lexer in URL position for the next line.
+            let url = trimmed
+                .split_once(char::is_whitespace)
+                .map(|(_, rest)| without_version(rest.trim()))
+                .filter(|u| !u.is_empty());
+            self.expect_url = url.is_none();
+            self.in_request = true;
+            self.after_blank = false;
+            if let Some(url) = url {
+                self.pending_token = Some(span(Token::Url(url.to_string())));
             }
+            return span(Token::Method(method));
+        }
+
+        if self.after_blank {
+            self.in_body = true;
+            return span(Token::Body(line.to_string()));
         }
 
         // A line beginning with a URL scheme is a URL, never a header. Decided
@@ -191,26 +205,19 @@ impl<'a> Lexer<'a> {
         // must stay *after* the header rule, or `Authorization: Bearer {{token}}`
         // would lex as a URL.
         if URL_SCHEMES.iter().any(|scheme| trimmed.starts_with(scheme)) {
-            return span(Token::Url(trimmed.to_string()));
+            return span(Token::Url(without_version(trimmed).to_string()));
         }
 
-        // Check for header (Key: Value)
-        // Headers must not start with { or [ (which would be JSON body)
-        if !trimmed.starts_with(['{', '['])
-            && let Some(colon_pos) = trimmed.find(':')
+        // `{` and `"` are not token characters, so a JSON line never passes.
+        // In URL position `{{host}}:8080/x` is the URL, not a header.
+        if let Some((key, value)) = trimmed.split_once(':')
+            && is_header_name(key.trim())
+            && !(expect_url && key.starts_with("{{"))
         {
-            let key = trimmed[..colon_pos].trim();
-            let value = trimmed[colon_pos + 1..].trim();
-
-            // Headers can't have spaces in the key and must be alphanumeric with dashes
-            if !key.contains(' ')
-                && !key.is_empty()
-                && key
-                    .chars()
-                    .all(|c| c.is_alphanumeric() || c == '-' || c == '_')
-            {
-                return span(Token::Header(key.to_string(), value.to_string()));
-            }
+            return span(Token::Header(
+                key.trim().to_string(),
+                value.trim().to_string(),
+            ));
         }
 
         // A line carrying `{{var}}` is a URL only in URL position, the one place
@@ -218,12 +225,11 @@ impl<'a> Lexer<'a> {
         // is never in URL position, so `{{payload}}`, JSON and `note={{note}}`
         // form bodies all stay bodies.
         if expect_url && trimmed.contains("{{") {
-            return span(Token::Url(trimmed.to_string()));
+            return span(Token::Url(without_version(trimmed).to_string()));
         }
 
-        // Otherwise it's body content
         self.in_body = true;
-        span(Token::Body(body_escape::unescape(line)))
+        span(Token::Body(line.to_string()))
     }
 
     fn parse_annotation(&mut self, comment: &str) -> Token {
@@ -265,24 +271,6 @@ impl<'a> Lexer<'a> {
 
         Token::Annotation(key, value)
     }
-}
-
-fn is_http_method(s: &str) -> bool {
-    matches!(
-        s,
-        "GET"
-            | "POST"
-            | "PUT"
-            | "PATCH"
-            | "DELETE"
-            | "HEAD"
-            | "OPTIONS"
-            | "CONNECT"
-            | "TRACE"
-            | "WEBSOCKET"
-            | "WS"
-            | "GRPC"
-    )
 }
 
 impl<'a> Iterator for Lexer<'a> {

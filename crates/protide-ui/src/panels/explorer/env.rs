@@ -34,14 +34,17 @@ impl ExplorerPanel {
 
     pub(super) fn add_variable(&mut self, cx: &mut Context<Self>) {
         if let Some(env) = self.env_state.active_mut() {
-            let key = format!("var_{}", env.variables.len() + 1);
+            let key = (env.variables.len() + 1..)
+                .map(|n| format!("var_{n}"))
+                .find(|key| !env.variables.contains_key(key))
+                .unwrap_or_default();
             env.set(key, "");
             self.persist_envs();
             cx.notify();
         }
     }
 
-    pub(super) fn remove_variable(&mut self, key: &str, cx: &mut Context<Self>) {
+    pub(crate) fn remove_variable(&mut self, key: &str, cx: &mut Context<Self>) {
         if let Some(env) = self.env_state.active_mut() {
             env.remove(key);
             self.persist_envs();
@@ -142,7 +145,7 @@ impl ExplorerPanel {
                 if let Some((old_key, value)) = entry {
                     // Refuse to rename a variable's key onto an existing *different*
                     // key - that would silently destroy the other variable via the
-                    // shift_remove + insert below.
+                    // key replace below.
                     let collides = text != old_key
                         && self
                             .env_state
@@ -162,10 +165,10 @@ impl ExplorerPanel {
                         return;
                     }
                     if let Some(env) = self.env_state.active_mut() {
+                        // Same index, so the row under the cursor stays this
+                        // variable; an empty key keeps the value until retyped.
                         env.variables.shift_remove(&old_key);
-                        if !text.is_empty() {
-                            env.variables.insert(text, value);
-                        }
+                        env.variables.shift_insert(i, text, value);
                         self.persist_envs();
                     }
                 }
@@ -287,9 +290,74 @@ impl ExplorerPanel {
 
 #[cfg(test)]
 mod tests {
-    use super::ExplorerPanel;
+    use super::{EnvEditTarget, ExplorerPanel};
     use crate::main_window::SidebarView;
     use gpui::{AppContext as _, TestAppContext, WeakEntity};
+    use protide_core::models::Environment;
+
+    /// A panel whose active environment holds exactly `vars`, in order.
+    fn with_vars(cx: &mut TestAppContext, vars: &[(&str, &str)]) -> gpui::Entity<ExplorerPanel> {
+        let panel = cx.new(|cx| ExplorerPanel::new(cx, WeakEntity::new_invalid()));
+        panel.update(cx, |p, _| {
+            let mut env = Environment::new("Test");
+            for (key, value) in vars {
+                env.set(*key, *value);
+            }
+            p.env_state.add_environment(env);
+            let last = p.env_state.environments.len() - 1;
+            p.env_state.set_active(Some(last));
+        });
+        panel
+    }
+
+    fn vars(p: &ExplorerPanel) -> Vec<(String, String)> {
+        let env = p.env_state.active().expect("an active environment");
+        env.variables
+            .iter()
+            .map(|(k, v)| (k.clone(), v.clone()))
+            .collect()
+    }
+
+    // FIXED: a key edit removed the variable and appended it renamed, so the
+    // next keystroke edited the variable that slid into its row, and an
+    // emptied key deleted the variable and its value.
+    #[gpui::test]
+    fn editing_a_key_keeps_the_variable_in_its_row(cx: &mut TestAppContext) {
+        let panel = with_vars(cx, &[("a", "1"), ("b", "2")]);
+        panel.update(cx, |p, cx| {
+            p.active_edit = Some(EnvEditTarget::VarKey(0));
+            p.edit_selection = 1..1;
+            p.insert_text(EnvEditTarget::VarKey(0), "x", cx);
+            p.insert_text(EnvEditTarget::VarKey(0), "y", cx);
+            assert_eq!(
+                vars(p),
+                [("axy".into(), "1".into()), ("b".into(), "2".into())]
+            );
+            p.edit_selection = 0..3;
+            p.insert_text(EnvEditTarget::VarKey(0), "", cx);
+            assert_eq!(
+                vars(p),
+                [(String::new(), "1".into()), ("b".into(), "2".into())]
+            );
+        });
+    }
+
+    // FIXED: a new variable was named `var_{len+1}`, which could be a key in
+    // use, and `set` then blanked that variable's value.
+    #[gpui::test]
+    fn adding_a_variable_never_reuses_a_key(cx: &mut TestAppContext) {
+        let panel = with_vars(cx, &[("var_2", "keep")]);
+        panel.update(cx, |p, cx| {
+            p.add_variable(cx);
+            assert_eq!(
+                vars(p),
+                [
+                    ("var_2".into(), "keep".into()),
+                    ("var_3".into(), String::new())
+                ]
+            );
+        });
+    }
 
     /// REGRESSION: a New Environment form left open survived closing the
     /// editor, so the edit icon reopened on "Create New Environment"

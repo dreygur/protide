@@ -67,10 +67,16 @@ impl ResponsePanel {
                         let has_border = i > 0;
                         let mut flags = Vec::new();
                         if cookie.secure {
-                            flags.push("Secure");
+                            flags.push("Secure".to_string());
                         }
                         if cookie.http_only {
-                            flags.push("HttpOnly");
+                            flags.push("HttpOnly".to_string());
+                        }
+                        if let Some(same_site) = &cookie.same_site {
+                            flags.push(format!("SameSite={same_site}"));
+                        }
+                        if let Some(max_age) = &cookie.max_age {
+                            flags.push(format!("Max-Age={max_age}"));
                         }
                         let flags_str = flags.join(", ");
                         let col1 = self.cookie_col1_w;

@@ -27,6 +27,7 @@ pub(super) const PG_SCHEMA_ERROR: u8 = 10;
 pub(super) const PG_LEAF: u8 = 11;
 pub(super) const PG_GROUP: u8 = 12;
 pub(super) const GRPC_PROTO: u8 = 13;
+pub(super) const DATA_ERROR: u8 = 14;
 
 /// What the panel's texts select through, and the scrolls a drag past
 /// their edge moves.

@@ -8,7 +8,7 @@ impl ExplorerPanel {
                 (
                     entry.method.clone(),
                     entry.url.clone(),
-                    entry.headers.clone(),
+                    entry.replay_headers(),
                     entry.body.clone(),
                 )
             })

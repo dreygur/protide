@@ -214,6 +214,21 @@ mod tests {
         assert_eq!(back.active_index, Some(0));
     }
 
+    /// FIXED: new workspaces were seeded with made up keys
+    /// (`dev-api-key-123`) that looked like real credentials.
+    #[test]
+    fn default_environments_seed_no_secret_values() {
+        let state = EnvironmentState::new();
+        for env in &state.environments {
+            assert_eq!(
+                env.get("api_key").map(String::as_str),
+                Some(""),
+                "{}",
+                env.name
+            );
+        }
+    }
+
     #[test]
     fn a_corrupt_file_loads_the_defaults_without_panicking() {
         let tmp = crate::test_support::TempDir::new("env_corrupt");
@@ -250,11 +265,11 @@ impl EnvironmentState {
         // Create default environments
         let mut dev = Environment::new("Development");
         dev.set("base_url", "http://localhost:3000");
-        dev.set("api_key", "dev-api-key-123");
+        dev.set("api_key", "");
 
         let mut prod = Environment::new("Production");
         prod.set("base_url", "https://api.example.com");
-        prod.set("api_key", "prod-api-key-456");
+        prod.set("api_key", "");
 
         Self {
             environments: vec![dev, prod],

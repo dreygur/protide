@@ -25,7 +25,8 @@ impl ConsolePanel {
     /// The console's tools for the dock's tab strip: the level legend, the
     /// TEAM and SYS filters and Clear.
     pub fn render_strip_tools(&self, cx: &mut gpui::Context<Self>) -> AnyElement {
-        let c = theme::current(cx).colors;
+        let theme = theme::current(cx);
+        let c = theme.colors.clone();
         let level = |label: &'static str, color: Hsla| {
             div()
                 .flex()
@@ -41,9 +42,11 @@ impl ConsolePanel {
             .flex()
             .items_center()
             .gap(px(6.0))
-            .child(level("INFO", c.success))
-            .child(level("DEBUG", c.info))
-            .child(level("ERROR", c.error))
+            .children(
+                rows::LEGEND
+                    .iter()
+                    .map(|(l, label)| level(label, rows::level_color(*l, &theme))),
+            )
             .child(
                 div()
                     .w(px(1.0))

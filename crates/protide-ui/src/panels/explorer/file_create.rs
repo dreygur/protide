@@ -1,7 +1,59 @@
 use super::*;
 use gpui::Context;
+use std::io::{ErrorKind, Write};
+use std::path::Path;
+
+const HTTP_EXT: &str = "http";
+const NEW_REQUEST_BODY: &str =
+    "### New Request\n# @name new-request\n\nGET https://api.example.com\n";
+
+/// Write a new request where the save dialog pointed. The dialog confirmed
+/// overwriting only the name it showed: once `.http` is appended, the file
+/// is a different one, so an existing file there is refused, not replaced.
+fn write_new_request(picked: &Path) -> Result<PathBuf, String> {
+    let fail = |path: &Path, e: std::io::Error| format!("Failed to create {}: {e}", path.display());
+    if picked.extension().is_some_and(|e| e == HTTP_EXT) {
+        fs::write(picked, NEW_REQUEST_BODY).map_err(|e| fail(picked, e))?;
+        return Ok(picked.to_path_buf());
+    }
+    let path = picked.with_extension(HTTP_EXT);
+    let mut file = fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(&path)
+        .map_err(|e| match e.kind() {
+            ErrorKind::AlreadyExists => format!("{} already exists.", path.display()),
+            _ => fail(&path, e),
+        })?;
+    file.write_all(NEW_REQUEST_BODY.as_bytes())
+        .map_err(|e| fail(&path, e))?;
+    Ok(path)
+}
 
 impl ExplorerPanel {
+    /// Shared tail of both New Request dialogs.
+    fn finish_new_request(&mut self, picked: PathBuf, cx: &mut Context<Self>) {
+        last_paths::save_last_dir("new_request", &picked);
+        last_paths::save_last_dir("save_request", &picked);
+        match write_new_request(&picked) {
+            Ok(path) => {
+                info!("Created: {}", path.display());
+                if let Some(workspace) = &self.workspace_path
+                    && path.starts_with(workspace)
+                {
+                    self.collection_items = self.scan_directory(workspace);
+                }
+                self.open_request(path, None, cx);
+            }
+            Err(message) => {
+                error!("{message}");
+                if let Some(win) = self.main_window.upgrade() {
+                    win.update(cx, |win, cx| win.show_modal("Create Failed", message, cx));
+                }
+            }
+        }
+    }
+
     pub fn create_new_request(&mut self, cx: &mut Context<Self>) {
         let default_dir = self.workspace_path.clone().or_else(dirs::home_dir);
         let start_dir = last_paths::last_dir("new_request")
@@ -14,35 +66,13 @@ impl ExplorerPanel {
                 let d = d
                     .set_title("Create New Request")
                     .set_file_name("new-request.http")
-                    .add_filter("HTTP Request", &["http"]);
+                    .add_filter("HTTP Request", &[HTTP_EXT]);
                 match start_dir {
                     Some(dir) => d.set_directory(dir),
                     None => d,
                 }
             },
-            |this, path, cx| {
-                last_paths::save_last_dir("new_request", &path);
-                last_paths::save_last_dir("save_request", &path);
-                let path = if path.extension().is_none() || path.extension().unwrap() != "http" {
-                    path.with_extension("http")
-                } else {
-                    path
-                };
-                let content =
-                    "### New Request\n# @name new-request\n\nGET https://api.example.com\n";
-                match fs::write(&path, content) {
-                    Ok(_) => {
-                        info!("Created: {}", path.display());
-                        if let Some(workspace) = &this.workspace_path
-                            && path.starts_with(workspace)
-                        {
-                            this.collection_items = this.scan_directory(workspace);
-                        }
-                        this.open_request(path, None, cx);
-                    }
-                    Err(e) => error!("Failed to create request {}: {}", path.display(), e),
-                }
-            },
+            |this, path, cx| this.finish_new_request(path, cx),
         );
     }
 
@@ -97,31 +127,33 @@ impl ExplorerPanel {
                 d.set_title("Create New Request")
                     .set_file_name("new-request.http")
                     .set_directory(&folder_path)
-                    .add_filter("HTTP Request", &["http"])
+                    .add_filter("HTTP Request", &[HTTP_EXT])
             },
-            |this, path, cx| {
-                last_paths::save_last_dir("new_request", &path);
-                last_paths::save_last_dir("save_request", &path);
-                let path = if path.extension().is_none_or(|e| e != "http") {
-                    path.with_extension("http")
-                } else {
-                    path
-                };
-                let content =
-                    "### New Request\n# @name new-request\n\nGET https://api.example.com\n";
-                match fs::write(&path, content) {
-                    Ok(_) => {
-                        info!("Created: {}", path.display());
-                        if let Some(workspace) = &this.workspace_path
-                            && path.starts_with(workspace)
-                        {
-                            this.collection_items = this.scan_directory(workspace);
-                        }
-                        this.open_request(path, None, cx);
-                    }
-                    Err(e) => error!("Failed to create request: {}", e),
-                }
-            },
+            |this, path, cx| this.finish_new_request(path, cx),
+        );
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::test_support::TempDir;
+
+    // FIXED: typing `x` in the dialog wrote `x.http` over an existing file
+    // the dialog never asked about.
+    #[test]
+    fn an_appended_extension_never_overwrites_a_file() {
+        let tmp = TempDir::new("new-request");
+        let mine = tmp.write("x.http", "GET https://mine.test\n");
+
+        assert!(write_new_request(&tmp.path().join("x")).is_err());
+        assert_eq!(
+            fs::read_to_string(&mine).unwrap(),
+            "GET https://mine.test\n"
+        );
+        assert_eq!(
+            write_new_request(&tmp.path().join("y")),
+            Ok(tmp.path().join("y.http"))
         );
     }
 }

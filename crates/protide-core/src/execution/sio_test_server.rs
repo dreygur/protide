@@ -93,7 +93,20 @@ impl Callback for HeaderRecorder {
     }
 }
 
-async fn serve(listener: tokio::net::TcpListener, rec: Arc<Mutex<SioRecording>>) {
+/// Frames the server sends besides its replies.
+#[derive(Default)]
+struct Script {
+    /// Sent right after the EIO open, before any CONNECT ack.
+    before_ack: Vec<Message>,
+    /// Sent right after the first CONNECT ack.
+    after_ack: Vec<Message>,
+}
+
+async fn serve(
+    listener: tokio::net::TcpListener,
+    mut script: Script,
+    rec: Arc<Mutex<SioRecording>>,
+) {
     let Ok(Ok((stream, _))) = tokio::time::timeout(SOCKET_TIMEOUT, listener.accept()).await else {
         return;
     };
@@ -106,8 +119,11 @@ async fn serve(listener: tokio::net::TcpListener, rec: Arc<Mutex<SioRecording>>)
     else {
         return;
     };
-    if ws.send(Message::Text(EIO_OPEN.into())).await.is_err() {
-        return;
+    let opening = std::iter::once(Message::Text(EIO_OPEN.into())).chain(script.before_ack);
+    for frame in opening {
+        if ws.send(frame).await.is_err() {
+            return;
+        }
     }
 
     while let Ok(Some(Ok(msg))) = tokio::time::timeout(SOCKET_TIMEOUT, ws.next()).await {
@@ -117,16 +133,40 @@ async fn serve(listener: tokio::net::TcpListener, rec: Arc<Mutex<SioRecording>>)
         let Some(('4', sio)) = parse_eio_type(&text) else {
             continue;
         };
-        if let Some(reply) = reply_to(sio, &rec)
-            && ws.send(Message::Text(reply.into())).await.is_err()
-        {
-            return;
+        let Some(reply) = reply_to(sio, &rec) else {
+            continue;
+        };
+        let extra = std::mem::take(&mut script.after_ack);
+        for frame in std::iter::once(Message::Text(reply.into())).chain(extra) {
+            if ws.send(frame).await.is_err() {
+                return;
+            }
         }
     }
 }
 
 impl SioTestServer {
     pub(crate) fn spawn() -> Self {
+        Self::start(Script::default())
+    }
+
+    /// A server that sends an EIO PING before acking the CONNECT.
+    pub(crate) fn spawn_pinging() -> Self {
+        Self::start(Script {
+            before_ack: vec![Message::Text("2".into())],
+            ..Script::default()
+        })
+    }
+
+    /// A server that sends `frames` right after the first CONNECT ack.
+    pub(crate) fn spawn_sending(frames: Vec<Message>) -> Self {
+        Self::start(Script {
+            after_ack: frames,
+            ..Script::default()
+        })
+    }
+
+    fn start(script: Script) -> Self {
         let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("bind");
         listener.set_nonblocking(true).expect("set_nonblocking");
         let base = format!("http://{}", listener.local_addr().expect("addr"));
@@ -140,7 +180,7 @@ impl SioTestServer {
                 .expect("runtime");
             rt.block_on(async move {
                 let listener = tokio::net::TcpListener::from_std(listener).expect("listener");
-                serve(listener, rec).await;
+                serve(listener, script, rec).await;
             });
         });
 

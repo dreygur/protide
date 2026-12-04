@@ -1,4 +1,5 @@
 mod components;
+mod json_store;
 pub mod last_paths;
 mod main_window;
 pub mod panels;

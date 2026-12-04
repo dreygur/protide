@@ -23,18 +23,22 @@ impl DocsPanel {
         item: &crate::panels::explorer::CollectionItem,
         depth: usize,
         idx: usize,
-        selected: &Option<PathBuf>,
+        selected: Option<(&PathBuf, usize)>,
         cx: &Context<Self>,
     ) -> impl IntoElement {
         let theme = theme::current(cx);
         let c = &theme.colors;
         let is_folder = item.is_folder;
         let indent = px((depth * 12 + 8) as f32);
-        let is_selected = !is_folder && selected.as_ref() == Some(&item.path);
+        let index = item.request_index.unwrap_or(0);
+        // A file listing its requests is highlighted through the request row.
+        let is_selected = !is_folder
+            && (item.children.is_empty() || item.request_index.is_some())
+            && selected == Some((&item.path, index));
         let name = item.name.trim_end_matches(".http").to_string();
         let method = item.method.clone();
         let path = item.path.clone();
-        let path_for_try = item.path.clone();
+        let row_index = item.request_index;
 
         div()
             .id(("docs-row", idx))
@@ -56,10 +60,10 @@ impl DocsPanel {
                         if !plain_click(this, event) {
                             return;
                         }
-                        this.selected_path = Some(path.clone());
+                        this.select(path.clone(), index);
                         if let Some(exp) = &this.explorer {
                             exp.update(cx, |panel, cx| {
-                                panel.open_request(path_for_try.clone(), None, cx);
+                                panel.open_request(path.clone(), row_index, cx);
                             });
                         }
                         cx.notify();
@@ -124,7 +128,8 @@ impl Render for DocsPanel {
         } else {
             Vec::new()
         };
-        let selected = self.selected_path.clone();
+        self.refresh_detail();
+        let selected = self.detail.as_ref().map(|d| (&d.path, d.index));
 
         div()
             .size_full()
@@ -164,7 +169,7 @@ impl Render for DocsPanel {
                             .track_scroll(&self.list_scroll)
                             .child(div().w_full().flex().flex_col().pt(px(4.0)).children(
                                 flat_items.iter().enumerate().map(|(idx, (item, depth))| {
-                                    self.render_list_row(item, *depth, idx, &selected, cx)
+                                    self.render_list_row(item, *depth, idx, selected, cx)
                                 }),
                             )),
                     )
@@ -181,10 +186,10 @@ impl Render for DocsPanel {
                                     .w_full()
                                     .flex()
                                     .flex_col()
-                                    .when_some(selected.clone(), |el, path| {
-                                        el.child(self.render_detail_inner(&path, cx))
+                                    .when_some(self.detail.as_ref(), |el, detail| {
+                                        el.child(self.render_detail_inner(detail, cx))
                                     })
-                                    .when(selected.is_none(), |el| {
+                                    .when(self.detail.is_none(), |el| {
                                         el.size_full().flex().items_center().justify_center().child(
                                             div()
                                                 .text_size(px(text::BODY))
@@ -243,13 +248,46 @@ mod tests {
         );
         docs.read_with(cx, |docs, _| {
             assert_eq!(selection_text(docs).as_deref(), Some("users"));
-            assert_eq!(docs.selected_path, None, "a drag selects, not opens");
+            assert!(docs.detail.is_none(), "a drag selects, not opens");
         });
 
         cx.simulate_click(name.center(), Modifiers::none());
         cx.run_until_parked();
         docs.read_with(cx, |docs, _| {
-            assert_eq!(docs.selected_path.as_ref(), Some(&path));
+            assert_eq!(docs.detail.as_ref().map(|d| &d.path), Some(&path));
+        });
+    }
+
+    // FIXED: a file of several requests showed only its first; each request
+    // now has a row of its own that shows that request.
+    #[gpui::test]
+    async fn every_request_of_a_file_has_its_own_row(cx: &mut TestAppContext) {
+        init_theme(cx);
+        let tmp = TempDir::new("docs-multi");
+        let path = tmp.write(
+            "users.http",
+            "### list\nGET https://x.test/users\n\n### create\nPOST https://x.test/users\n",
+        );
+        let (docs, cx) = cx.add_window_view(|_, cx| {
+            let explorer = cx.new(|cx| {
+                let mut explorer = ExplorerPanel::new(cx, WeakEntity::new_invalid());
+                explorer.init_workspace(tmp.path().to_path_buf(), None, cx);
+                explorer
+            });
+            let mut docs = DocsPanel::new(cx);
+            docs.set_explorer(explorer);
+            docs
+        });
+        cx.run_until_parked();
+
+        let row = painted(cx, format!("selectable-{}", surface_of(LIST_NAME, 2)));
+        cx.simulate_click(row.center(), Modifiers::none());
+        cx.run_until_parked();
+        docs.read_with(cx, |docs, _| {
+            let detail = docs.detail.as_ref().expect("a selection");
+            assert_eq!((&detail.path, detail.index), (&path, 1));
+            let request = detail.request.as_ref().expect("the request");
+            assert_eq!(request.method.as_str(), "POST");
         });
     }
 }

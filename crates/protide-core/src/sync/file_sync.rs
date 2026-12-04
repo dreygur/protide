@@ -8,7 +8,8 @@ use std::path::{Path, PathBuf};
 use std::sync::mpsc::{self, Receiver};
 use uuid::Uuid;
 
-use super::seal::{open_entry, seal_entry};
+use super::folder_io::{read_regular, write_new};
+use super::seal::{MAX_SEALED_LEN, open_entry, seal_entry};
 use super::types::{CrdtEntry, GroupSecret, NodeId};
 
 /// Context of every entry sealed for a sync folder. It differs from every
@@ -140,10 +141,21 @@ impl FileSync {
         };
         let aad = folder_aad(&entry.id);
         let data = seal_entry(secret, &aad, entry).ok_or("Failed to seal entry")?;
+        if data.len() > MAX_SEALED_LEN {
+            return Err(format!(
+                "Entry of {} bytes is over the {MAX_SEALED_LEN} byte sync limit",
+                data.len()
+            ));
+        }
         let path = self.entry_path(&entry.id);
         // Atomic write: write to temp file, then rename
         let tmp_path = self.entry_path_tmp(&entry.id);
-        fs::write(&tmp_path, &data).map_err(|e| format!("Failed to write entry: {}", e))?;
+        if let Err(e) = write_new(&tmp_path, &data) {
+            if let Err(rm) = fs::remove_file(&tmp_path) {
+                debug!("[FileSync] Left a temp file behind: {}", rm);
+            }
+            return Err(format!("Failed to write entry: {}", e));
+        }
         fs::rename(&tmp_path, &path).map_err(|e| format!("Failed to finalize entry: {}", e))?;
         Ok(())
     }
@@ -200,8 +212,10 @@ impl FileSync {
         self.root.join("entries").join(format!("{}.crdt", id))
     }
 
+    /// A temp file name nobody can predict, so none can be planted for it.
     fn entry_path_tmp(&self, id: &Uuid) -> PathBuf {
-        self.root.join("entries").join(format!("{}.crdt.tmp", id))
+        let nonce = Uuid::new_v4().simple();
+        self.root.join("entries").join(format!("{id}.{nonce}.tmp"))
     }
 
     /// The entry in the file at `path`, opened under the key of `secret`
@@ -210,7 +224,7 @@ impl FileSync {
     /// altered, renamed, or written in the clear by an older version.
     fn open_file(path: &Path, secret: Option<&GroupSecret>) -> Option<CrdtEntry> {
         let id = Self::path_to_uuid(path)?;
-        let data = fs::read(path).ok()?;
+        let data = read_regular(path)?;
         let entry = secret
             .and_then(|s| open_entry(s, &folder_aad(&id), &data))
             .filter(|entry| entry.id == id);
@@ -467,6 +481,94 @@ mod tests {
         let mut loner = engine(&tmp, None);
         loner.apply_local_change(DataType::Request, FIELD_VALUE.into());
         assert!(entry_files(&sync).is_empty());
+    }
+
+    /// REGRESSION: the temp file had a fixed name and was opened following
+    /// symlinks, so a planted `<id>.crdt.tmp` link made a write clobber
+    /// any file the link pointed at.
+    #[cfg(unix)]
+    #[test]
+    fn a_planted_temp_link_never_redirects_a_write() {
+        let tmp = folder();
+        let victim = tmp.write("victim", b"keep me");
+        let sync = node(&tmp);
+        let entry = request_entry();
+        std::os::unix::fs::symlink(
+            &victim,
+            sync.entry_path(&entry.id).with_extension("crdt.tmp"),
+        )
+        .unwrap();
+
+        sync.write_entry(Some(&GROUP), &entry).unwrap();
+        assert_eq!(fs::read(&victim).unwrap(), b"keep me");
+        assert_eq!(sync.read_all_entries(Some(&GROUP)).len(), 1);
+    }
+
+    /// REGRESSION: any `<uuid>.crdt` path was read whole, links and devices
+    /// included, so a planted link to a FIFO or /dev/zero hung startup.
+    #[cfg(unix)]
+    #[test]
+    fn only_regular_files_under_the_size_cap_are_read() {
+        let tmp = folder();
+        let elsewhere = folder();
+        let sync = node(&tmp);
+        let outside = node(&elsewhere);
+        let entry = request_entry();
+        outside.write_entry(Some(&GROUP), &entry).unwrap();
+        std::os::unix::fs::symlink(outside.entry_path(&entry.id), sync.entry_path(&entry.id))
+            .unwrap();
+        let huge = request_entry();
+        fs::write(sync.entry_path(&huge.id), vec![0u8; MAX_SEALED_LEN + 1]).unwrap();
+
+        assert!(sync.read_all_entries(Some(&GROUP)).is_empty());
+    }
+
+    /// A FIFO swapped in under an entry name, even after any check on its
+    /// path, must never block the read: the open itself refuses to wait.
+    #[cfg(unix)]
+    #[test]
+    fn a_fifo_in_the_folder_never_blocks_a_read() {
+        let tmp = folder();
+        let path = node(&tmp).entry_path(&Uuid::new_v4());
+        let c_path = std::ffi::CString::new(path.as_os_str().as_encoded_bytes()).unwrap();
+        // SAFETY: c_path is a valid NUL terminated path for the call.
+        assert_eq!(unsafe { libc::mkfifo(c_path.as_ptr(), 0o600) }, 0);
+
+        let (tx, rx) = mpsc::channel();
+        std::thread::spawn(move || tx.send(read_regular(&path)).ok());
+        let read = rx.recv_timeout(std::time::Duration::from_secs(5));
+        assert!(
+            matches!(read, Ok(None)),
+            "the read blocked or accepted a FIFO"
+        );
+    }
+
+    /// REGRESSION: entries loaded from the folder at startup were merged
+    /// without an event, so a file a peer changed while this node was
+    /// closed never reached disk. Our own entries are already on disk.
+    #[test]
+    fn startup_reports_files_other_members_left_in_the_folder() {
+        let tmp = folder();
+        let mut alice = engine(&tmp, Some(GROUP));
+        let ws = tmp.path().join("ws");
+        alice.broadcast_workspace_file(&ws, &ws.join("a.http"), "GET /".into(), false);
+        let received = |engine: &SyncEngine| {
+            let events = engine.drain_events();
+            events
+                .iter()
+                .any(|e| matches!(e, SyncEvent::FileReceived { relative_path, .. } if relative_path == "a.http"))
+        };
+
+        assert!(received(&engine(&tmp, Some(GROUP))));
+        // Alice restarting finds only what she wrote herself.
+        let mut restarted = SyncEngine::new(SyncConfig {
+            node_id: Some(alice.node_id().clone()),
+            sync_folder: Some(tmp.path().to_path_buf()),
+            group_secret: Some(GROUP),
+            ..Default::default()
+        });
+        restarted.init().unwrap();
+        assert!(!received(&restarted));
     }
 
     #[test]

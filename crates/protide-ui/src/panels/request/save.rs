@@ -1,5 +1,7 @@
-use super::super::request_utils::{base64_encode, split_grpc_url, url_encode};
-use super::init::EMPTY_JSON;
+use super::super::request_utils::split_grpc_url;
+use super::console_log::error_entry;
+use super::execution_auth::AuthPart;
+use super::init::{DEFAULT_WS_MESSAGE, EMPTY_JSON};
 use super::*;
 use gpui::Context;
 use http_parser::Protocol;
@@ -15,8 +17,35 @@ fn mode_protocol(mode: RequestMode) -> Protocol {
     }
 }
 
+/// Protocol and verb a failed save is logged under.
+const SAVE_PROTOCOL: &str = "File";
+const SAVE_METHOD: &str = "SAVE";
+/// How long the Save button reads "Saved!".
+const SAVED_FEEDBACK: std::time::Duration = std::time::Duration::from_millis(1500);
+
 fn non_empty(text: String) -> Option<String> {
     (!text.trim().is_empty()).then_some(text)
+}
+
+/// The text a load puts in `mode`'s editor when the file has no body, which
+/// a save leaves out again.
+fn default_body(mode: RequestMode) -> Option<&'static str> {
+    match mode {
+        RequestMode::Grpc | RequestMode::Trpc | RequestMode::SocketIo => Some(EMPTY_JSON),
+        RequestMode::WebSocket => Some(DEFAULT_WS_MESSAGE),
+        RequestMode::Http | RequestMode::GraphQL => None,
+    }
+}
+
+/// The request block of `path` rewritten to `request`.
+fn rewritten(
+    path: &std::path::Path,
+    index: usize,
+    request: &http_parser::Request,
+) -> Result<String, String> {
+    let old = std::fs::read_to_string(path).map_err(|e| e.to_string())?;
+    http_parser::replace_request(&old, index, request)
+        .ok_or_else(|| format!("request {} is no longer in the file", index + 1))
 }
 
 impl<E: WebSocketExecutor> RequestPanel<E> {
@@ -26,26 +55,29 @@ impl<E: WebSocketExecutor> RequestPanel<E> {
         // A reopened file must not ask about scripts the user wrote here.
         self.trust_edited_scripts(cx);
         let request = self.build_request(cx);
+        if self.request_mode == RequestMode::Http && self.has_form_files() {
+            let warning = "File attachments are not saved; attach them again after reopening";
+            self.log_console(ConsoleEntry::warning(warning), cx);
+        }
 
         // Save in place if a file is already loaded: only the loaded request's
         // block is rewritten, every other request in the file is kept as is.
         if let Some(ref path) = self.current_file.clone() {
             let index = self.current_request_index;
-            let content = std::fs::read_to_string(path)
-                .ok()
-                .and_then(|old| http_parser::replace_request(&old, index, &request));
-            let Some(content) = content else {
-                log::error!(
-                    "Not saved: request {} of {} could not be found",
-                    index + 1,
-                    path.display()
-                );
-                return false;
+            let written = rewritten(path, index, &request).and_then(|content| {
+                std::fs::write(path, &content)
+                    .map(|_| content)
+                    .map_err(|e| e.to_string())
+            });
+            let content = match written {
+                Ok(content) => content,
+                Err(e) => {
+                    log::error!("Not saved: {}: {e}", path.display());
+                    let target = path.display().to_string();
+                    self.log_console(error_entry(SAVE_PROTOCOL, SAVE_METHOD, &target, e), cx);
+                    return false;
+                }
             };
-            if let Err(e) = std::fs::write(path, &content) {
-                log::error!("Failed to save request {}: {}", path.display(), e);
-                return false;
-            }
             if self.external_change_pending {
                 log::warn!("Overwrote external changes to {}", path.display());
             }
@@ -54,9 +86,7 @@ impl<E: WebSocketExecutor> RequestPanel<E> {
             self.save_feedback = true;
             cx.notify();
             cx.spawn(async move |this, cx| {
-                cx.background_executor()
-                    .timer(std::time::Duration::from_millis(1500))
-                    .await;
+                cx.background_executor().timer(SAVED_FEEDBACK).await;
                 this.update(cx, |this, cx| {
                     this.save_feedback = false;
                     cx.notify();
@@ -148,7 +178,7 @@ impl<E: WebSocketExecutor> RequestPanel<E> {
                     None => self.url.clone(),
                 }
             }
-            _ => self.url.clone(),
+            _ => self.with_saved_auth_query(self.url.clone()),
         };
 
         // Only write @protocol when the method alone would not imply it, or
@@ -182,14 +212,12 @@ impl<E: WebSocketExecutor> RequestPanel<E> {
             req.headers.push(http_parser::KeyValue::new(key, value));
         }
 
-        // A load fills the gRPC, tRPC and Socket.IO editors with "{}" when the
-        // file has no body; that untouched default is not written back as one.
+        // A load fills the protocol editors with their default when the file
+        // has no body; that untouched default is not written back as one.
         let body = non_empty(self.generate_body_content(cx));
-        let default_only = matches!(
-            self.request_mode,
-            RequestMode::Grpc | RequestMode::Trpc | RequestMode::SocketIo
-        ) && req.body.is_none()
-            && body.as_deref() == Some(EMPTY_JSON);
+        let default_only = req.body.is_none()
+            && body.is_some()
+            && body.as_deref() == default_body(self.request_mode);
         req.body = body.filter(|_| !default_only);
         req.scripts = http_parser::Scripts {
             pre_script: non_empty(self.pre_script_editor.read(cx).value().to_string()),
@@ -201,86 +229,29 @@ impl<E: WebSocketExecutor> RequestPanel<E> {
 
     /// The auth tab as the header it is saved as, if it saves to one.
     fn auth_header(&self) -> Option<(String, String)> {
-        match self.auth_type {
-            AuthType::None => None,
-            AuthType::Bearer => (!self.bearer_token.is_empty()).then(|| {
-                (
-                    "Authorization".to_string(),
-                    format!("Bearer {}", self.bearer_token),
-                )
-            }),
-            AuthType::Basic => (!self.basic_username.is_empty() || !self.basic_password.is_empty())
-                .then(|| {
-                    let credentials = format!("{}:{}", self.basic_username, self.basic_password);
-                    (
-                        "Authorization".to_string(),
-                        format!("Basic {}", base64_encode(credentials.as_bytes())),
-                    )
-                }),
-            AuthType::ApiKey => (!self.api_key_name.is_empty()
-                && !self.api_key_value.is_empty()
-                && self.api_key_location == ApiKeyLocation::Header)
-                .then(|| (self.api_key_name.clone(), self.api_key_value.clone())),
+        match self.auth_part(&|s: &str| s.to_string()) {
+            Some(AuthPart::Header(name, value)) => Some((name, value)),
+            _ => None,
         }
     }
 
     /// Build the saved body text for the current mode/body type. GraphQL is
-    /// serialized as the same `{"query", "variables", "operationName"}` JSON
-    /// object the executor sends (see `execution_http.rs`) and that
-    /// `draft_load.rs` already knows how to read back. Form bodies without
-    /// file attachments are serialized the same way they're sent on the wire
-    /// (url-encoded text), which is plain body text the parser already
-    /// supports. Binary bodies are read from disk and written as text
-    /// (lossy for genuinely non-UTF8 files - see limitation note below).
+    /// the `{"query", "variables", "operationName"}` object `draft_load.rs`
+    /// reads back. A form body is its text fields url encoded, as sent; file
+    /// fields cannot be text, so a save warns about them instead. Binary
+    /// bodies are read from disk and written as text, lossy for files that
+    /// are not UTF8.
     ///
-    /// gRPC and tRPC bodies and the Socket.IO payload come from their own
-    /// editors, which is where a load puts them.
+    /// gRPC and tRPC bodies, the Socket.IO payload and the WebSocket message
+    /// come from their own editors, which is where a load puts them.
     fn generate_body_content(&self, cx: &Context<Self>) -> String {
+        let as_written = |s: &str| s.to_string();
         if self.request_mode == RequestMode::GraphQL {
-            let query = self.graphql_query_editor.read(cx).value().to_string();
-            let variables = self.graphql_variables_editor.read(cx).value().to_string();
-            let mut obj = serde_json::Map::new();
-            obj.insert("query".to_string(), serde_json::Value::String(query));
-            if !variables.trim().is_empty()
-                && let Ok(v) = serde_json::from_str::<serde_json::Value>(&variables)
-            {
-                obj.insert("variables".to_string(), v);
-            }
-            if !self.graphql_operation_name.trim().is_empty() {
-                obj.insert(
-                    "operationName".to_string(),
-                    serde_json::Value::String(self.graphql_operation_name.clone()),
-                );
-            }
-            return serde_json::to_string_pretty(&serde_json::Value::Object(obj))
-                .unwrap_or_default();
+            return self.graphql_body(&as_written, cx);
         }
-
         if self.request_mode == RequestMode::Http && self.body_type == BodyType::Form {
-            let has_files = self
-                .form_data
-                .iter()
-                .any(|f| f.enabled && f.field_type == FormFieldType::File && f.file_path.is_some());
-            let encoded_fields = self
-                .form_data
-                .iter()
-                .filter(|f| f.enabled && !f.key.is_empty() && f.field_type != FormFieldType::File)
-                .map(|f| format!("{}={}", url_encode(&f.key), url_encode(&f.value)))
-                .collect::<Vec<_>>()
-                .join("&");
-            if has_files {
-                // File attachments can't be represented as text in a .http
-                // file; only the text fields are preserved.
-                let note = "# NOTE: file attachments are not preserved when saving to .http; re-attach them after reopening this request.";
-                return if encoded_fields.is_empty() {
-                    note.to_string()
-                } else {
-                    format!("{}\n{}", encoded_fields, note)
-                };
-            }
-            return encoded_fields;
+            return self.urlencoded_form(&as_written);
         }
-
         if self.request_mode == RequestMode::Http && self.body_type == BodyType::Binary {
             return self
                 .binary_file_path
@@ -294,7 +265,8 @@ impl<E: WebSocketExecutor> RequestPanel<E> {
             RequestMode::Grpc => &self.grpc_message_editor,
             RequestMode::Trpc => &self.trpc_params_editor,
             RequestMode::SocketIo => &self.sio_payload_editor,
-            _ => &self.body_editor,
+            RequestMode::WebSocket => &self.ws_message_editor,
+            RequestMode::Http | RequestMode::GraphQL => &self.body_editor,
         };
         editor.read(cx).value().to_string()
     }

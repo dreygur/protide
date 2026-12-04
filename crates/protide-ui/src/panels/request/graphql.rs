@@ -1,42 +1,92 @@
 use super::*;
 use gpui::Context;
 
+/// The introspection query a schema fetch sends.
+const INTROSPECTION: &str = "{__schema{types{name kind description}}}";
+const INTROSPECTION_TIMEOUT_SECS: u64 = 15;
+
+/// The schema an introspection response describes.
+fn introspection_result(
+    result: Result<protide_core::execution::ExecutionResult, String>,
+) -> GraphqlSchemaState {
+    let body = match result {
+        Ok(data) => data.body,
+        Err(e) => return GraphqlSchemaState::Error(e),
+    };
+    match serde_json::from_str::<serde_json::Value>(&body) {
+        Ok(json) => extract_schema_types(&json),
+        Err(e) => GraphqlSchemaState::Error(format!("Parse error: {e}")),
+    }
+}
+
 impl<E: WebSocketExecutor> RequestPanel<E> {
-    /// Fetch the GraphQL schema via an introspection query to `self.url`.
+    /// The `{"query", "variables", "operationName"}` object a GraphQL request
+    /// posts, its fields passed through `substitute`.
+    pub(super) fn graphql_body<F>(&self, substitute: &F, cx: &gpui::App) -> String
+    where
+        F: Fn(&str) -> String,
+    {
+        let query = substitute(&self.graphql_query_editor.read(cx).value());
+        let variables = substitute(&self.graphql_variables_editor.read(cx).value());
+        let mut obj = serde_json::Map::new();
+        obj.insert("query".to_string(), serde_json::Value::String(query));
+        if !variables.trim().is_empty()
+            && let Ok(v) = serde_json::from_str::<serde_json::Value>(&variables)
+        {
+            obj.insert("variables".to_string(), v);
+        }
+        if !self.graphql_operation_name.trim().is_empty() {
+            let name = substitute(&self.graphql_operation_name);
+            obj.insert("operationName".to_string(), serde_json::Value::String(name));
+        }
+        serde_json::to_string_pretty(&serde_json::Value::Object(obj)).unwrap_or_default()
+    }
+
+    /// Fetch the GraphQL schema with an introspection query to `self.url`,
+    /// sending the request's headers and auth. It runs as the panel's
+    /// request, so Cancel stops it and a cancelled result is dropped.
     pub(super) fn fetch_graphql_schema(&mut self, cx: &mut Context<Self>) {
-        let url = if let Some(ref exp) = self.explorer_panel {
-            exp.read(cx).env_state().substitute(&self.url)
-        } else {
-            self.url.clone()
-        };
-        if url.is_empty() {
+        if self.is_loading() || self.url.is_empty() {
             return;
         }
+        let env_state = self
+            .explorer_panel
+            .as_ref()
+            .map(|p| p.read(cx).env_state().clone());
+        let substitute = |s: &str| {
+            env_state
+                .as_ref()
+                .map_or_else(|| s.to_string(), |env| env.substitute(s))
+        };
+        let req = ExecutionRequest {
+            method: "POST".to_string(),
+            url: self.with_auth_query(substitute(&self.url), &substitute),
+            headers: self.wire_headers(&substitute),
+            body: ExecutionBody::None,
+            mode: ExecutionMode::GraphQL {
+                query: INTROSPECTION.to_string(),
+                variables: String::new(),
+                operation_name: None,
+            },
+            pre_script: String::new(),
+            post_script: String::new(),
+            tests: String::new(),
+            env_vars: Default::default(),
+            variable_extractions: Vec::new(),
+            timeout_secs: INTROSPECTION_TIMEOUT_SECS,
+            verify_ssl: self.verify_ssl,
+            impersonate_browser: self.impersonate_browser,
+        };
 
         self.graphql_schema = GraphqlSchemaState::Loading;
-        cx.notify();
-
-        let (tx, rx) = std::sync::mpsc::channel();
-        std::thread::spawn(move || {
-            let _ = tx.send(run_graphql_introspection(&url));
-        });
-
-        cx.spawn(async move |this, cx| {
-            let result = cx
-                .background_executor()
-                .spawn(async move {
-                    rx.recv()
-                        .unwrap_or_else(|_| GraphqlSchemaState::Error("thread join error".into()))
-                })
-                .await;
-            cx.update(|cx| {
-                let _ = this.update(cx, |panel, cx| {
-                    panel.graphql_schema = result;
-                    cx.notify();
-                });
-            });
-        })
-        .detach();
+        self.spawn_request(
+            move |cancel| protide_core::execution::execute(req, cancel),
+            |panel, result, cx| {
+                panel.graphql_schema = introspection_result(result);
+                cx.notify();
+            },
+            cx,
+        );
     }
 
     /// Import a GraphQL schema from a local .graphql or .json file.
@@ -61,35 +111,6 @@ impl<E: WebSocketExecutor> RequestPanel<E> {
             }
         })
         .detach();
-    }
-}
-
-// ── GraphQL schema helpers ────────────────────────────────────────────────────
-
-/// Send the introspection query to `url` and return a `GraphqlSchemaState`.
-pub(super) fn run_graphql_introspection(url: &str) -> GraphqlSchemaState {
-    const INTROSPECTION: &str = r#"{"query":"{__schema{types{name kind description}}}"}"#;
-
-    let client = match reqwest::blocking::Client::builder()
-        .timeout(std::time::Duration::from_secs(15))
-        .build()
-    {
-        Ok(c) => c,
-        Err(e) => return GraphqlSchemaState::Error(e.to_string()),
-    };
-
-    let resp = client
-        .post(url)
-        .header("Content-Type", "application/json")
-        .body(INTROSPECTION)
-        .send();
-
-    match resp {
-        Err(e) => GraphqlSchemaState::Error(e.to_string()),
-        Ok(r) => match r.json::<serde_json::Value>() {
-            Err(e) => GraphqlSchemaState::Error(format!("Parse error: {e}")),
-            Ok(json) => extract_schema_types(&json),
-        },
     }
 }
 
@@ -163,32 +184,5 @@ pub(super) fn parse_schema_file(path: &std::path::Path) -> GraphqlSchemaState {
         GraphqlSchemaState::Error("No type definitions found in file".into())
     } else {
         GraphqlSchemaState::Loaded(types)
-    }
-}
-
-/// Return an actionable troubleshooting hint for DNS/network failures.
-pub(super) fn dns_troubleshoot_hint(err: &str) -> Option<String> {
-    let lower = err.to_lowercase();
-    if lower.contains("resolve")
-        || lower.contains("no such host")
-        || lower.contains("dns")
-        || lower.contains("name or service not known")
-        || lower.contains("nodename nor servname")
-        || lower.contains("unable to resolve")
-        || lower.contains("failed to lookup")
-        || lower.contains("connection refused")
-        || lower.contains("network unreachable")
-        || lower.contains("timed out")
-    {
-        Some(
-            "1) Verify the hostname spelling in the URL.\n\
-             2) Run: nslookup <hostname>  (or dig <hostname>)\n\
-             3) Test basic connectivity: ping 8.8.8.8\n\
-             4) For private/local hosts, check /etc/hosts or your VPN config.\n\
-             5) If using a custom port, confirm the service is running: nc -zv <host> <port>"
-                .to_string(),
-        )
-    } else {
-        None
     }
 }

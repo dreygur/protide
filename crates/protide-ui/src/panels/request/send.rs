@@ -20,12 +20,16 @@ impl<E: WebSocketExecutor> RequestPanel<E> {
             RequestMode::WebSocket => match self.ws_state {
                 WsConnectionState::Connecting => {}
                 WsConnectionState::Connected => self.send_websocket_message(cx),
+                // Only a script that will run needs trust first.
+                _ if self.ws_on_message_script(cx).is_empty() => self.connect_websocket(cx),
                 _ => self.run_trusted(PRE_SCRIPT, Self::connect_websocket, cx),
             },
             RequestMode::SocketIo => match self.sio_state {
                 SioConnectionState::Connecting => {}
                 SioConnectionState::Connected => self.emit_socketio_event(cx),
-                _ => self.connect_socketio(cx),
+                SioConnectionState::Disconnected | SioConnectionState::Error => {
+                    self.connect_socketio(cx)
+                }
             },
             RequestMode::Grpc => self.send_grpc_request(cx),
             RequestMode::Trpc => self.send_trpc(cx),

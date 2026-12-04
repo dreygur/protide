@@ -2,10 +2,224 @@
 //!
 //! Parses Postman Collection format into HTTP requests.
 
-use http_parser::{HttpMethod, KeyValue, Request, RequestMeta, Scripts};
-use serde::Deserialize;
+mod auth;
+mod types;
+
+use http_parser::{HttpMethod, KeyValue, Protocol, Request, RequestMeta, Scripts};
 
 use super::ImportResult;
+use crate::models::Environment;
+use auth::{apply_auth, value_text};
+use types::{
+    PostmanAuth, PostmanBody, PostmanCollection, PostmanDescription, PostmanItem, PostmanKeyValue,
+    PostmanRequest, PostmanUrl,
+};
+
+const CONTENT_TYPE: &str = "Content-Type";
+const URLENCODED: &str = "application/x-www-form-urlencoded";
+const MULTIPART: &str = "multipart/form-data";
+const FILE_FIELD: &str = "file";
+const UNNAMED: &str = "unnamed request";
+
+/// Enabled pairs as `key=value&...`. File fields cannot live in a text
+/// body, so each one becomes a warning instead.
+fn form_text(params: &[PostmanKeyValue], warnings: &mut Vec<String>) -> String {
+    params
+        .iter()
+        .filter(|p| !p.disabled.unwrap_or(false))
+        .filter(|p| {
+            let is_file = p.kind.as_deref() == Some(FILE_FIELD);
+            if is_file {
+                warnings.push(format!(
+                    "file field '{}' is not imported; attach the file by hand",
+                    p.key.as_deref().unwrap_or("")
+                ));
+            }
+            !is_file
+        })
+        .map(|p| {
+            format!(
+                "{}={}",
+                urlencoding::encode(p.key.as_deref().unwrap_or("")),
+                urlencoding::encode(p.value.as_deref().unwrap_or("")),
+            )
+        })
+        .collect::<Vec<_>>()
+        .join("&")
+}
+
+/// The body text and the Content-Type its mode implies, if any.
+fn body_text(
+    body: &PostmanBody,
+    warnings: &mut Vec<String>,
+) -> (Option<String>, Option<&'static str>) {
+    match body.mode.as_deref() {
+        Some("raw") => (body.raw.clone(), None),
+        Some("urlencoded") => (
+            body.urlencoded.as_deref().map(|p| form_text(p, warnings)),
+            Some(URLENCODED),
+        ),
+        Some("formdata") => (
+            body.formdata.as_deref().map(|p| form_text(p, warnings)),
+            Some(MULTIPART),
+        ),
+        Some("graphql") => {
+            let text = body.graphql.as_ref().map(|g| {
+                // Postman keeps variables as JSON text; text that does not
+                // parse stays a string rather than being dropped.
+                let variables = g.variables.as_deref().map(|v| {
+                    serde_json::from_str::<serde_json::Value>(v)
+                        .unwrap_or_else(|_| serde_json::Value::String(v.to_string()))
+                });
+                serde_json::json!({ "query": g.query, "variables": variables }).to_string()
+            });
+            (text, None)
+        }
+        _ => (None, None),
+    }
+}
+
+fn scripts(item: &PostmanItem) -> Scripts {
+    let mut scripts = Scripts::default();
+    for event in item.event.iter().flatten() {
+        let Some(exec) = event.script.as_ref().and_then(|s| s.exec.as_ref()) else {
+            continue;
+        };
+        match event.listen.as_deref() {
+            Some("prerequest") => scripts.pre_script = Some(exec.join("\n")),
+            Some("test") => scripts.tests = Some(exec.join("\n")),
+            _ => {}
+        }
+    }
+    scripts
+}
+
+/// Parse a single Postman request. `inherited` is the nearest folder or
+/// collection auth, used when the request names none.
+fn parse_request(
+    item: &PostmanItem,
+    request: &PostmanRequest,
+    inherited: Option<&PostmanAuth>,
+    warnings: &mut Vec<String>,
+) -> Result<Request, String> {
+    let name = item.name.clone();
+    let label = name.as_deref().unwrap_or(UNNAMED);
+    let method = request
+        .method
+        .as_ref()
+        .and_then(|m| HttpMethod::from_str(m))
+        .unwrap_or(HttpMethod::Get);
+
+    let mut url = match &request.url {
+        Some(PostmanUrl::String(s)) => s.clone(),
+        Some(PostmanUrl::Object(obj)) => obj
+            .raw
+            .clone()
+            .ok_or_else(|| format!("{label}: URL has no raw form"))?,
+        None => return Err(format!("{label}: request has no URL")),
+    };
+
+    let mut headers: Vec<KeyValue> = request
+        .header
+        .iter()
+        .flatten()
+        .map(|h| {
+            let mut kv = KeyValue::new(
+                h.key.clone().unwrap_or_default(),
+                h.value.clone().unwrap_or_default(),
+            );
+            kv.enabled = !h.disabled.unwrap_or(false);
+            kv
+        })
+        .collect();
+
+    let mut body_warnings = Vec::new();
+    let (body, content_type) = request
+        .body
+        .as_ref()
+        .map_or((None, None), |b| body_text(b, &mut body_warnings));
+    warnings.extend(body_warnings.into_iter().map(|w| format!("{label}: {w}")));
+    if let Some(ct) = content_type
+        && !headers
+            .iter()
+            .any(|h| h.key.eq_ignore_ascii_case(CONTENT_TYPE))
+    {
+        headers.push(KeyValue::new(CONTENT_TYPE, ct));
+    }
+
+    if let Some(auth) = request.auth.as_ref().or(inherited)
+        && let Err(kind) = apply_auth(auth, &mut headers, &mut url)
+    {
+        warnings.push(format!("{label}: auth type '{kind}' is not imported"));
+    }
+
+    let is_graphql = request
+        .body
+        .as_ref()
+        .is_some_and(|b| b.mode.as_deref() == Some("graphql"));
+    let mut req = Request::new(method, url);
+    req.headers = headers;
+    req.body = body;
+    req.scripts = scripts(item);
+    req.meta = RequestMeta {
+        name,
+        description: request.description.clone().map(|d| match d {
+            PostmanDescription::String(s) => s,
+            PostmanDescription::Object { content } => content.unwrap_or_default(),
+        }),
+        protocol: is_graphql.then_some(Protocol::GraphQL),
+        ..Default::default()
+    };
+
+    Ok(req)
+}
+
+/// Recursively parse collection items. Folders keep their path as the
+/// request folder, and pass their auth down.
+fn parse_items(
+    items: &[PostmanItem],
+    result: &mut ImportResult,
+    path: &[String],
+    inherited: Option<&PostmanAuth>,
+) {
+    for item in items {
+        let auth = item.auth.as_ref().or(inherited);
+        if let Some(nested) = &item.item {
+            let mut new_path = path.to_vec();
+            new_path.extend(item.name.clone());
+            parse_items(nested, result, &new_path, auth);
+            continue;
+        }
+
+        let Some(request) = &item.request else {
+            continue;
+        };
+        let mut warnings = Vec::new();
+        match parse_request(item, request, auth, &mut warnings) {
+            Ok(req) => {
+                let folder = (!path.is_empty()).then(|| path.join("/"));
+                result.add_request_in_folder(req, folder);
+            }
+            Err(e) => result.add_warning(e),
+        }
+        warnings.into_iter().for_each(|w| result.add_warning(w));
+    }
+}
+
+/// Collection variables as one environment named after the collection.
+fn variables_environment(collection: &PostmanCollection, name: &str) -> Option<Environment> {
+    let variables = collection.variable.as_ref().filter(|v| !v.is_empty())?;
+    let mut env = Environment::new(name);
+    for var in variables {
+        if let Some(key) = &var.key {
+            env.set(
+                key.clone(),
+                var.value.as_ref().map(value_text).unwrap_or_default(),
+            );
+        }
+    }
+    Some(env)
+}
 
 /// Parse a Postman Collection JSON
 pub fn parse_postman(input: &str) -> Result<ImportResult, String> {
@@ -13,255 +227,17 @@ pub fn parse_postman(input: &str) -> Result<ImportResult, String> {
         .map_err(|e| format!("Failed to parse Postman collection: {}", e))?;
 
     let mut result = ImportResult::new();
+    result.name = collection.info.as_ref().and_then(|i| i.name.clone());
 
-    // Set collection name
-    if let Some(info) = &collection.info {
-        result.name = info.name.clone();
-    }
-
-    // Parse items recursively
     if let Some(items) = &collection.item {
-        parse_items(items, &mut result, &[]);
+        parse_items(items, &mut result, &[], collection.auth.as_ref());
     }
+    let env_name = result.name.clone().unwrap_or_else(|| "Postman".to_string());
+    result
+        .environments
+        .extend(variables_environment(&collection, &env_name));
 
     Ok(result)
-}
-
-/// Recursively parse collection items (handles folders)
-fn parse_items(items: &[PostmanItem], result: &mut ImportResult, path: &[String]) {
-    for item in items {
-        // Check if it's a folder (has nested items)
-        if let Some(nested) = &item.item {
-            let mut new_path = path.to_vec();
-            if let Some(name) = &item.name {
-                new_path.push(name.clone());
-            }
-            parse_items(nested, result, &new_path);
-            continue;
-        }
-
-        // Parse request
-        if let Some(request) = &item.request {
-            match parse_request(item, request, path) {
-                Ok(req) => result.add_request(req),
-                Err(e) => result.add_warning(e),
-            }
-        }
-    }
-}
-
-/// Parse a single Postman request
-fn parse_request(
-    item: &PostmanItem,
-    request: &PostmanRequest,
-    path: &[String],
-) -> Result<Request, String> {
-    // Get method
-    let method = request
-        .method
-        .as_ref()
-        .and_then(|m| HttpMethod::from_str(m))
-        .unwrap_or(HttpMethod::Get);
-
-    // Get URL
-    let url = match &request.url {
-        Some(PostmanUrl::String(s)) => s.clone(),
-        Some(PostmanUrl::Object(obj)) => obj.raw.clone().unwrap_or_default(),
-        None => return Err("Request has no URL".to_string()),
-    };
-
-    // Build name from path and item name
-    let name = if path.is_empty() {
-        item.name.clone()
-    } else {
-        let prefix = path.join("/");
-        item.name.as_ref().map(|n| format!("{}/{}", prefix, n))
-    };
-
-    // Parse headers
-    let headers: Vec<KeyValue> = request
-        .header
-        .as_ref()
-        .map(|headers| {
-            headers
-                .iter()
-                .map(|h| {
-                    let mut kv = KeyValue::new(
-                        h.key.clone().unwrap_or_default(),
-                        h.value.clone().unwrap_or_default(),
-                    );
-                    kv.enabled = !h.disabled.unwrap_or(false);
-                    kv
-                })
-                .collect()
-        })
-        .unwrap_or_default();
-
-    // Parse body
-    let body = request.body.as_ref().and_then(|b| match b.mode.as_deref() {
-        Some("raw") => b.raw.clone(),
-        Some("urlencoded") => b.urlencoded.as_ref().map(|params| {
-            params
-                .iter()
-                .filter(|p| !p.disabled.unwrap_or(false))
-                .map(|p| {
-                    format!(
-                        "{}={}",
-                        urlencoding::encode(p.key.as_deref().unwrap_or("")),
-                        urlencoding::encode(p.value.as_deref().unwrap_or("")),
-                    )
-                })
-                .collect::<Vec<_>>()
-                .join("&")
-        }),
-        Some("formdata") => b.formdata.as_ref().map(|params| {
-            params
-                .iter()
-                .filter(|p| !p.disabled.unwrap_or(false))
-                .map(|p| {
-                    format!(
-                        "{}={}",
-                        urlencoding::encode(p.key.as_deref().unwrap_or("")),
-                        urlencoding::encode(p.value.as_deref().unwrap_or("")),
-                    )
-                })
-                .collect::<Vec<_>>()
-                .join("&")
-        }),
-        Some("graphql") => b.graphql.as_ref().map(|g| {
-            serde_json::json!({
-                "query": g.query,
-                "variables": g.variables
-            })
-            .to_string()
-        }),
-        _ => None,
-    });
-
-    // Parse scripts
-    let mut scripts = Scripts::default();
-
-    // Pre-request script
-    if let Some(events) = &item.event {
-        for event in events {
-            if event.listen.as_deref() == Some("prerequest") {
-                if let Some(script) = &event.script
-                    && let Some(exec) = &script.exec
-                {
-                    scripts.pre_script = Some(exec.join("\n"));
-                }
-            } else if event.listen.as_deref() == Some("test")
-                && let Some(script) = &event.script
-                && let Some(exec) = &script.exec
-            {
-                scripts.tests = Some(exec.join("\n"));
-            }
-        }
-    }
-
-    let mut req = Request::new(method, url);
-    req.headers = headers;
-    req.body = body;
-    req.scripts = scripts;
-    req.meta = RequestMeta {
-        name,
-        description: request.description.clone().map(|d| match d {
-            PostmanDescription::String(s) => s,
-            PostmanDescription::Object { content } => content.unwrap_or_default(),
-        }),
-        ..Default::default()
-    };
-
-    Ok(req)
-}
-
-// Postman Collection v2.1 types
-
-#[derive(Debug, Deserialize)]
-struct PostmanCollection {
-    info: Option<PostmanInfo>,
-    item: Option<Vec<PostmanItem>>,
-}
-
-#[derive(Debug, Deserialize)]
-struct PostmanInfo {
-    name: Option<String>,
-}
-
-#[derive(Debug, Deserialize)]
-struct PostmanItem {
-    name: Option<String>,
-    request: Option<PostmanRequest>,
-    item: Option<Vec<PostmanItem>>, // Nested items (folder)
-    event: Option<Vec<PostmanEvent>>,
-}
-
-#[derive(Debug, Deserialize)]
-struct PostmanRequest {
-    method: Option<String>,
-    url: Option<PostmanUrl>,
-    header: Option<Vec<PostmanHeader>>,
-    body: Option<PostmanBody>,
-    description: Option<PostmanDescription>,
-}
-
-#[derive(Debug, Deserialize)]
-#[serde(untagged)]
-enum PostmanUrl {
-    String(String),
-    Object(PostmanUrlObject),
-}
-
-#[derive(Debug, Deserialize)]
-struct PostmanUrlObject {
-    raw: Option<String>,
-}
-
-#[derive(Debug, Deserialize)]
-struct PostmanHeader {
-    key: Option<String>,
-    value: Option<String>,
-    disabled: Option<bool>,
-}
-
-#[derive(Debug, Deserialize)]
-struct PostmanBody {
-    mode: Option<String>,
-    raw: Option<String>,
-    urlencoded: Option<Vec<PostmanKeyValue>>,
-    formdata: Option<Vec<PostmanKeyValue>>,
-    graphql: Option<PostmanGraphQL>,
-}
-
-#[derive(Debug, Deserialize)]
-struct PostmanKeyValue {
-    key: Option<String>,
-    value: Option<String>,
-    disabled: Option<bool>,
-}
-
-#[derive(Debug, Deserialize)]
-struct PostmanGraphQL {
-    query: Option<String>,
-    variables: Option<String>,
-}
-
-#[derive(Debug, Clone, Deserialize)]
-#[serde(untagged)]
-enum PostmanDescription {
-    String(String),
-    Object { content: Option<String> },
-}
-
-#[derive(Debug, Deserialize)]
-struct PostmanEvent {
-    listen: Option<String>,
-    script: Option<PostmanScript>,
-}
-
-#[derive(Debug, Deserialize)]
-struct PostmanScript {
-    exec: Option<Vec<String>>,
 }
 
 #[cfg(test)]
@@ -344,6 +320,87 @@ mod tests {
         );
     }
 
+    fn import_one_item(item: &str) -> ImportResult {
+        parse_postman(&format!(r#"{{"info": {{"name": "T"}}, "item": [{item}]}}"#)).unwrap()
+    }
+
+    /// FIXED: GraphQL variables were embedded as a JSON string and the
+    /// request was not marked GraphQL.
+    #[test]
+    fn graphql_variables_are_an_object() {
+        let result = import_one_item(
+            r#"{"name": "G", "request": {"method": "POST", "url": "https://x.test/gql",
+                "body": {"mode": "graphql", "graphql": {"query": "{ me }", "variables": "{\"id\": 1}"}}}}"#,
+        );
+        let req = &result.requests[0];
+        let body: serde_json::Value = serde_json::from_str(req.body.as_deref().unwrap()).unwrap();
+        assert_eq!(body["variables"]["id"], 1);
+        assert_eq!(req.meta.protocol, Some(http_parser::Protocol::GraphQL));
+    }
+
+    /// FIXED: request and collection auth were dropped with no warning.
+    #[test]
+    fn auth_is_mapped_and_inherited() {
+        let json = r#"{
+            "info": {"name": "T"},
+            "auth": {"type": "bearer", "bearer": [{"key": "token", "value": "{{tok}}"}]},
+            "variable": [{"key": "tok", "value": "abc"}],
+            "item": [
+                {"name": "Inherits", "request": {"method": "GET", "url": "https://x.test/a"}},
+                {"name": "Own", "request": {"method": "GET", "url": "https://x.test/b",
+                    "auth": {"type": "apikey", "apikey": [
+                        {"key": "key", "value": "k"}, {"key": "value", "value": "v"},
+                        {"key": "in", "value": "query"}]}}},
+                {"name": "Digest", "request": {"method": "GET", "url": "https://x.test/c",
+                    "auth": {"type": "digest"}}}
+            ]
+        }"#;
+        let result = parse_postman(json).unwrap();
+        assert_eq!(
+            result.requests[0].get_header("Authorization"),
+            Some("Bearer {{tok}}")
+        );
+        assert_eq!(result.requests[1].url, "https://x.test/b?k=v");
+        assert_eq!(result.requests[1].get_header("Authorization"), None);
+        assert!(
+            result.warnings.iter().any(|w| w.contains("digest")),
+            "{:?}",
+            result.warnings
+        );
+        assert_eq!(
+            result.environments[0].get("tok").map(String::as_str),
+            Some("abc")
+        );
+    }
+
+    /// FIXED: form bodies were sent without a Content-Type.
+    #[test]
+    fn form_bodies_get_their_content_type() {
+        let result = import_one_item(
+            r#"{"name": "F", "request": {"method": "POST", "url": "https://x.test/f",
+                "body": {"mode": "urlencoded", "urlencoded": [{"key": "a", "value": "1"}]}}}"#,
+        );
+        assert_eq!(
+            result.requests[0].get_header("Content-Type"),
+            Some("application/x-www-form-urlencoded")
+        );
+    }
+
+    /// FIXED: a URL object without `raw` became an empty URL.
+    #[test]
+    fn a_url_object_without_raw_is_warned() {
+        let result = import_one_item(
+            r#"{"name": "U", "request": {"method": "GET", "url": {"host": ["x"]}}}"#,
+        );
+        assert!(result.requests.is_empty());
+        assert!(
+            result.warnings.iter().any(|w| w.contains("U")),
+            "{:?}",
+            result.warnings
+        );
+    }
+
+    /// FIXED: folders were flattened into the request name.
     #[test]
     fn test_nested_folders() {
         let json = r#"{
@@ -362,9 +419,7 @@ mod tests {
 
         let result = parse_postman(json).unwrap();
         assert_eq!(result.requests.len(), 1);
-        assert_eq!(
-            result.requests[0].meta.name,
-            Some("Users/Get User".to_string())
-        );
+        assert_eq!(result.requests[0].meta.name.as_deref(), Some("Get User"));
+        assert_eq!(result.request_folders[0].as_deref(), Some("Users"));
     }
 }

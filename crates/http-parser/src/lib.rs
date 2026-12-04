@@ -36,6 +36,7 @@ mod blocks;
 mod body_escape;
 mod error;
 mod lexer;
+mod line_kind;
 mod parser;
 mod sio;
 mod writer;

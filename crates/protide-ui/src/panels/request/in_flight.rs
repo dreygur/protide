@@ -80,6 +80,9 @@ impl<E: WebSocketExecutor> RequestPanel<E> {
         };
         token.cancel();
         self.trpc_pg_loading = false;
+        if matches!(self.graphql_schema, GraphqlSchemaState::Loading) {
+            self.graphql_schema = GraphqlSchemaState::Idle;
+        }
         log::info!("{}", CANCELLED);
         self.response_panel
             .update(cx, |panel, cx| panel.set_error(CANCELLED.to_string(), cx));

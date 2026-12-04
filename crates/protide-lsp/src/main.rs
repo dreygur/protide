@@ -7,6 +7,8 @@ mod hover;
 mod inlay_hints;
 mod semantic_tokens;
 mod symbols;
+#[cfg(test)]
+mod test_support;
 mod workspace;
 
 use backend::HttpLsp;

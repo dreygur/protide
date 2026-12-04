@@ -1,7 +1,9 @@
 use http_parser::HttpMethod;
 use serde_json::Value;
 
+use super::openapi_body::placeholder;
 use super::openapi_operations::parse_operation;
+use super::openapi_servers::BASE_URL_VAR;
 use super::schema::deref;
 use super::{Import, Spec};
 
@@ -27,6 +29,12 @@ fn warn_unknown_methods(path: &str, item: &Value, import: &mut Import) {
 pub(super) fn parse_path_item(path: &str, item: &Value, spec: &Spec, import: &mut Import) {
     let item = deref(item, spec.root);
     warn_unknown_methods(path, item, import);
+    if item.get("servers").is_some() {
+        import.warn(format!(
+            "{path}: path servers are not imported; requests use {}",
+            placeholder(BASE_URL_VAR)
+        ));
+    }
     let path_params = item
         .get("parameters")
         .and_then(Value::as_array)

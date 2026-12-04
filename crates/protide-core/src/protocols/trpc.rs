@@ -26,8 +26,11 @@ pub async fn execute_trpc(
         (false, procedure)
     };
 
-    let params_value: serde_json::Value =
-        serde_json::from_str(params).unwrap_or(serde_json::json!(null));
+    let params_value: serde_json::Value = if params.trim().is_empty() {
+        serde_json::Value::Null
+    } else {
+        serde_json::from_str(params).map_err(|e| format!("Invalid params JSON: {}", e))?
+    };
 
     let url = format!("{}/{}", base_url.trim_end_matches('/'), proc_name);
 
@@ -128,20 +131,39 @@ pub struct TrpcSchemaProc {
     pub is_mutation: bool,
 }
 
-/// Fetch raw schema JSON from a tRPC base URL.
-/// Tries the base URL, then `{base_url}/schema`.
-pub fn fetch_trpc_schema_raw(base_url: &str) -> Result<String, String> {
-    let base = base_url.trim_end_matches('/');
+/// The URLs a schema fetch tries: `base_url`, then its path with `/schema`
+/// appended. A query on `base_url` (an API key) stays on both.
+fn schema_urls(base_url: &str) -> Vec<String> {
+    let Ok(mut url) = url::Url::parse(base_url) else {
+        let base = base_url.trim_end_matches('/');
+        return vec![base.to_string(), format!("{base}/schema")];
+    };
+    let path = url.path().trim_end_matches('/').to_string();
+    url.set_path(&path);
+    let base = url.to_string();
+    url.set_path(&format!("{path}/schema"));
+    vec![base, url.to_string()]
+}
+
+/// Fetch raw schema JSON from a tRPC base URL, sending `headers` (auth and
+/// the like) with each attempt. Tries the base URL, then `{base_url}/schema`.
+pub fn fetch_trpc_schema_raw(
+    base_url: &str,
+    headers: &[(String, String)],
+) -> Result<String, String> {
     let client = reqwest::blocking::Client::builder()
         .timeout(Duration::from_secs(10))
         .build()
         .map_err(|e| format!("HTTP client: {}", e))?;
 
-    for url in &[base.to_string(), format!("{}/schema", base)] {
-        let resp = client
+    for url in &schema_urls(base_url) {
+        let mut request = client
             .get(url.as_str())
-            .header("Accept", "application/json")
-            .send();
+            .header("Accept", "application/json");
+        for (key, value) in headers {
+            request = request.header(key.as_str(), value.as_str());
+        }
+        let resp = request.send();
         if let Ok(r) = resp
             && r.status().is_success()
         {
@@ -372,6 +394,26 @@ mod tests {
             procs
                 .iter()
                 .any(|p| p.name == "billing.getInvoices" && !p.is_mutation)
+        );
+    }
+
+    /// REGRESSION: params that were not valid JSON were sent as `null`.
+    #[tokio::test]
+    async fn invalid_params_json_is_an_error() {
+        let err = execute_trpc("http://127.0.0.1:1", "query.users.get", "{bad", Vec::new())
+            .await
+            .expect_err("invalid params must not be sent");
+        assert!(err.contains("params"), "{err}");
+    }
+
+    #[test]
+    fn the_schema_url_keeps_the_query() {
+        assert_eq!(
+            schema_urls("http://h.test/trpc/?api_key=x"),
+            [
+                "http://h.test/trpc?api_key=x",
+                "http://h.test/trpc/schema?api_key=x"
+            ]
         );
     }
 

@@ -13,6 +13,33 @@ use protide_core::mock_server::{HttpMethod, MockResponse, MockRoute, MockServer}
 
 const DEFAULT_PORT: u16 = 8080;
 const DEFAULT_BODY: &str = r#"{"message":"mock response"}"#;
+const CONTENT_TYPE: &str = "Content-Type";
+const JSON_TYPE: &str = "application/json";
+const HEADERS_HINT: &str = "X-Request-Id: 42";
+
+/// `Name: Value` per line, blank lines skipped. A line without a colon is
+/// an error naming it, not a header silently dropped.
+fn parse_headers(text: &str) -> Result<Vec<(String, String)>, String> {
+    text.lines()
+        .filter(|line| !line.trim().is_empty())
+        .map(|line| match line.split_once(':') {
+            Some((name, value)) if !name.trim().is_empty() => {
+                Ok((name.trim().to_string(), value.trim().to_string()))
+            }
+            _ => Err(format!("Not a header (Name: Value): {}", line.trim())),
+        })
+        .collect()
+}
+
+/// Milliseconds to wait before answering; blank means none.
+fn parse_delay(text: &str) -> Result<u64, String> {
+    let text = text.trim();
+    if text.is_empty() {
+        return Ok(0);
+    }
+    text.parse()
+        .map_err(|_| format!("Delay must be whole milliseconds: {text}"))
+}
 
 pub struct MockServerPanel {
     pub(super) server: MockServer,
@@ -21,10 +48,15 @@ pub struct MockServerPanel {
     pub(super) start_error: Option<String>,
     pub(super) status_input: Entity<InputState>,
     pub(super) mock_path_input: Entity<InputState>,
+    pub(super) delay_input: Entity<InputState>,
+    pub(super) headers_input: Entity<InputState>,
     pub(super) body_input: Entity<InputState>,
     pub(super) proxy_path_input: Entity<InputState>,
     pub(super) proxy_target_input: Entity<InputState>,
     pub(super) record_target_input: Entity<InputState>,
+    /// Recording stopped with captures maybe not imported yet, so Import
+    /// Recorded Routes stays offered after REC is off.
+    pub(super) recording_unimported: bool,
     pub(super) main_window: WeakEntity<MainWindow>,
     pub(super) routes_scroll: ScrollHandle,
     /// Over the status line and each route's method and path
@@ -65,6 +97,12 @@ impl MockServerPanel {
                 .placeholder("200")
         });
         let mock_path_input = cx.new(|cx| InputState::new(window, cx).placeholder("/api/mock"));
+        let delay_input = cx.new(|cx| InputState::new(window, cx).placeholder("0"));
+        let headers_input = cx.new(|cx| {
+            InputState::new(window, cx)
+                .multi_line(true)
+                .placeholder(HEADERS_HINT)
+        });
         let body_input = cx.new(|cx| {
             InputState::new(window, cx)
                 .multi_line(true)
@@ -82,10 +120,13 @@ impl MockServerPanel {
             start_error: None,
             status_input,
             mock_path_input,
+            delay_input,
+            headers_input,
             body_input,
             proxy_path_input,
             proxy_target_input,
             record_target_input,
+            recording_unimported: false,
             main_window,
             routes_scroll: ScrollHandle::new(),
             selection: TextSelection::new(None, cx),
@@ -143,11 +184,40 @@ impl MockServerPanel {
         } else {
             raw_body
         };
-        let response =
-            MockResponse::new(status, body).with_header("Content-Type", "application/json");
+        let headers = parse_headers(&self.headers_input.read(cx).value());
+        let delay = parse_delay(&self.delay_input.read(cx).value());
+        let (headers, delay) = match headers.and_then(|h| delay.map(|d| (h, d))) {
+            Ok(parsed) => parsed,
+            Err(message) => {
+                self.show_modal("Route Not Added", message, cx);
+                return;
+            }
+        };
+        let mut response = MockResponse::new(status, body).with_delay(delay);
+        if !headers
+            .iter()
+            .any(|(k, _)| k.eq_ignore_ascii_case(CONTENT_TYPE))
+        {
+            response = response.with_header(CONTENT_TYPE, JSON_TYPE);
+        }
+        for (name, value) in headers {
+            response = response.with_header(name, value);
+        }
         let route = MockRoute::new(self.new_route_method, path, response);
         self.server.add_route(route);
         cx.notify();
+    }
+
+    fn show_modal(&self, title: &'static str, message: String, cx: &mut Context<Self>) {
+        if let Some(win) = self.main_window.upgrade() {
+            win.update(cx, |win, cx| win.show_modal(title, message, cx));
+        }
+    }
+
+    /// Whether Import Recorded Routes is offered: while recording, and after
+    /// it stops until the captures are imported.
+    pub(super) fn import_offered(&self) -> bool {
+        self.server.is_recording() || self.recording_unimported
     }
 
     pub(super) fn add_proxy_route(&mut self, cx: &mut Context<Self>) {
@@ -171,9 +241,7 @@ impl MockServerPanel {
             path,
             target
         );
-        if let Some(win) = self.main_window.upgrade() {
-            win.update(cx, |win, cx| win.show_modal("Proxy Route Added", msg, cx));
-        }
+        self.show_modal("Proxy Route Added", msg, cx);
         cx.notify();
     }
 
@@ -191,6 +259,7 @@ impl MockServerPanel {
         let recording = self.server.is_recording();
         if recording {
             self.server.set_record_mode(false, None);
+            self.recording_unimported = true;
         } else {
             let target = self
                 .record_target_input
@@ -208,21 +277,24 @@ impl MockServerPanel {
             if !self.server.is_running() {
                 self.start_server(cx);
             }
+            // Nothing records without a server; REC must not claim otherwise.
+            if self.start_error.is_some() {
+                self.server.set_record_mode(false, None);
+            }
         }
         cx.notify();
     }
 
     pub(super) fn import_recorded(&mut self, cx: &mut Context<Self>) {
         let captured = self.server.drain_recorded();
+        self.recording_unimported = false;
         let count = captured.len();
         for route in captured {
             self.server.add_route(route);
         }
         if count > 0 {
             let msg = format!("Imported {}.", counted(count, "recorded route"));
-            if let Some(win) = self.main_window.upgrade() {
-                win.update(cx, |win, cx| win.show_modal("Routes Imported", msg, cx));
-            }
+            self.show_modal("Routes Imported", msg, cx);
         }
         cx.notify();
     }
@@ -339,8 +411,8 @@ mod tests {
         p.update(cx, |p, cx| p.add_route(cx));
         p.read_with(cx, |p, _| {
             let routes = p.server.routes();
-            assert_eq!(routes[0].response.body, r#"{"id":7}"#);
-            assert_eq!(routes[1].response.body, DEFAULT_BODY);
+            assert_eq!(routes[0].response.body, r#"{"id":7}"#.as_bytes());
+            assert_eq!(routes[1].response.body, DEFAULT_BODY.as_bytes());
         });
     }
 
@@ -440,6 +512,61 @@ mod tests {
                 !p.server.is_running(),
                 "disabling recording must not start a server"
             );
+        });
+    }
+
+    // FIXED: the button showed only while recording, so captures were
+    // unreachable once REC was turned off.
+    #[gpui::test]
+    async fn import_stays_offered_after_recording_stops(cx: &mut TestAppContext) {
+        let (p, cx) = panel(cx);
+        p.update(cx, |p, cx| {
+            p.server
+                .set_record_mode(true, Some("https://upstream.test".into()));
+            p.toggle_record_mode(cx);
+            assert!(p.import_offered());
+            p.import_recorded(cx);
+            assert!(!p.import_offered());
+        });
+    }
+
+    // FIXED: REC stayed on after the server failed to start.
+    #[gpui::test]
+    async fn a_failed_start_turns_record_mode_back_off(cx: &mut TestAppContext) {
+        let busy = std::net::TcpListener::bind("127.0.0.1:0").expect("bind a free port");
+        let port = busy.local_addr().expect("local addr").port().to_string();
+        let (p, cx) = panel(cx);
+        let input = p.read_with(cx, |p, _| p.port_input.clone());
+        set(cx, &input, &port);
+        p.update(cx, |p, cx| p.toggle_record_mode(cx));
+        p.read_with(cx, |p, _| {
+            assert!(p.start_error.is_some());
+            assert!(!p.server.is_recording());
+        });
+    }
+
+    // FIXED: the site promised per route headers and delay; the form had
+    // neither and forced a JSON Content-Type.
+    #[gpui::test]
+    async fn a_route_carries_the_typed_headers_and_delay(cx: &mut TestAppContext) {
+        let (p, cx) = panel(cx);
+        let (headers, delay) =
+            p.read_with(cx, |p, _| (p.headers_input.clone(), p.delay_input.clone()));
+        set(cx, &headers, "Content-Type: text/plain\nX-Id: 7");
+        set(cx, &delay, "250");
+        p.update(cx, |p, cx| p.add_route(cx));
+        set(cx, &headers, "no colon here");
+        p.update(cx, |p, cx| p.add_route(cx));
+        p.read_with(cx, |p, _| {
+            let routes = p.server.routes();
+            assert_eq!(routes.len(), 1, "a bad header line adds no route");
+            let response = &routes[0].response;
+            assert_eq!(response.delay_ms, 250);
+            assert_eq!(
+                response.headers.get("Content-Type").map(String::as_str),
+                Some("text/plain")
+            );
+            assert_eq!(response.headers.get("X-Id").map(String::as_str), Some("7"));
         });
     }
 }

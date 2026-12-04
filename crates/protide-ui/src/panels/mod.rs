@@ -29,6 +29,7 @@ pub use explorer::{ExplorerAction, ExplorerEvent, ExplorerPanel};
 pub use history::RequestHistory;
 pub use mock_server::MockServerPanel;
 pub use request::{RequestPanel, ScriptTrust};
+pub use request_types::RequestEvent;
 pub use response::format_size;
 pub use response::{ResponseEvent, ResponsePanel, collapsed_response_strip};
 pub use runner::RunnerPanel;

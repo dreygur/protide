@@ -22,32 +22,22 @@ pub fn generate_python(request: &CodegenRequest) -> String {
         lines.push("}".to_string());
     }
 
-    // Body
-    let has_body = request
-        .body
-        .as_ref()
-        .map(|b| !b.trim().is_empty())
-        .unwrap_or(false);
     let is_json = request
         .headers
         .iter()
         .any(|(k, v)| k.eq_ignore_ascii_case("content-type") && v.contains("application/json"));
+    // Only a body that parses goes out as `json=`; anything else is sent
+    // verbatim, or requests would JSON encode the text a second time.
+    let json_body = request
+        .body
+        .as_deref()
+        .filter(|_| is_json)
+        .and_then(|b| serde_json::from_str::<serde_json::Value>(b).ok());
 
-    if has_body {
-        if is_json {
-            lines.push("import json".to_string());
-            lines.push(String::new());
-            // Try to format as Python dict
-            if let Some(body) = &request.body {
-                if let Ok(json_val) = serde_json::from_str::<serde_json::Value>(body) {
-                    lines.push(format!("data = {}", json_to_python(&json_val)));
-                } else {
-                    lines.push(format!("data = \"{}\"", escape_python_string(body)));
-                }
-            }
-        } else if let Some(body) = &request.body {
-            lines.push(format!("data = \"{}\"", escape_python_string(body)));
-        }
+    match (&json_body, &request.body) {
+        (Some(value), _) => lines.push(format!("data = {}", json_to_python(value))),
+        (None, Some(body)) => lines.push(format!("data = \"{}\"", escape_python_string(body))),
+        (None, None) => {}
     }
 
     lines.push(String::new());
@@ -67,12 +57,10 @@ pub fn generate_python(request: &CodegenRequest) -> String {
         call.push_str(", headers=headers");
     }
 
-    if has_body {
-        if is_json {
-            call.push_str(", json=data");
-        } else {
-            call.push_str(", data=data");
-        }
+    if json_body.is_some() {
+        call.push_str(", json=data");
+    } else if request.body.is_some() {
+        call.push_str(", data=data");
     }
 
     call.push(')');
@@ -250,6 +238,21 @@ mod tests {
             "newlines must be escaped so the body stays on one line: {:?}",
             data_line
         );
+    }
+
+    /// FIXED: a JSON body that does not parse was emitted as a string and
+    /// still passed as `json=`, so requests encoded it a second time.
+    #[test]
+    fn an_unparsable_json_body_is_sent_as_data() {
+        let request = CodegenRequest::new("POST", "https://example.com")
+            .with_headers(vec![(
+                "Content-Type".to_string(),
+                "application/json".to_string(),
+            )])
+            .with_body(Some("{\"a\": 1,}".to_string()));
+        let code = generate_python(&request);
+        assert!(code.contains(", data=data"), "{}", code);
+        assert!(!code.contains("json=data"), "{}", code);
     }
 
     #[test]

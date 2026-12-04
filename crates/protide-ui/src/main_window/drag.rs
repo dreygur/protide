@@ -97,9 +97,12 @@ impl MainWindow {
                         crate::prefs::set_f32(REQUEST_RATIO_PREF, this.request_ratio);
                     }
                     if this.drag_codegen.take().is_some() {
-                        crate::prefs::set_f32("main.codegen_panel_width", this.codegen_panel_width);
+                        crate::prefs::set_f32(CODEGEN_WIDTH_PREF, this.codegen_panel_width);
                     }
-                    this.drag_dock.take();
+                    if this.drag_dock.take().is_some() {
+                        let tab = this.dock_tab;
+                        crate::prefs::set_f32(&dock_pref(tab), this.dock_heights[tab as usize]);
+                    }
                     cx.notify();
                 }),
             )

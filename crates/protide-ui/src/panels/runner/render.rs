@@ -62,7 +62,7 @@ impl RunnerPanel {
             .when(self.running, |el| {
                 el.child(div().text_color(c.text_muted).child(format!(
                     "{}/{} done",
-                    self.current + 1,
+                    self.done(),
                     self.total
                 )))
             })
@@ -72,7 +72,7 @@ impl RunnerPanel {
 impl Render for RunnerPanel {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let c = theme::current(cx).colors;
-        let (running, total, current) = (self.running, self.total, self.current);
+        let (running, total, done) = (self.running, self.total, self.done());
         let rows = self.rows.clone();
 
         div()
@@ -98,7 +98,7 @@ impl Render for RunnerPanel {
                     }),
             )
             .when(total > 0, |el| {
-                let done = (current + 1) as f32 / total as f32;
+                let done = done as f32 / total as f32;
                 el.child(
                     div()
                         .flex_none()

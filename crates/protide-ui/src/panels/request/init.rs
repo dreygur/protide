@@ -3,6 +3,8 @@ use gpui_component::input::InputState;
 
 pub(super) const DEFAULT_GRAPHQL_QUERY: &str = "query {\n  \n}";
 pub(super) const EMPTY_JSON: &str = "{}";
+/// What the WebSocket message box holds until a request fills it.
+pub(super) const DEFAULT_WS_MESSAGE: &str = "{\"type\": \"hello\"}";
 
 impl<E: WebSocketExecutor> RequestPanel<E> {
     pub fn new(
@@ -53,7 +55,7 @@ impl<E: WebSocketExecutor> RequestPanel<E> {
                 .multi_line(true)
                 .code_editor("json")
                 .line_number(true)
-                .default_value("{\"type\": \"hello\"}")
+                .default_value(DEFAULT_WS_MESSAGE)
         });
         let grpc_message_editor = cx.new(|cx| {
             InputState::new(window, cx)
@@ -214,6 +216,7 @@ impl<E: WebSocketExecutor> RequestPanel<E> {
             sio_payload_editor,
             sio_send_tx: None,
             sio_room_name: String::new(),
+            ws_filter: String::new(),
             sio_active_rooms: Vec::new(),
             sio_generation: 0,
             sio: super::sio_options::SioOptions::default(),
@@ -239,9 +242,7 @@ impl<E: WebSocketExecutor> RequestPanel<E> {
             graphql_schema: GraphqlSchemaState::Idle,
             graphql_schema_search: String::new(),
             console_panel: None,
-            csv_path: None,
-            data_results: Vec::new(),
-            data_running: false,
+            data: Default::default(),
             timeout_input: cx.new(|cx| {
                 InputState::new(window, cx)
                     .default_value("30")

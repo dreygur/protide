@@ -1,20 +1,33 @@
-//! Protide MCP server - JSON-RPC 2.0 over stdio (Model Context Protocol)
+//! Protide MCP server: JSON-RPC 2.0 over stdio (Model Context Protocol)
 //!
 //! Usage: pipe JSON-RPC messages to stdin, one per line.
 //! Responses are written to stdout, one per line.
 //!
 //! Exposed tools:
-//!   - send_request  Execute an HTTP/GraphQL request and return the full response.
+//!   send_request  Execute an HTTP/GraphQL request and return the full response.
 
 use std::collections::HashMap;
-use std::io::{BufRead, Write};
+use std::io::{self, BufRead, Read, Write};
 
 use serde::Deserialize;
 use serde_json::{Value, json};
 
 use protide_core::execution::{ExecutionBody, ExecutionMode, ExecutionRequest};
 
-// ── JSON-RPC response ─────────────────────────────────────────────────────────
+mod schema;
+use schema::{METHODS, TOOL_NAME, tools_list};
+
+const JSONRPC_VERSION: &str = "2.0";
+const PROTOCOL_VERSION: &str = "2024-11-05";
+const PARSE_ERROR: i32 = -32700;
+const INVALID_REQUEST: i32 = -32600;
+const METHOD_NOT_FOUND: i32 = -32601;
+const INVALID_PARAMS: i32 = -32602;
+const REQUEST_TIMEOUT_SECS: u64 = 30;
+/// Maximum accepted length (in bytes) for a single incoming stdin line.
+/// Generous for any legitimate `send_request` payload, but bounded so a
+/// single adversarial line can't force unbounded buffering.
+const MAX_LINE_BYTES: usize = 10 * 1024 * 1024;
 
 #[derive(serde::Serialize)]
 struct Response {
@@ -29,7 +42,7 @@ struct Response {
 impl Response {
     fn ok(id: Value, result: Value) -> Self {
         Self {
-            jsonrpc: "2.0",
+            jsonrpc: JSONRPC_VERSION,
             id,
             result: Some(result),
             error: None,
@@ -37,7 +50,7 @@ impl Response {
     }
     fn rpc_error(id: Value, code: i32, message: &str) -> Self {
         Self {
-            jsonrpc: "2.0",
+            jsonrpc: JSONRPC_VERSION,
             id,
             result: None,
             error: Some(json!({"code": code, "message": message})),
@@ -51,7 +64,15 @@ impl Response {
     }
 }
 
-// ── Tool input types ──────────────────────────────────────────────────────────
+/// How `send_request` sends: plain HTTP unless asked for GraphQL. Any other
+/// value is rejected rather than silently run as HTTP.
+#[derive(Debug, Default, Deserialize)]
+#[serde(rename_all = "lowercase")]
+enum Mode {
+    #[default]
+    Http,
+    Graphql,
+}
 
 #[derive(Debug, Deserialize)]
 struct SendRequestArgs {
@@ -68,9 +89,8 @@ struct SendRequestArgs {
     post_script: String,
     #[serde(default)]
     tests: String,
-    /// Set to "graphql" to use GraphQL mode; omit for plain HTTP
     #[serde(default)]
-    mode: String,
+    mode: Mode,
     #[serde(default)]
     graphql_query: String,
     #[serde(default)]
@@ -85,102 +105,73 @@ struct HeaderPair {
     value: String,
 }
 
-// ── Tool schema ───────────────────────────────────────────────────────────────
-
-fn tools_list() -> Value {
-    json!({
-        "tools": [{
-            "name": "send_request",
-            "description": "Execute an HTTP or GraphQL request. Returns status, headers, body, timing, and test assertion results.",
-            "inputSchema": {
-                "type": "object",
-                "properties": {
-                    "method": {
-                        "type": "string",
-                        "enum": ["GET", "POST", "PUT", "PATCH", "DELETE"],
-                        "description": "HTTP method"
-                    },
-                    "url": {
-                        "type": "string",
-                        "description": "Request URL. Supports {{variable}} substitution with env_vars."
-                    },
-                    "headers": {
-                        "type": "array",
-                        "items": {
-                            "type": "object",
-                            "properties": {
-                                "key": {"type": "string"},
-                                "value": {"type": "string"}
-                            },
-                            "required": ["key", "value"]
-                        }
-                    },
-                    "body": {
-                        "type": "string",
-                        "description": "Request body string (JSON, XML, plain text, etc.)"
-                    },
-                    "env_vars": {
-                        "type": "object",
-                        "additionalProperties": {"type": "string"},
-                        "description": "Variables for {{variable}} substitution in url, headers, and body"
-                    },
-                    "mode": {
-                        "type": "string",
-                        "enum": ["http", "graphql"],
-                        "description": "Request mode. Default: http."
-                    },
-                    "graphql_query": {
-                        "type": "string",
-                        "description": "GraphQL query string (required when mode is graphql)"
-                    },
-                    "graphql_variables": {
-                        "type": "string",
-                        "description": "GraphQL variables as a JSON string"
-                    },
-                    "graphql_operation_name": {
-                        "type": "string",
-                        "description": "GraphQL operation name (optional)"
-                    },
-                    "pre_script": {
-                        "type": "string",
-                        "description": "JavaScript pre-request script. Available globals: request.setUrl(url), request.setHeader(name, value), request.removeHeader(name), request.setBody(body), env.set(name, value), env.get(name), env.has(name), console.log(...)"
-                    },
-                    "post_script": {
-                        "type": "string",
-                        "description": "JavaScript post-response script. Available globals: response.status, response.statusText, response.body, response.headers, response.time, response.size, response.json(), response.getHeader(name), env.set(name, value), console.log(...)"
-                    },
-                    "tests": {
-                        "type": "string",
-                        "description": "JavaScript test assertions. Use expect(value).toBe(x), .toEqual(x), .toBeTruthy(), .toBeFalsy(), .toContain(x), .toHaveLength(n), .toHaveProperty(path, value), .toMatch(pattern), .toBeGreaterThan(n), .toBeLessThan(n), and .not chaining. Example: expect(response.status).toBe(200)"
-                    }
-                },
-                "required": ["method", "url"]
-            }
-        }]
-    })
+/// One line read from the client.
+#[derive(Debug, PartialEq, Eq)]
+enum Incoming {
+    Line(String),
+    /// Longer than `MAX_LINE_BYTES`; the rest of it was skipped unread.
+    TooLong,
+    Eof,
 }
 
-// ── Tool dispatch ─────────────────────────────────────────────────────────────
+/// Discards input up to and including the next newline, a buffer at a time.
+fn skip_line(reader: &mut impl BufRead) -> io::Result<()> {
+    loop {
+        let chunk = reader.fill_buf()?;
+        if chunk.is_empty() {
+            return Ok(());
+        }
+        if let Some(i) = chunk.iter().position(|&b| b == b'\n') {
+            reader.consume(i + 1);
+            return Ok(());
+        }
+        let len = chunk.len();
+        reader.consume(len);
+    }
+}
+
+/// Reads one line, holding at most `MAX_LINE_BYTES + 1` bytes of it.
+fn read_line(reader: &mut impl BufRead) -> io::Result<Incoming> {
+    let mut buf = Vec::new();
+    let limit = MAX_LINE_BYTES as u64 + 1;
+    if reader.by_ref().take(limit).read_until(b'\n', &mut buf)? == 0 {
+        return Ok(Incoming::Eof);
+    }
+    let ended = buf.last() == Some(&b'\n');
+    if !ended && buf.len() > MAX_LINE_BYTES {
+        skip_line(reader)?;
+        return Ok(Incoming::TooLong);
+    }
+    if ended {
+        buf.pop();
+    }
+    Ok(Incoming::Line(String::from_utf8_lossy(&buf).into_owned()))
+}
 
 async fn call_tool(id: Value, params: &Value) -> Response {
     let name = params["name"].as_str().unwrap_or("");
-    if name != "send_request" {
-        return Response::tool_error(id, format!("Unknown tool: {name}"));
+    if name != TOOL_NAME {
+        return Response::rpc_error(id, INVALID_PARAMS, &format!("Unknown tool: {name}"));
     }
 
     let args: SendRequestArgs = match serde_json::from_value(params["arguments"].clone()) {
         Ok(a) => a,
-        Err(e) => return Response::tool_error(id, format!("Invalid arguments: {e}")),
+        Err(e) => {
+            return Response::rpc_error(id, INVALID_PARAMS, &format!("Invalid arguments: {e}"));
+        }
     };
+    if !METHODS.contains(&args.method.as_str()) {
+        let message = format!("Invalid arguments: unsupported method {}", args.method);
+        return Response::rpc_error(id, INVALID_PARAMS, &message);
+    }
 
-    let mode = if args.mode == "graphql" {
-        ExecutionMode::GraphQL {
+    let mode = match args.mode {
+        Mode::Graphql => ExecutionMode::GraphQL {
             query: args.graphql_query,
             variables: args.graphql_variables,
             operation_name: args.graphql_operation_name,
-        }
-    } else {
-        ExecutionMode::Http
+        },
+        Mode::Http => ExecutionMode::Http,
     };
 
     let req = ExecutionRequest {
@@ -197,7 +188,7 @@ async fn call_tool(id: Value, params: &Value) -> Response {
         tests: args.tests,
         env_vars: args.env_vars,
         variable_extractions: vec![],
-        timeout_secs: 30,
+        timeout_secs: REQUEST_TIMEOUT_SECS,
         verify_ssl: true,
         impersonate_browser: false,
     };
@@ -217,83 +208,86 @@ async fn call_tool(id: Value, params: &Value) -> Response {
     }
 }
 
-// ── Main loop ─────────────────────────────────────────────────────────────────
+/// The response to one line, or `None` for a notification or blank line.
+async fn handle(line: &str) -> Option<Response> {
+    if line.trim().is_empty() {
+        return None;
+    }
+    let Ok(msg) = serde_json::from_str::<Value>(line) else {
+        return Some(Response::rpc_error(Value::Null, PARSE_ERROR, "Parse error"));
+    };
+    if msg.is_array() {
+        let message = "Invalid Request: batch requests are not supported";
+        return Some(Response::rpc_error(Value::Null, INVALID_REQUEST, message));
+    }
+    // Notifications (no id field) require no response
+    let id = msg.get("id").cloned()?;
+    let params = msg.get("params").cloned().unwrap_or(Value::Null);
 
-/// Maximum accepted length (in bytes) for a single incoming stdin line.
-/// Generous for any legitimate `send_request` payload, but bounded so a
-/// single adversarial line can't force unbounded buffering.
-const MAX_LINE_BYTES: usize = 10 * 1024 * 1024;
+    Some(match msg["method"].as_str().unwrap_or("") {
+        "initialize" => Response::ok(
+            id,
+            json!({
+                "protocolVersion": PROTOCOL_VERSION,
+                "capabilities": {"tools": {}},
+                "serverInfo": {
+                    "name": "protide",
+                    "version": env!("CARGO_PKG_VERSION")
+                }
+            }),
+        ),
+        "ping" => Response::ok(id, json!({})),
+        "tools/list" => Response::ok(id, tools_list()),
+        "tools/call" => call_tool(id, &params).await,
+        _ => Response::rpc_error(id, METHOD_NOT_FOUND, "Method not found"),
+    })
+}
+
+fn reply(out: &mut impl Write, resp: &Response) -> io::Result<()> {
+    serde_json::to_writer(&mut *out, resp)?;
+    writeln!(out)?;
+    out.flush()
+}
 
 #[tokio::main]
 async fn main() {
-    let stdin = std::io::stdin();
-    let mut stdout = std::io::stdout();
+    let mut input = io::stdin().lock();
+    let mut out = io::stdout().lock();
 
-    for line in stdin.lock().lines() {
-        let line = match line {
-            Ok(l) if !l.trim().is_empty() => l,
-            _ => continue,
-        };
-
-        if line.len() > MAX_LINE_BYTES {
-            let resp = Response::rpc_error(
-                Value::Null,
-                -32600,
-                "Invalid Request: line exceeds maximum allowed size",
-            );
-            let _ = writeln!(stdout, "{}", serde_json::to_string(&resp).unwrap());
-            let _ = stdout.flush();
-            continue;
-        }
-
-        let msg: Value = match serde_json::from_str(&line) {
-            Ok(v) => v,
-            Err(_) => {
-                let resp = Response::rpc_error(Value::Null, -32700, "Parse error");
-                let _ = writeln!(stdout, "{}", serde_json::to_string(&resp).unwrap());
-                let _ = stdout.flush();
-                continue;
+    loop {
+        let resp = match read_line(&mut input) {
+            Ok(Incoming::Eof) => break,
+            Ok(Incoming::TooLong) => {
+                let message = "Invalid Request: line exceeds maximum allowed size";
+                Some(Response::rpc_error(Value::Null, INVALID_REQUEST, message))
+            }
+            Ok(Incoming::Line(line)) => handle(&line).await,
+            Err(e) => {
+                eprintln!("[-] reading stdin failed: {e}");
+                break;
             }
         };
-
-        if msg.is_array() {
-            let resp = Response::rpc_error(
-                Value::Null,
-                -32600,
-                "Invalid Request: batch requests are not supported",
-            );
-            let _ = writeln!(stdout, "{}", serde_json::to_string(&resp).unwrap());
-            let _ = stdout.flush();
-            continue;
+        if let Some(resp) = resp
+            && let Err(e) = reply(&mut out, &resp)
+        {
+            eprintln!("[-] writing stdout failed: {e}");
+            break;
         }
+    }
+}
 
-        // Notifications (no id field) require no response
-        let id = match msg.get("id").cloned() {
-            Some(id) => id,
-            None => continue,
-        };
+#[cfg(test)]
+mod tests {
+    use super::*;
 
-        let method = msg["method"].as_str().unwrap_or("");
-        let params = msg.get("params").cloned().unwrap_or(Value::Null);
-
-        let resp = match method {
-            "initialize" => Response::ok(
-                id,
-                json!({
-                    "protocolVersion": "2024-11-05",
-                    "capabilities": {"tools": {}},
-                    "serverInfo": {
-                        "name": "protide",
-                        "version": env!("CARGO_PKG_VERSION")
-                    }
-                }),
-            ),
-            "tools/list" => Response::ok(id, tools_list()),
-            "tools/call" => call_tool(id, &params).await,
-            _ => Response::rpc_error(id, -32601, "Method not found"),
-        };
-
-        let _ = writeln!(stdout, "{}", serde_json::to_string(&resp).unwrap());
-        let _ = stdout.flush();
+    /// FIXED: the size check ran after `lines()` had buffered the whole line,
+    /// so an endless line was read into memory until the process died.
+    #[test]
+    fn an_overlong_line_is_cut_at_the_limit_and_skipped() {
+        let endless = io::repeat(b'a').take(3 * MAX_LINE_BYTES as u64);
+        let mut input = io::BufReader::new(endless.chain(&b"\n{}\n"[..]));
+        assert_eq!(read_line(&mut input).unwrap(), Incoming::TooLong);
+        assert_eq!(read_line(&mut input).unwrap(), Incoming::Line("{}".into()));
+        assert_eq!(read_line(&mut input).unwrap(), Incoming::Eof);
     }
 }

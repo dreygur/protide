@@ -113,40 +113,7 @@ fn collect_http_files(dir: &Path, out: &mut Vec<std::path::PathBuf>, depth: usiz
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::path::PathBuf;
-
-    /// Unique scratch directory for one test - derived from pid + a monotonic
-    /// timestamp so concurrent tests (and concurrent `cargo test` runs) never
-    /// collide on a fixed path. The counter separates tests started within
-    /// one clock tick, which the timestamp alone does not.
-    struct Scratch(PathBuf);
-
-    impl Scratch {
-        fn new() -> Self {
-            static COUNTER: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-            let n = COUNTER.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-            let nanos = std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .unwrap()
-                .as_nanos();
-            let dir = std::env::temp_dir()
-                .join(format!("protide-lsp-ws-{}-{nanos}-{n}", std::process::id()));
-            std::fs::create_dir_all(&dir).unwrap();
-            Self(dir)
-        }
-
-        fn write(&self, rel: &str, content: &str) {
-            let path = self.0.join(rel);
-            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
-            std::fs::write(path, content).unwrap();
-        }
-    }
-
-    impl Drop for Scratch {
-        fn drop(&mut self) {
-            let _ = std::fs::remove_dir_all(&self.0);
-        }
-    }
+    use crate::test_support::Scratch;
 
     /// REGRESSION: macOS clocks tick in microseconds, so two parallel tests
     /// got the same pid and nanos name and saw each other's files.

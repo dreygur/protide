@@ -3,8 +3,10 @@
 //! Parses tokenized .http content into structured Request objects.
 
 use crate::ast::*;
+use crate::body_escape;
 use crate::error::ParseError;
 use crate::lexer::{Lexer, ScriptType, Token, TokenSpan};
+use crate::line_kind::is_header_name;
 
 /// Parser for .http files
 pub struct Parser<'a> {
@@ -174,23 +176,7 @@ impl<'a> Parser<'a> {
                 self.advance();
             }
 
-            let body = if body_lines.is_empty() {
-                None
-            } else {
-                // Trim trailing empty lines from body
-                while body_lines
-                    .last()
-                    .map(|s| s.trim().is_empty())
-                    .unwrap_or(false)
-                {
-                    body_lines.pop();
-                }
-                if body_lines.is_empty() {
-                    None
-                } else {
-                    Some(body_lines.join("\n"))
-                }
-            };
+            let body = body_escape::unescape_body(&body_lines);
 
             // Parse post-body annotations and scripts
             self.skip_empty_lines();
@@ -303,20 +289,9 @@ fn parse_protocol(s: &str) -> Option<Protocol> {
 /// exactly like an enabled one. Returns `None` for comments that don't
 /// look like a header, so freeform comments are left untouched.
 fn parse_disabled_header(text: &str) -> Option<(String, String)> {
-    let colon_pos = text.find(':')?;
-    let key = text[..colon_pos].trim();
-    let value = text[colon_pos + 1..].trim();
-
-    if key.is_empty()
-        || key.contains(' ')
-        || !key
-            .chars()
-            .all(|c| c.is_alphanumeric() || c == '-' || c == '_')
-    {
-        return None;
-    }
-
-    Some((key.to_string(), value.to_string()))
+    let (key, value) = text.split_once(':')?;
+    let key = key.trim();
+    is_header_name(key).then(|| (key.to_string(), value.trim().to_string()))
 }
 
 #[cfg(test)]

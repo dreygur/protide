@@ -1,7 +1,11 @@
 //! Serializes a [`Request`] back to .http text the parser reads back.
 
 use crate::ast::{Protocol, Request};
-use crate::body_escape;
+use crate::body_escape::{escape_body, escape_script};
+use crate::line_kind::{is_header_char, leading_var};
+
+/// Stands in for a header name character the lexer would not read back.
+const KEY_FILLER: char = '-';
 
 fn protocol_name(protocol: Protocol) -> &'static str {
     match protocol {
@@ -21,21 +25,24 @@ pub fn single_line(text: &str) -> String {
     text.replace(['\r', '\n'], " ")
 }
 
-/// A header name the lexer reads back as one: ASCII letters, digits, `-`
-/// and `_`, the subset of RFC 9110 token characters the lexer accepts. Any
-/// other character, such as a leading `#` or `@`, a `:` or whitespace,
-/// would turn the line into a comment, an annotation or a different header,
-/// so it becomes `-`.
+/// A header name the lexer reads back as one: RFC 9110 token characters and
+/// `{{variable}}`s. Any other character, such as `@`, a `:` or whitespace,
+/// would turn the line into an annotation or a different header, and a
+/// leading `#` would make it a comment, so those become `-`.
 fn header_key(key: &str) -> String {
-    key.chars()
-        .map(|c| {
-            if c.is_ascii_alphanumeric() || c == '-' || c == '_' {
-                c
-            } else {
-                '-'
-            }
-        })
-        .collect()
+    let mut out = String::with_capacity(key.len());
+    let mut rest = key;
+    while let Some(c) = rest.chars().next() {
+        if let Some(var) = leading_var(rest) {
+            out.push_str(var);
+            rest = &rest[var.len()..];
+            continue;
+        }
+        let keep = is_header_char(c) && !(out.is_empty() && c == '#');
+        out.push(if keep { c } else { KEY_FILLER });
+        rest = &rest[c.len_utf8()..];
+    }
+    out
 }
 
 /// Bodies and scripts are parsed as lines joined by `\n`, so a trailing
@@ -91,8 +98,7 @@ impl Request {
         }
         if let Some(body) = &self.body {
             out.push('\n');
-            let lines: Vec<String> = body.split('\n').map(body_escape::escape).collect();
-            push_section(&mut out, &lines.join("\n"));
+            push_section(&mut out, &escape_body(body));
         }
         if !meta.variable_extractions.is_empty() {
             out.push('\n');
@@ -114,7 +120,7 @@ impl Request {
         for (marker, script) in scripts {
             if let Some(script) = script {
                 out.push_str(&format!("{gap}# @{marker}\n"));
-                push_section(&mut out, script);
+                push_section(&mut out, &escape_script(script));
                 gap = "";
             }
         }
@@ -286,5 +292,97 @@ mod tests {
         assert_eq!(back.len(), 1, "{written}");
         assert_eq!(back[0].body.as_deref(), Some(body), "{written}");
         assert!(back[0].scripts.pre_script.is_none() && back[0].scripts.tests.is_none());
+    }
+
+    /// FIXED: a body whose first line read as a header, URL or request line
+    /// came back as that, so a saved YAML or plain text body broke the file.
+    #[test]
+    fn a_body_shaped_like_a_request_part_round_trips() {
+        for body in [
+            "name: John",
+            "app.name: x",
+            "Get ready now",
+            "https://a.test/x",
+            "\\GET kept",
+        ] {
+            let mut req = Request::new(HttpMethod::Post, "https://x.test".into());
+            req.body = Some(body.into());
+            let written = req.to_http();
+            let back = crate::parse(&written).unwrap_or_else(|e| panic!("{e:?}\n{written}"));
+            assert_eq!(back.len(), 1, "{written}");
+            assert_eq!(back[0].body.as_deref(), Some(body), "{written}");
+        }
+    }
+
+    /// FIXED: a script line starting with `###` or `# @` ended the script, so
+    /// the rest of it was read as a body and the file stopped parsing.
+    #[test]
+    fn script_lines_shaped_like_markers_round_trip() {
+        let script = "const s = `\n### Heading\n  # @set a = b\n\\### kept\n`;";
+        let mut req = Request::new(HttpMethod::Get, "https://x.test".into());
+        req.scripts.pre_script = Some(script.into());
+        req.scripts.tests = Some(script.into());
+        let written = req.to_http();
+        let back = crate::parse(&written).unwrap_or_else(|e| panic!("{e:?}\n{written}"));
+        assert_eq!(back.len(), 1, "{written}");
+        assert_eq!(back[0].scripts.pre_script.as_deref(), Some(script));
+        assert_eq!(back[0].scripts.tests.as_deref(), Some(script));
+    }
+
+    /// FIXED: RFC 9110 token characters such as `.`, `!` and `+` were turned
+    /// into `-`, so a saved `X.Trace` header came back as `X-Trace`.
+    #[test]
+    fn rfc_token_header_names_round_trip() {
+        let keys = ["X.Trace", "X!Bang", "X+Plus", "a'b*c|d~e^f`g$h%i&j#k"];
+        let mut req = Request::new(HttpMethod::Get, "https://x.test".into());
+        req.headers = keys.iter().map(|k| KeyValue::new(*k, "1")).collect();
+        req.headers.push(KeyValue::new("#lead", "2"));
+        let back = &crate::parse(&req.to_http()).unwrap()[0];
+        let names: Vec<_> = back.headers.iter().map(|h| h.key.as_str()).collect();
+        assert_eq!(names[..keys.len()], keys);
+        assert_eq!(
+            names.len(),
+            keys.len() + 1,
+            "a leading `#` must not hide a header"
+        );
+    }
+
+    /// FIXED: a header name holding a `{{variable}}`, which the client
+    /// substitutes, was read as body text and written as `--name--`.
+    #[test]
+    fn a_variable_in_a_header_name_round_trips() {
+        let mut req = Request::new(HttpMethod::Get, "https://x.test".into());
+        req.headers = vec![
+            KeyValue::new("{{name}}", "v"),
+            KeyValue::new("X-{{env}}-Id", "1"),
+        ];
+        let back = &crate::parse(&req.to_http()).unwrap()[0];
+        assert_eq!(back.headers, req.headers);
+        let url = &crate::parse("GET\n{{host}}:8080/x\n").unwrap()[0].url;
+        assert_eq!(url, "{{host}}:8080/x", "URL position still wins");
+    }
+
+    /// FIXED: a body line holding only spaces lost them on read.
+    #[test]
+    fn whitespace_only_body_lines_are_kept() {
+        let body = "x\n   \ny";
+        let mut req = Request::new(HttpMethod::Post, "https://x.test".into());
+        req.body = Some(body.into());
+        let back = &crate::parse(&req.to_http()).unwrap()[0];
+        assert_eq!(back.body.as_deref(), Some(body));
+    }
+
+    /// FIXED: blank lines opening or closing a body, its final newline
+    /// included, were dropped on read.
+    #[test]
+    fn blank_lines_at_the_edges_of_a_body_round_trip() {
+        for body in ["\n\nx", "x\n", "x\n\n", "\\", "\\\n\\\\", "", "  \nx\n\t"] {
+            let mut req = Request::new(HttpMethod::Post, "https://x.test".into());
+            req.body = Some(body.into());
+            req.scripts.tests = Some("expect(1);".into());
+            let written = req.to_http();
+            let back = &crate::parse(&written).unwrap_or_else(|e| panic!("{e:?}\n{written}"))[0];
+            assert_eq!(back.body.as_deref(), Some(body), "{written}");
+        }
     }
 }

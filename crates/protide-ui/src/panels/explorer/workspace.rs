@@ -13,6 +13,26 @@ pub(super) fn read_request(
 }
 
 impl ExplorerPanel {
+    /// Record the open workspace's draft, location, folds and environment in
+    /// `session`, so reopening it later picks up where it was left.
+    fn remember_workspace(&self, session: &mut crate::session::SessionState, cx: &Context<Self>) {
+        let Some(current) = &self.workspace_path else {
+            return;
+        };
+        let rp = self.request_panel.as_ref().map(|rp| rp.read(cx));
+        let draft = rp.map(|rp| rp.capture_draft(cx));
+        let location = rp.and_then(|rp| rp.loaded_location());
+        let entry = session
+            .workspaces
+            .entry(current.to_string_lossy().to_string())
+            .or_default();
+        entry.active_request = location.as_ref().map_or(0, |l| l.1);
+        entry.active_file = location.map(|l| l.0);
+        entry.draft = draft;
+        entry.expanded_folders = self.collect_expanded();
+        entry.active_env = self.env_state.active().map(|e| e.name.clone());
+    }
+
     /// Load collection from a specific path (full workspace switch with session save)
     pub fn load_collection_from_path(&mut self, path: PathBuf, cx: &mut Context<Self>) {
         if !path.is_dir() {
@@ -21,22 +41,7 @@ impl ExplorerPanel {
 
         let new_key = path.to_string_lossy().to_string();
         let mut session = crate::session::load();
-
-        // Persist state for the workspace we're leaving
-        if let Some(ref current) = self.workspace_path.clone() {
-            let rp = self.request_panel.as_ref().map(|rp| rp.read(cx));
-            let draft = rp.map(|rp| rp.capture_draft(cx));
-            let location = rp.and_then(|rp| rp.loaded_location());
-            let entry = session
-                .workspaces
-                .entry(current.to_string_lossy().to_string())
-                .or_default();
-            entry.active_request = location.as_ref().map_or(0, |l| l.1);
-            entry.active_file = location.map(|l| l.0);
-            entry.draft = draft;
-            entry.expanded_folders = self.collect_expanded();
-            entry.active_env = self.env_state.active().map(|e| e.name.clone());
-        }
+        self.remember_workspace(&mut session, cx);
 
         session.current_workspace = Some(path.clone());
         let saved_entry = session.workspaces.get(&new_key).cloned();
@@ -202,9 +207,25 @@ impl ExplorerPanel {
     }
 
     /// Close the open project / workspace folder
+    /// Close the workspace and forget it as the one to reopen at launch.
     pub(super) fn close_project(&mut self, cx: &mut Context<Self>) {
+        let mut session = crate::session::load();
+        self.remember_workspace(&mut session, cx);
+        session.current_workspace = None;
+        crate::session::save_bg(session);
+        self.forget_workspace(cx);
+    }
+
+    /// Drop everything loaded from the workspace: its tree, environments,
+    /// history, watcher and selection, so none of it outlives the project.
+    pub(super) fn forget_workspace(&mut self, cx: &mut Context<Self>) {
         self.workspace_path = None;
         self.collection_items.clear();
+        self.env_state = EnvironmentState::new();
+        cx.set_global(RequestHistory::new());
+        self.workspace_watcher = None;
+        self.selected_item = None;
+        self.selected_request = None;
         self.show_view(SidebarView::Collections, cx);
         cx.notify();
     }

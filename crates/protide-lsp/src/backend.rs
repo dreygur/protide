@@ -1,4 +1,5 @@
 use std::collections::HashMap;
+use std::path::PathBuf;
 use std::sync::{Arc, OnceLock};
 use tokio::sync::RwLock;
 use tower_lsp::jsonrpc::Result;
@@ -13,9 +14,16 @@ use crate::hover::hover_at;
 use crate::inlay_hints::inlay_hints;
 use crate::semantic_tokens::tokenize;
 use crate::symbols::{
-    document_symbols, goto_definition_at, parse_annotation_value, prepare_rename_at, rename_symbol,
+    depends_at, document_symbols, goto_definition_at, prepare_rename_at, rename_symbol,
 };
 use crate::workspace::{workspace_goto_depends, workspace_symbols};
+
+/// Text of a document the editor has not opened. Only `file:` URIs name a
+/// file; the path is decoded from the URI, not taken from its escaped form.
+async fn read_uri(uri: &Url) -> Option<String> {
+    let path = uri.to_file_path().ok()?;
+    tokio::fs::read_to_string(path).await.ok()
+}
 
 pub struct HttpLsp {
     pub client: Client,
@@ -33,15 +41,29 @@ impl HttpLsp {
     }
 
     pub async fn get_content(&self, uri: &Url) -> Option<String> {
-        let docs = self.docs.read().await;
-        docs.get(uri)
-            .cloned()
-            .or_else(|| std::fs::read_to_string(uri.path()).ok())
+        if let Some(text) = self.docs.read().await.get(uri) {
+            return Some(text.clone());
+        }
+        read_uri(uri).await
+    }
+
+    fn root_path(&self) -> Option<PathBuf> {
+        self.root_uri.get()?.to_file_path().ok()
     }
 
     async fn publish_diags(&self, uri: Url, content: &str) {
-        let diags = compute_diagnostics(content);
-        self.client.publish_diagnostics(uri, diags, None).await;
+        let root = self.root_path();
+        let content = content.to_string();
+        // A workspace scan reads files, so it runs off the async workers.
+        let task =
+            tokio::task::spawn_blocking(move || compute_diagnostics(&content, root.as_deref()));
+        match task.await {
+            Ok(diags) => self.client.publish_diagnostics(uri, diags, None).await,
+            Err(e) => {
+                let message = format!("diagnostics failed: {e}");
+                self.client.log_message(MessageType::ERROR, message).await;
+            }
+        }
     }
 }
 
@@ -203,9 +225,8 @@ impl LanguageServer for HttpLsp {
 
         // Multi-file: @depends not found in same file - search workspace
         if let Some(line) = content.lines().nth(pos.line as usize)
-            && let Some(dep) = parse_annotation_value(line.trim_start(), "# @depends")
-            && let Some(root) = self.root_uri.get()
-            && let Ok(root_path) = root.to_file_path()
+            && let Some(dep) = depends_at(line, pos.character as usize)
+            && let Some(root_path) = self.root_path()
         {
             return Ok(workspace_goto_depends(&root_path, dep));
         }
@@ -217,10 +238,7 @@ impl LanguageServer for HttpLsp {
         &self,
         params: WorkspaceSymbolParams,
     ) -> Result<Option<Vec<SymbolInformation>>> {
-        let Some(root) = self.root_uri.get() else {
-            return Ok(None);
-        };
-        let Ok(root_path) = root.to_file_path() else {
+        let Some(root_path) = self.root_path() else {
             return Ok(None);
         };
         let symbols = workspace_symbols(&root_path, &params.query);
@@ -285,5 +303,23 @@ impl LanguageServer for HttpLsp {
         };
         let hints = inlay_hints(&content, params.range);
         Ok(if hints.is_empty() { None } else { Some(hints) })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::test_support::Scratch;
+
+    /// FIXED: the fallback read the URI's escaped path, so a file under a
+    /// folder with a space in its name could not be read.
+    #[tokio::test]
+    async fn an_unopened_file_with_a_space_in_its_path_is_read() {
+        let s = Scratch::new();
+        s.write("My Docs/a.http", "GET https://x.com\n");
+        let uri = Url::from_file_path(s.0.join("My Docs/a.http")).unwrap();
+        assert_eq!(read_uri(&uri).await.as_deref(), Some("GET https://x.com\n"));
+        let untitled = Url::parse("untitled:Untitled-1").unwrap();
+        assert!(read_uri(&untitled).await.is_none());
     }
 }

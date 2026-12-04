@@ -5,6 +5,25 @@ use rquickjs::{Ctx, Object};
 use crate::scripting::context::ScriptContext;
 use crate::scripting::results::{ScriptError, ScriptOutcome, TestResult};
 
+/// Replay the script's ordered `env.set` / `env.remove` calls into the final
+/// state of each key: `(sets, removals)`, disjoint, each in the order of the
+/// key's last call. Applying both in any order gives the script's result.
+fn fold_env_ops(ops: &rquickjs::Array) -> (Vec<(String, String)>, Vec<String>) {
+    let mut sets: Vec<(String, String)> = Vec::new();
+    let mut removals: Vec<String> = Vec::new();
+    for op in ops.iter::<rquickjs::Array>().flatten() {
+        let kind: String = op.get(0).unwrap_or_default();
+        let key: String = op.get(1).unwrap_or_default();
+        sets.retain(|(k, _)| *k != key);
+        removals.retain(|k| *k != key);
+        match kind.as_str() {
+            "set" => sets.push((key, op.get(2).unwrap_or_default())),
+            _ => removals.push(key),
+        }
+    }
+    (sets, removals)
+}
+
 /// Extract results from JS `__storage` back into the Rust `ScriptContext`.
 pub(super) fn extract_results(
     ctx: &Ctx<'_>,
@@ -48,30 +67,11 @@ pub(super) fn extract_results(
     }
     script_ctx.test_results = test_results.clone();
 
-    // Env changes
-    let env_arr: rquickjs::Array = storage
-        .get("envChanges")
+    let ops: rquickjs::Array = storage
+        .get("envOps")
         .map_err(|e| ScriptError::new(format!("{}", e)))?;
-    let mut env_changes = Vec::new();
-    for i in 0..env_arr.len() {
-        if let Ok(pair) = env_arr.get::<rquickjs::Array>(i) {
-            let key: String = pair.get(0).unwrap_or_default();
-            let value: String = pair.get(1).unwrap_or_default();
-            env_changes.push((key.clone(), value.clone()));
-            script_ctx.env.insert(key, value);
-        }
-    }
+    let (env_changes, env_removals) = fold_env_ops(&ops);
     script_ctx.env_changes = env_changes.clone();
-
-    // Env removals
-    let removals_arr: rquickjs::Array = storage
-        .get("envRemovals")
-        .map_err(|e| ScriptError::new(format!("{}", e)))?;
-    for i in 0..removals_arr.len() {
-        if let Ok(key) = removals_arr.get::<String>(i) {
-            script_ctx.remove_env(&key);
-        }
-    }
 
     // Request modifications
     let mods: Object = storage
@@ -108,12 +108,15 @@ pub(super) fn extract_results(
     let body: Option<String> = mods.get("body").ok();
     script_ctx.modified_request.body = body;
 
-    Ok(ScriptOutcome {
+    let outcome = ScriptOutcome {
         success: true,
         error: None,
         test_results,
         console_output,
         modified_request: script_ctx.modified_request.clone(),
         env_changes,
-    })
+        env_removals,
+    };
+    outcome.apply_env(&mut script_ctx.env);
+    Ok(outcome)
 }

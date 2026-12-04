@@ -4,6 +4,20 @@
 
 use std::path::PathBuf;
 
+/// What the request panel tells its subscribers.
+#[derive(Clone, Debug)]
+pub enum RequestEvent {
+    /// An HTTP style send got a response. `name` is the request's `@name`,
+    /// else its URL; `url` is as written, so it carries no resolved secrets.
+    HttpFinished {
+        name: String,
+        status: u16,
+        time_ms: u64,
+        method: String,
+        url: String,
+    },
+}
+
 /// Key-value pair for headers, params, etc.
 #[derive(Clone, Default)]
 pub struct KeyValuePair {
@@ -25,6 +39,7 @@ pub enum PendingEditor {
     GrpcMessage,
     TrpcParams,
     SioPayload,
+    WsMessage,
     TrpcPgResult,
     TrpcPgAddInput,
     TrpcPgEditInput,
@@ -74,6 +89,7 @@ pub enum EditTarget {
     SioLeaveEvent,
     SioNamespaceInput,
     SioFilter,
+    WsFilter,
     GqlOperation,
     GqlSchemaSearch,
 }
@@ -244,6 +260,8 @@ pub enum SioConnectionState {
     Disconnected,
     Connecting,
     Connected,
+    /// The connection failed or dropped with an error; Connect retries.
+    Error,
 }
 
 /// Result row from a data-driven CSV test run

@@ -1,6 +1,21 @@
 use super::super::request_utils::url_encode;
 use super::*;
 
+/// Whether `method` carries a request body.
+pub(super) fn sends_body(method: &HttpMethod) -> bool {
+    matches!(
+        method,
+        HttpMethod::Post | HttpMethod::Put | HttpMethod::Patch | HttpMethod::Custom(_)
+    )
+}
+
+/// A file form row with a file picked; a row without one sends nothing.
+fn picked_file(field: &FormField) -> Option<&std::path::PathBuf> {
+    (field.field_type == FormFieldType::File)
+        .then_some(field.file_path.as_ref())
+        .flatten()
+}
+
 impl<E: WebSocketExecutor> RequestPanel<E> {
     /// Add the body type's Content-Type for a text body unless the user set
     /// one. Multipart is left alone: reqwest adds it with the boundary.
@@ -15,6 +30,55 @@ impl<E: WebSocketExecutor> RequestPanel<E> {
         }
     }
 
+    /// Whether the form body has an enabled file row with a file picked,
+    /// which makes it multipart.
+    pub(super) fn has_form_files(&self) -> bool {
+        self.body_type == BodyType::Form
+            && self
+                .form_data
+                .iter()
+                .any(|f| f.enabled && picked_file(f).is_some())
+    }
+
+    /// The enabled text rows of the form, url encoded after `substitute`.
+    pub(super) fn urlencoded_form<F>(&self, substitute: &F) -> String
+    where
+        F: Fn(&str) -> String,
+    {
+        self.form_data
+            .iter()
+            .filter(|f| f.enabled && !f.key.is_empty() && f.field_type != FormFieldType::File)
+            .map(|f| {
+                let key = url_encode(&substitute(&f.key));
+                format!("{key}={}", url_encode(&substitute(&f.value)))
+            })
+            .collect::<Vec<_>>()
+            .join("&")
+    }
+
+    fn multipart_form<F>(&self, substitute: &F) -> Vec<FormPart>
+    where
+        F: Fn(&str) -> String,
+    {
+        self.form_data
+            .iter()
+            .filter(|f| f.enabled && !f.key.is_empty())
+            .filter_map(|f| {
+                let value = match f.field_type {
+                    FormFieldType::Text => FormPartValue::Text(substitute(&f.value)),
+                    FormFieldType::File => FormPartValue::File(picked_file(f)?.clone()),
+                };
+                Some(FormPart {
+                    name: substitute(&f.key),
+                    value,
+                })
+            })
+            .collect()
+    }
+
+    /// The body to send. A binary file is not read here: the send reads it
+    /// off the UI thread (see `execution_http.rs`), so this returns no body
+    /// for it.
     pub(super) fn build_execution_body<F>(
         &self,
         is_graphql_mode: bool,
@@ -25,73 +89,23 @@ impl<E: WebSocketExecutor> RequestPanel<E> {
     where
         F: Fn(&str) -> String,
     {
-        let binary_file_path = self.binary_file_path.clone();
-        let has_files = self.body_type == BodyType::Form
-            && self
-                .form_data
-                .iter()
-                .any(|f| f.enabled && f.field_type == FormFieldType::File && f.file_path.is_some());
-
-        let form_fields: Vec<(String, String, Option<std::path::PathBuf>, bool)> =
-            if self.body_type == BodyType::Form {
-                self.form_data
-                    .iter()
-                    .filter(|f| f.enabled && !f.key.is_empty())
-                    .map(|f| {
-                        (
-                            substitute(&f.key),
-                            substitute(&f.value),
-                            f.file_path.clone(),
-                            f.field_type == FormFieldType::File,
-                        )
-                    })
-                    .collect()
-            } else {
-                Vec::new()
-            };
-
-        if is_graphql_mode {
-            ExecutionBody::None
-        } else if matches!(
-            method,
-            HttpMethod::Post | HttpMethod::Put | HttpMethod::Patch | HttpMethod::Custom(_)
-        ) {
-            match self.body_type {
-                BodyType::Form if !has_files => {
-                    let s = form_fields
-                        .iter()
-                        .filter(|(_, _, _, is_file)| !is_file)
-                        .map(|(k, v, _, _)| format!("{}={}", url_encode(k), url_encode(v)))
-                        .collect::<Vec<_>>()
-                        .join("&");
-                    if s.is_empty() {
-                        ExecutionBody::None
-                    } else {
-                        ExecutionBody::Text(s)
-                    }
-                }
-                BodyType::Form => ExecutionBody::Multipart(
-                    form_fields
-                        .iter()
-                        .map(|(k, v, path, is_file)| FormPart {
-                            name: k.clone(),
-                            value: if *is_file {
-                                FormPartValue::File(path.clone().unwrap_or_default())
-                            } else {
-                                FormPartValue::Text(v.clone())
-                            },
-                        })
-                        .collect(),
-                ),
-                BodyType::Binary => binary_file_path
-                    .as_ref()
-                    .and_then(|p| std::fs::read(p).ok())
-                    .map(ExecutionBody::Binary)
-                    .unwrap_or(ExecutionBody::None),
-                _ => ExecutionBody::Text(substitute(body_content)),
+        if is_graphql_mode || !sends_body(method) {
+            return ExecutionBody::None;
+        }
+        match self.body_type {
+            BodyType::Form if self.has_form_files() => {
+                ExecutionBody::Multipart(self.multipart_form(substitute))
             }
-        } else {
-            ExecutionBody::None
+            BodyType::Form => {
+                let encoded = self.urlencoded_form(substitute);
+                if encoded.is_empty() {
+                    ExecutionBody::None
+                } else {
+                    ExecutionBody::Text(encoded)
+                }
+            }
+            BodyType::Binary => ExecutionBody::None,
+            _ => ExecutionBody::Text(substitute(body_content)),
         }
     }
 }

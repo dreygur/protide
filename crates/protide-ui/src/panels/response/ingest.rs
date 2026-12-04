@@ -59,15 +59,35 @@ impl ResponsePanel {
         self.body_pending = Some((body_text, language));
 
         self.json_value = serde_json::from_str::<serde_json::Value>(&response.body).ok();
-        self.json_tree_collapsed.clear();
-        self.expanded_strings.clear();
-        // Header and JSON selections are offsets into the old response.
-        self.text_selection.clear();
-        self.rebuild_json_rows();
+        self.reset_derived_state();
 
         self.response = Some(response);
         self.loading = false;
         self.error = None;
+        cx.notify();
+    }
+
+    /// Forget what was derived from the last response: folds, selections
+    /// (offsets into its text) and the Extract tab's result.
+    fn reset_derived_state(&mut self) {
+        self.json_tree_collapsed.clear();
+        self.expanded_strings.clear();
+        self.text_selection.clear();
+        self.extraction_result = None;
+        self.extraction_text = SharedString::default();
+        self.rebuild_json_rows();
+    }
+
+    /// Drop the response and everything derived from it, so nothing stale
+    /// stays copyable once the panel shows empty.
+    pub(super) fn clear_response(&mut self, cx: &mut Context<Self>) {
+        self.response = None;
+        self.json_value = None;
+        self.raw_body.clear();
+        self.formatted_body.clear();
+        self.formatted_lang.clear();
+        self.body_pending = Some((String::new(), String::new()));
+        self.reset_derived_state();
         cx.notify();
     }
 

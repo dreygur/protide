@@ -3,6 +3,8 @@ use std::collections::HashSet;
 use gpui::SharedString;
 use serde_json::Value;
 
+use super::lines::without_controls;
+
 #[derive(Clone, Debug)]
 pub enum PrimVal {
     Null,
@@ -57,6 +59,12 @@ fn is_block(value: &Value) -> bool {
     }
 }
 
+/// The path of child `key` of the block at `path`, a JSON Pointer: `~` and
+/// `/` in a key are escaped, so a key holding `/` never names a nested block.
+fn child_path(path: &str, key: &str) -> String {
+    format!("{path}/{}", key.replace('~', "~0").replace('/', "~1"))
+}
+
 /// Rows `value` flattens to with nothing folded, counted without building them.
 pub(crate) fn row_count(value: &Value) -> usize {
     match value {
@@ -78,12 +86,12 @@ pub(crate) fn nested_paths(value: &Value, path: &str, out: &mut HashSet<String>)
     match value {
         Value::Array(arr) => {
             for (i, item) in arr.iter().enumerate() {
-                visit(item, format!("{}/{}", path, i));
+                visit(item, child_path(path, &i.to_string()));
             }
         }
         Value::Object(obj) => {
             for (k, v) in obj {
-                visit(v, format!("{}/{}", path, k));
+                visit(v, child_path(path, k));
             }
         }
         _ => {}
@@ -164,11 +172,7 @@ pub fn flatten_json(
             },
         }),
         Value::String(s) => {
-            let san: String = s
-                .chars()
-                .map(|c| if c.is_control() { ' ' } else { c })
-                .collect();
-            let display = SharedString::new(format!("\"{}\"", san));
+            let display = SharedString::new(format!("\"{}\"", without_controls(s)));
             rows.push(JsonRow {
                 depth,
                 kind: RowKind::Leaf {
@@ -219,7 +223,7 @@ pub fn flatten_json(
                     item,
                     depth + 1,
                     None,
-                    &format!("{}/{}", path, i),
+                    &child_path(path, &i.to_string()),
                     collapsed,
                     rows,
                 );
@@ -267,7 +271,7 @@ pub fn flatten_json(
                     v,
                     depth + 1,
                     Some(k.clone()),
-                    &format!("{}/{}", path, k),
+                    &child_path(path, k),
                     collapsed,
                     rows,
                 );
@@ -277,5 +281,51 @@ pub fn flatten_json(
                 kind: RowKind::Close { arr: false },
             });
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn rows_of(value: &Value, collapsed: &HashSet<String>) -> Vec<JsonRow> {
+        let mut rows = Vec::new();
+        flatten_json(value, 0, None, "", collapsed, &mut rows);
+        rows
+    }
+
+    fn fold_path(row: &JsonRow) -> Option<&str> {
+        match &row.kind {
+            RowKind::Open { path, .. } | RowKind::Folded { path, .. } => Some(path),
+            _ => None,
+        }
+    }
+
+    // FIXED: a key holding "/" built the same fold path as two nested keys,
+    // so folding {"a/b": ..} folded {"a": {"b": ..}} too.
+    #[test]
+    fn a_key_with_a_slash_folds_only_its_own_block() {
+        let value = serde_json::json!({ "a/b": { "x": 1 }, "a": { "b": { "y": 2 } } });
+        let paths: Vec<String> = rows_of(&value, &HashSet::new())
+            .iter()
+            .filter_map(fold_path)
+            .map(str::to_string)
+            .collect();
+        let unique: HashSet<&String> = paths.iter().collect();
+        assert_eq!(unique.len(), paths.len(), "{paths:?}");
+    }
+
+    // FIXED: keys were drawn raw, so a newline or tab in a key broke the row
+    // the way string values were already kept from doing. Copying still
+    // yields the key itself.
+    #[test]
+    fn a_control_char_in_a_key_is_drawn_as_a_space() {
+        let value = serde_json::json!({ "a\nb": 1 });
+        let rows = rows_of(&value, &HashSet::new());
+        assert_eq!(super::super::row_line_text(&rows[1]), "\"a b\": 1");
+        let RowKind::Leaf { key, .. } = &rows[1].kind else {
+            panic!("the second row is the leaf");
+        };
+        assert_eq!(key.as_deref(), Some("a\nb"));
     }
 }

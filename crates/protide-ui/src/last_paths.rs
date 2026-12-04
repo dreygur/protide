@@ -4,36 +4,22 @@
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
-fn config_path() -> Option<PathBuf> {
-    dirs::config_dir().map(|d| d.join("protide").join("last_paths.json"))
-}
+use crate::json_store;
 
-/// Read the map at `file`. A missing, unreadable or malformed file yields an
-/// empty map - never an error and never a panic.
-fn load_from(file: &Path) -> HashMap<String, PathBuf> {
-    let text = match std::fs::read_to_string(file) {
-        Ok(t) => t,
-        Err(_) => return HashMap::new(),
-    };
-    serde_json::from_str(&text).unwrap_or_default()
-}
-
-fn save_to(file: &Path, map: &HashMap<String, PathBuf>) {
-    if let Some(dir) = file.parent() {
-        let _ = std::fs::create_dir_all(dir);
-    }
-    if let Ok(text) = serde_json::to_string(map) {
-        let _ = std::fs::write(file, text);
-    }
-}
+/// File name in the config folder.
+const FILE: &str = "last_paths.json";
 
 fn load() -> HashMap<String, PathBuf> {
-    config_path().map(|p| load_from(&p)).unwrap_or_default()
+    json_store::config_file(FILE)
+        .map(|p| json_store::load(&p))
+        .unwrap_or_default()
 }
 
 fn save(map: &HashMap<String, PathBuf>) {
-    let Some(path) = config_path() else { return };
-    save_to(&path, map);
+    let Some(path) = json_store::config_file(FILE) else {
+        return;
+    };
+    json_store::save(&path, map);
 }
 
 /// The directory to remember for `path`: itself when it is a directory,
@@ -71,22 +57,22 @@ mod tests {
         let file = tmp.join("last_paths.json");
         let mut map = HashMap::new();
         map.insert("open_folder".to_string(), PathBuf::from("/a/b"));
-        save_to(&file, &map);
-        assert_eq!(load_from(&file), map);
+        json_store::save(&file, &map);
+        assert_eq!(json_store::load::<HashMap<String, PathBuf>>(&file), map);
     }
 
     #[test]
     fn creates_missing_parent_directories() {
         let tmp = TempDir::new("last-paths-mkdir");
         let file = tmp.join("nested").join("deep").join("last_paths.json");
-        save_to(&file, &HashMap::new());
-        assert!(file.exists(), "save_to must create intermediate dirs");
+        json_store::save(&file, &HashMap::<String, PathBuf>::new());
+        assert!(file.exists(), "a save must create intermediate dirs");
     }
 
     #[test]
     fn missing_file_loads_empty() {
         let tmp = TempDir::new("last-paths-missing");
-        assert!(load_from(&tmp.join("nope.json")).is_empty());
+        assert!(json_store::load::<HashMap<String, PathBuf>>(&tmp.join("nope.json")).is_empty());
     }
 
     #[test]
@@ -101,7 +87,10 @@ mod tests {
             ("nul.json", "\0\0\0"),
         ] {
             let file = tmp.write(name, body);
-            assert!(load_from(&file).is_empty(), "{name} should load as empty");
+            assert!(
+                json_store::load::<HashMap<String, PathBuf>>(&file).is_empty(),
+                "{name} should load as empty"
+            );
         }
     }
 

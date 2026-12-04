@@ -6,68 +6,13 @@ use gpui::{Context, ParentElement, Styled, div, prelude::*, px};
 use super::super::request_types::{EditTarget, SioConnectionState};
 use super::RequestPanel;
 use super::render_compose::Compose;
-use super::render_kv_input::BoxFrame;
-use crate::components::icons::{ICON_SEARCH, ICON_SM, icon};
-use crate::theme::{self, sizes, space};
+use crate::theme::{self, space};
 use protide_core::execution::ws::WebSocketExecutor;
 
-/// The 44px row holding the event filter.
-const FILTER_ROW_H: f32 = 44.0;
-/// The filter's text starts after its search icon.
-const FILTER_FRAME: BoxFrame = BoxFrame {
-    height: sizes::INPUT_SM,
-    pad: 28.0,
-};
 /// The namespaces and rooms column.
 const SIDE_W: f32 = 300.0;
 
 impl<E: WebSocketExecutor> RequestPanel<E> {
-    /// The filter field, a search icon leading its text.
-    fn render_sio_filter(&mut self, cx: &mut Context<Self>) -> impl IntoElement {
-        let c = theme::current(cx).colors;
-        let target = EditTarget::SioFilter;
-        let editing = self.active_edit == Some(target);
-        let selection = if editing {
-            self.edit_selection.clone()
-        } else {
-            0..0
-        };
-        let text = self.get_edit_text(target).to_string();
-        let field = self
-            .render_edit_box(
-                format!("field-{target:?}"),
-                target,
-                &text,
-                "Filter events by name or namespace",
-                editing,
-                selection,
-                FILTER_FRAME,
-                None,
-                cx,
-            )
-            .flex_1()
-            .child(
-                div()
-                    .absolute()
-                    .left_0()
-                    .top_0()
-                    .bottom_0()
-                    .pl(px(space::MD))
-                    .flex()
-                    .items_center()
-                    .child(icon(ICON_SEARCH, ICON_SM, c.text_secondary)),
-            );
-        div()
-            .flex_none()
-            .h(px(FILTER_ROW_H))
-            .px(px(space::XL))
-            .flex()
-            .items_center()
-            .border_b_1()
-            .border_color(c.border)
-            .child(field)
-    }
-
     pub(super) fn render_socketio_events_tab(
         &mut self,
         cx: &mut Context<Self>,
@@ -79,7 +24,11 @@ impl<E: WebSocketExecutor> RequestPanel<E> {
             .min_h(px(0.0))
             .flex()
             .flex_col()
-            .child(self.render_sio_filter(cx))
+            .child(self.render_log_filter(
+                EditTarget::SioFilter,
+                "Filter events by name or namespace",
+                cx,
+            ))
             .child(
                 div()
                     .id("sio-messages-container")

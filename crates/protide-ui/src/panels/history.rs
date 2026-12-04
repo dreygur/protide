@@ -84,15 +84,14 @@ impl HistoryEntry {
         }
     }
 
-    /// Get a truncated URL for display
-    pub fn display_url(&self) -> String {
-        const MAX_LEN: usize = 40;
-        if self.url.chars().count() <= MAX_LEN {
-            self.url.clone()
-        } else {
-            let head: String = self.url.chars().take(MAX_LEN - 3).collect();
-            format!("{head}...")
-        }
+    /// The headers to send again: those `redact` replaced are left out, so
+    /// the placeholder never reaches a server as a credential.
+    pub fn replay_headers(&self) -> Vec<(String, String)> {
+        self.headers
+            .iter()
+            .filter(|(_, value)| value != REDACTED)
+            .cloned()
+            .collect()
     }
 
     /// Status code and duration, e.g. "200 150ms", once a response arrived.
@@ -207,37 +206,6 @@ mod tests {
         assert!(entry.body.is_none());
         assert!(entry.status.is_none());
         assert!(entry.response_time.is_none());
-    }
-
-    #[test]
-    fn test_history_entry_display_url_short() {
-        let entry = HistoryEntry::new(
-            1,
-            "GET".to_string(),
-            "https://api.example.com".to_string(),
-            vec![],
-            None,
-        );
-        assert_eq!(entry.display_url(), "https://api.example.com");
-    }
-
-    #[test]
-    fn test_history_entry_display_url_long_truncated() {
-        let long_url =
-            "https://api.example.com/very/long/path/that/exceeds/the/maximum/display/length";
-        let entry = HistoryEntry::new(1, "GET".to_string(), long_url.to_string(), vec![], None);
-        let display = entry.display_url();
-        assert!(display.len() <= 40);
-        assert!(display.ends_with("..."));
-    }
-
-    #[test]
-    fn test_history_entry_display_url_exact_max_len() {
-        // Create URL exactly 40 chars long
-        let url = "https://api.example.com/path/exact/12345";
-        assert_eq!(url.len(), 40);
-        let entry = HistoryEntry::new(1, "GET".to_string(), url.to_string(), vec![], None);
-        assert_eq!(entry.display_url(), url);
     }
 
     // RequestHistory tests
@@ -412,13 +380,6 @@ mod tests {
     }
 
     #[test]
-    fn display_url_truncates_on_char_boundaries() {
-        let url = format!("https://例え.jp/{}", "日本語".repeat(20));
-        let entry = HistoryEntry::new(1, "GET".into(), url, vec![], None);
-        assert!(entry.display_url().ends_with("..."));
-    }
-
-    #[test]
     fn sensitive_header_values_are_redacted_but_variables_kept() {
         let mut history = RequestHistory::new();
         let headers = vec![
@@ -436,5 +397,18 @@ mod tests {
         assert_eq!(saved[2].1, REDACTED);
         assert_eq!(saved[3].1, "{{token}}");
         assert_eq!(saved[4].1, "application/json");
+    }
+
+    // FIXED: a replayed entry sent `<redacted>` as the header's value.
+    #[test]
+    fn a_replay_drops_the_headers_history_redacted() {
+        let mut history = RequestHistory::new();
+        let headers = vec![
+            ("Authorization".to_string(), "Bearer abc123".to_string()),
+            ("X-Token".to_string(), "{{token}}".to_string()),
+        ];
+        let id = history.add("GET".into(), "https://a.test".into(), headers, None);
+        let replayed = history.get(id).expect("the entry").replay_headers();
+        assert_eq!(replayed, [("X-Token".to_string(), "{{token}}".to_string())]);
     }
 }

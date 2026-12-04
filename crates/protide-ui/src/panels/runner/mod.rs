@@ -1,12 +1,9 @@
 use crate::components::selection::{Scroller, SelectionHost, TextSelection};
 use gpui::{Context, ScrollHandle};
-use protide_core::collection_runner::{RunConfig, RunProgress};
+use protide_core::collection_runner::{RunConfig, RunProgress, RunSettings};
+use protide_core::execution::{CancelToken, ExecutionResult};
 use std::collections::HashMap;
 use std::path::PathBuf;
-use std::sync::{
-    Arc,
-    atomic::{AtomicBool, Ordering},
-};
 
 pub mod render;
 
@@ -27,12 +24,14 @@ pub struct RunnerRow {
 pub struct RunnerPanel {
     pub(super) rows: Vec<RunnerRow>,
     pub(super) running: bool,
-    pub(super) current: usize,
     pub(super) total: usize,
-    pub(super) stop_flag: Arc<AtomicBool>,
+    /// Cancels the run in the core: the request in flight and every later one.
+    pub(super) stop: CancelToken,
     pub(super) scroll: ScrollHandle,
     /// Over each row's name and error
     pub(super) selection: TextSelection,
+    /// Timeout and TLS checks of the last run, as the request panel had them.
+    pub(crate) settings: RunSettings,
 }
 
 impl SelectionHost for RunnerPanel {
@@ -49,16 +48,34 @@ impl SelectionHost for RunnerPanel {
     }
 }
 
+/// A row's status for a finished request: failed when it errored or any of
+/// its tests failed.
+fn finished_status(result: Result<ExecutionResult, String>) -> RowStatus {
+    let res = match result {
+        Ok(res) => res,
+        Err(e) => return RowStatus::Failed(e),
+    };
+    let failed = res.test_results.iter().filter(|t| !t.passed).count();
+    if failed == 0 {
+        RowStatus::Passed
+    } else {
+        RowStatus::Failed(format!(
+            "{failed} of {} tests failed",
+            res.test_results.len()
+        ))
+    }
+}
+
 impl RunnerPanel {
     pub fn new(cx: &mut Context<Self>) -> Self {
         Self {
             rows: Vec::new(),
             running: false,
-            current: 0,
             total: 0,
-            stop_flag: Arc::new(AtomicBool::new(false)),
+            stop: CancelToken::default(),
             scroll: ScrollHandle::new(),
             selection: TextSelection::new(None, cx),
+            settings: RunSettings::default(),
         }
     }
 
@@ -77,7 +94,6 @@ impl RunnerPanel {
             }
             RunProgress::Starting { index, total, name } => {
                 self.total = total;
-                self.current = index;
                 if let Some(row) = self.rows.get_mut(index) {
                     *row = RunnerRow {
                         name,
@@ -87,10 +103,7 @@ impl RunnerPanel {
             }
             RunProgress::Completed { index, result } => {
                 if let Some(row) = self.rows.get_mut(index) {
-                    row.status = match result.result {
-                        Ok(_) => RowStatus::Passed,
-                        Err(e) => RowStatus::Failed(e),
-                    };
+                    row.status = finished_status(result.result);
                 }
             }
             RunProgress::Done => self.running = false,
@@ -102,23 +115,25 @@ impl RunnerPanel {
         &mut self,
         collection_path: PathBuf,
         env_vars: HashMap<String, String>,
+        settings: RunSettings,
         cx: &mut Context<Self>,
     ) {
+        self.settings = settings;
         let config = RunConfig {
             collection_path,
             env_vars,
             stop_on_failure: false,
             trust: cx.default_global::<crate::panels::ScriptTrust>().0.clone(),
+            stop: CancelToken::default(),
+            settings: self.settings.clone(),
         };
 
         let (progress_tx, progress_rx) = async_channel::unbounded::<RunProgress>();
-        let stop_flag = Arc::new(AtomicBool::new(false));
 
         self.rows.clear();
         self.running = true;
-        self.current = 0;
         self.total = 0;
-        self.stop_flag = stop_flag.clone();
+        self.stop = config.stop.clone();
         cx.notify();
 
         std::thread::spawn(move || {
@@ -127,9 +142,6 @@ impl RunnerPanel {
 
         cx.spawn(async move |panel, cx| {
             while let Ok(event) = progress_rx.recv().await {
-                if stop_flag.load(Ordering::Relaxed) {
-                    break;
-                }
                 let done = matches!(event, RunProgress::Done);
                 panel.update(cx, |this, cx| this.apply(event, cx)).ok();
                 if done {
@@ -141,7 +153,7 @@ impl RunnerPanel {
     }
 
     pub fn stop(&mut self, cx: &mut Context<Self>) {
-        self.stop_flag.store(true, Ordering::Relaxed);
+        self.stop.cancel();
         self.running = false;
         cx.notify();
     }
@@ -158,6 +170,11 @@ impl RunnerPanel {
             .iter()
             .filter(|r| matches!(r.status, RowStatus::Failed(_)))
             .count()
+    }
+
+    /// Requests that have finished, passed or failed.
+    pub fn done(&self) -> usize {
+        self.passed() + self.failed()
     }
 }
 
@@ -179,7 +196,7 @@ mod tests {
         panel.read_with(cx, |p, _| {
             assert!(!p.running);
             assert!(p.rows.is_empty());
-            assert_eq!((p.current, p.total), (0, 0));
+            assert_eq!(p.total, 0);
             assert_eq!((p.passed(), p.failed()), (0, 0));
         });
     }
@@ -253,13 +270,68 @@ mod tests {
     }
 
     #[gpui::test]
-    async fn stopping_marks_the_run_finished_and_raises_the_stop_flag(cx: &mut TestAppContext) {
+    async fn stopping_marks_the_run_finished_and_cancels_it(cx: &mut TestAppContext) {
         let panel = cx.new(RunnerPanel::new);
         panel.update(cx, |p, cx| {
             p.running = true;
             p.stop(cx);
             assert!(!p.running);
-            assert!(p.stop_flag.load(Ordering::Relaxed));
+            assert!(p.stop.is_cancelled());
+        });
+    }
+
+    /// REGRESSION: progress read "index + 1 done" while that request was
+    /// still running.
+    #[gpui::test]
+    async fn progress_counts_only_finished_rows(cx: &mut TestAppContext) {
+        let panel = cx.new(RunnerPanel::new);
+        panel.update(cx, |p, _| {
+            p.rows = vec![
+                row("a", RowStatus::Passed),
+                row("b", RowStatus::Running),
+                row("c", RowStatus::Pending),
+            ];
+        });
+        panel.read_with(cx, |p, _| assert_eq!(p.done(), 1));
+    }
+
+    /// REGRESSION: a request whose tests failed showed as passed.
+    #[gpui::test]
+    async fn a_failed_test_fails_its_row(cx: &mut TestAppContext) {
+        use protide_core::collection_runner::RequestRunResult;
+        use protide_core::execution::ExecutionResult;
+        use protide_core::scripting::results::TestResult;
+
+        let result = ExecutionResult {
+            status: 200,
+            status_text: "OK".into(),
+            headers: Vec::new(),
+            body: String::new(),
+            time: std::time::Duration::ZERO,
+            size: 0,
+            test_results: vec![TestResult::fail("toBe", "1", "2")],
+            console_output: Vec::new(),
+            env_changes: Vec::new(),
+            env_removals: Vec::new(),
+            extracted_vars: Vec::new(),
+            extraction_errors: Vec::new(),
+        };
+        let panel = cx.new(RunnerPanel::new);
+        panel.update(cx, |p, cx| {
+            p.rows = vec![row("a", RowStatus::Running)];
+            let result = RequestRunResult {
+                name: "a".into(),
+                path: PathBuf::from("a.http"),
+                result: Ok(result),
+            };
+            p.apply(RunProgress::Completed { index: 0, result }, cx);
+        });
+        panel.read_with(cx, |p, _| {
+            assert!(
+                matches!(p.rows[0].status, RowStatus::Failed(_)),
+                "{:?}",
+                p.rows[0].status
+            );
         });
     }
 

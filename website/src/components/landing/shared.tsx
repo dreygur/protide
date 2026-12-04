@@ -1,3 +1,4 @@
+import Link from "next/link";
 import { METHOD_COLORS, PROTOCOL_COLORS, tint } from "../../lib/theme";
 
 export function Badge({
@@ -42,14 +43,20 @@ export function Button({
   external?: boolean;
   children: React.ReactNode;
 }) {
+  const className = BUTTON_VARIANTS[variant];
+  if (external) {
+    return (
+      <a href={href} className={className} target="_blank" rel="noopener noreferrer">
+        {children}
+      </a>
+    );
+  }
+  // next/link prefixes the basePath (/protide); a bare <a href="/docs">
+  // leaves the site on GitHub Pages.
   return (
-    <a
-      href={href}
-      className={BUTTON_VARIANTS[variant]}
-      {...(external ? { target: "_blank", rel: "noopener noreferrer" } : {})}
-    >
+    <Link href={href} className={className}>
       {children}
-    </a>
+    </Link>
   );
 }
 

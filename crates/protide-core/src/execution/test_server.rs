@@ -77,16 +77,21 @@ impl TestServer {
     /// "read the request, then close the connection without replying",
     /// which is how the transport-error path is exercised.
     pub fn spawn(responses: Vec<String>) -> Self {
+        Self::spawn_raw(responses.into_iter().map(String::into_bytes).collect())
+    }
+
+    /// Like [`Self::spawn`], for replies whose body is not text.
+    pub fn spawn_raw(responses: Vec<Vec<u8>>) -> Self {
         Self::start(responses, Duration::ZERO)
     }
 
     /// Server that accepts a connection and then holds it open without ever
     /// replying, so the client's own timeout is what ends the request.
     pub fn stalled() -> Self {
-        Self::start(vec![String::new()], Duration::from_secs(3))
+        Self::start(vec![Vec::new()], Duration::from_secs(3))
     }
 
-    fn start(responses: Vec<String>, hold: Duration) -> Self {
+    fn start(responses: Vec<Vec<u8>>, hold: Duration) -> Self {
         let listener = TcpListener::bind("127.0.0.1:0").expect("bind");
         let base = format!("http://{}", listener.local_addr().expect("addr"));
         // std has no accept timeout, so poll a non-blocking listener against
@@ -121,7 +126,7 @@ impl TestServer {
                 if reply.is_empty() {
                     std::thread::sleep(hold);
                 } else {
-                    let _ = stream.write_all(reply.as_bytes());
+                    let _ = stream.write_all(&reply);
                     let _ = stream.flush();
                 }
             }

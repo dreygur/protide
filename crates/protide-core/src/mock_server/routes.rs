@@ -72,19 +72,25 @@ pub struct MockResponse {
     pub status: u16,
     /// Response headers
     pub headers: HashMap<String, String>,
-    /// Response body
-    pub body: String,
+    /// Response body, served byte for byte. Bytes rather than text so a
+    /// recorded image or compressed body replays unchanged.
+    pub body: Vec<u8>,
     /// Optional delay in milliseconds
     pub delay_ms: u64,
 }
 
 impl MockResponse {
-    /// Create a new mock response
+    /// Create a new mock response with a text body
     pub fn new(status: u16, body: impl Into<String>) -> Self {
+        Self::from_bytes(status, body.into().into_bytes())
+    }
+
+    /// Create a mock response with a body of raw bytes
+    pub fn from_bytes(status: u16, body: Vec<u8>) -> Self {
         Self {
             status,
             headers: HashMap::new(),
-            body: body.into(),
+            body,
             delay_ms: 0,
         }
     }

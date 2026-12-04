@@ -2,14 +2,26 @@
 
 use super::CodegenRequest;
 
+/// curl's own HEAD flag: `-X HEAD` waits for a body that never arrives.
+const HEAD_FLAG: &str = "-I";
+
+/// The method flag, if curl cannot infer the method on its own.
+fn method_flag(request: &CodegenRequest) -> Option<String> {
+    let has_body = request.body.is_some();
+    // curl infers GET, or POST once data is given, so only a bare GET may omit it
+    if request.method.eq_ignore_ascii_case("GET") && !has_body {
+        return None;
+    }
+    if request.method.eq_ignore_ascii_case("HEAD") && !has_body {
+        return Some(HEAD_FLAG.to_string());
+    }
+    Some(format!("-X '{}'", escape_single_quotes(&request.method)))
+}
+
 /// Generate a cURL command from a request
 pub fn generate_curl(request: &CodegenRequest) -> String {
     let mut parts = vec!["curl".to_string()];
-
-    // curl infers GET, or POST once `-d` is given, so only a bare GET may omit it
-    if request.method != "GET" || request.body.is_some() {
-        parts.push(format!("-X '{}'", escape_single_quotes(&request.method)));
-    }
+    parts.extend(method_flag(request));
 
     // URL
     parts.push(format!("'{}'", escape_single_quotes(&request.url)));
@@ -23,11 +35,9 @@ pub fn generate_curl(request: &CodegenRequest) -> String {
         ));
     }
 
-    // Body
-    if let Some(body) = &request.body
-        && !body.trim().is_empty()
-    {
-        parts.push(format!("-d '{}'", escape_single_quotes(body)));
+    // `-d @path` would upload the file at `path`; `--data-raw` sends the text as is
+    if let Some(body) = &request.body {
+        parts.push(format!("--data-raw '{}'", escape_single_quotes(body)));
     }
 
     parts.join(" \\\n  ")
@@ -64,7 +74,7 @@ mod tests {
         // old bare `-X POST`.
         assert!(code.contains("-X 'POST'"));
         assert!(code.contains("-H 'Content-Type: application/json'"));
-        assert!(code.contains(r#"-d '{"name": "John"}'"#));
+        assert!(code.contains(r#"--data-raw '{"name": "John"}'"#));
     }
 
     /// `-d` makes curl infer POST, so a GET with data needs an explicit
@@ -75,6 +85,31 @@ mod tests {
             CodegenRequest::new("GET", "https://example.com").with_body(Some("x".to_string()));
         let code = generate_curl(&request);
         assert!(code.contains("-X 'GET'"), "{}", code);
+    }
+
+    /// FIXED: `-d @path` makes curl upload the file at `path`, so a body
+    /// starting with `@` must go through `--data-raw`.
+    #[test]
+    fn a_body_starting_with_at_is_sent_raw() {
+        let request = CodegenRequest::new("POST", "https://example.com")
+            .with_body(Some("@/etc/passwd".to_string()));
+        let code = generate_curl(&request);
+        assert!(code.contains("--data-raw '@/etc/passwd'"), "{}", code);
+        assert!(!code.contains("-d '"), "{}", code);
+    }
+
+    /// FIXED: `-X HEAD` makes curl wait for a body that never comes.
+    #[test]
+    fn head_uses_the_head_flag() {
+        let code = generate_curl(&CodegenRequest::new("HEAD", "https://example.com"));
+        assert!(code.contains("curl \\\n  -I"), "{}", code);
+        assert!(!code.contains("-X"), "{}", code);
+    }
+
+    #[test]
+    fn a_lowercase_get_needs_no_method_flag() {
+        let code = generate_curl(&CodegenRequest::new("get", "https://example.com"));
+        assert!(!code.contains("-X"), "{}", code);
     }
 
     #[test]
@@ -144,11 +179,11 @@ mod tests {
         ));
         let code = generate_curl(&request);
         assert!(
-            !code.contains("-d 'payload'; curl https://evil.example; echo ''"),
+            !code.contains("--data-raw 'payload'; curl https://evil.example; echo ''"),
             "body escaped the quoted argument: {}",
             code
         );
-        assert!(code.contains("-d 'payload'\\''; curl https://evil.example; echo '\\'''"));
+        assert!(code.contains("--data-raw 'payload'\\''; curl https://evil.example; echo '\\'''"));
     }
 
     #[test]
@@ -169,6 +204,10 @@ mod tests {
         let request = CodegenRequest::new("POST", "https://example.com")
             .with_body(Some("ends-with-backslash\\".to_string()));
         let code = generate_curl(&request);
-        assert!(code.ends_with("-d 'ends-with-backslash\\'"), "{}", code);
+        assert!(
+            code.ends_with("--data-raw 'ends-with-backslash\\'"),
+            "{}",
+            code
+        );
     }
 }

@@ -96,7 +96,7 @@ pub fn replace_request(content: &str, index: usize, request: &Request) -> Option
     let tail = old[kept..].find('\n').map_or("", |n| &old[kept + n + 1..]);
     let mut text = request.to_http().trim_end().to_string() + "\n";
     if content.contains("\r\n") {
-        text = text.replace('\n', "\r\n");
+        text = text.replace("\r\n", "\n").replace('\n', "\r\n");
     }
     Some(
         [
@@ -266,6 +266,14 @@ GET {{base}}/me
             out,
             "### A\r\nGET https://z.test\r\n\r\n### B\r\nGET https://b.test\r\n"
         );
+    }
+
+    /// FIXED: a body already holding `\r\n` gained a second `\r` per line.
+    #[test]
+    fn a_crlf_body_is_not_doubled_in_a_crlf_file() {
+        let content = "### A\r\nGET https://a.test\r\n";
+        let out = edited(content, 0, |r| r.body = Some("l1\r\nl2".into()));
+        assert!(!out.contains("\r\r"), "{out:?}");
     }
 
     #[test]

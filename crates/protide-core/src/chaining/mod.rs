@@ -20,82 +20,6 @@ pub struct ExtractionResult {
     pub error: Option<String>,
 }
 
-/// Extract variables from a JSON response body
-pub fn extract_variables(body: &str, extractions: &[VariableExtraction]) -> Vec<ExtractionResult> {
-    let mut results = Vec::new();
-
-    // Try to parse body as JSON
-    let json: Value = match serde_json::from_str(body) {
-        Ok(v) => v,
-        Err(e) => {
-            // If body isn't JSON, all extractions fail
-            for extraction in extractions {
-                results.push(ExtractionResult {
-                    name: extraction.name.clone(),
-                    value: String::new(),
-                    success: false,
-                    error: Some(format!("Response is not valid JSON: {}", e)),
-                });
-            }
-            return results;
-        }
-    };
-
-    for extraction in extractions {
-        let result = extract_single(&json, extraction);
-        results.push(result);
-    }
-
-    results
-}
-
-/// Extract a single variable using JSONPath
-fn extract_single(json: &Value, extraction: &VariableExtraction) -> ExtractionResult {
-    let expr = &extraction.expression;
-
-    // Parse JSONPath expression
-    let path = match JsonPath::try_from(expr.as_str()) {
-        Ok(p) => p,
-        Err(e) => {
-            return ExtractionResult {
-                name: extraction.name.clone(),
-                value: String::new(),
-                success: false,
-                error: Some(format!("Invalid JSONPath '{}': {}", expr, e)),
-            };
-        }
-    };
-
-    // Execute JSONPath query - find_slice returns Vec<JsonPathValue>
-    let found = path.find_slice(json);
-
-    // Get first match. Note: `find_slice` never returns an empty Vec - when
-    // nothing matches (out-of-bounds index, field access on a scalar, etc.)
-    // it returns `vec![JsonPathValue::NoValue]` as a placeholder. That's
-    // distinct from a real match whose value happens to be JSON `null`
-    // (`JsonPathValue::Slice(&Value::Null, _)`), so we must check the variant
-    // rather than treating "found anything at all" as success.
-    match found.into_iter().next() {
-        Some(JsonPathValue::NoValue) | None => ExtractionResult {
-            name: extraction.name.clone(),
-            value: String::new(),
-            success: false,
-            error: Some(format!("No match found for JSONPath '{}'", expr)),
-        },
-        Some(json_path_value) => {
-            // JsonPathValue has a to_data() method to get the underlying Value
-            let value = json_path_value.to_data();
-            let string_value = value_to_string(&value);
-            ExtractionResult {
-                name: extraction.name.clone(),
-                value: string_value,
-                success: true,
-                error: None,
-            }
-        }
-    }
-}
-
 /// Convert a JSON value to a string for use as a variable
 fn value_to_string(value: &Value) -> String {
     match value {
@@ -108,19 +32,57 @@ fn value_to_string(value: &Value) -> String {
     }
 }
 
+/// The first match of `expr` in `json`, as a variable value.
+fn extract_single(json: &Value, expr: &str) -> Result<String, String> {
+    let path =
+        JsonPath::try_from(expr).map_err(|e| format!("Invalid JSONPath '{}': {}", expr, e))?;
+
+    // `find_slice` never returns an empty Vec: when nothing matches
+    // (out of bounds index, field access on a scalar, etc.) it returns
+    // `vec![JsonPathValue::NoValue]` as a placeholder. That's distinct from a
+    // real match whose value happens to be JSON `null`, so the variant is
+    // checked rather than treating "found anything at all" as success.
+    match path.find_slice(json).into_iter().next() {
+        Some(JsonPathValue::NoValue) | None => {
+            Err(format!("No match found for JSONPath '{}'", expr))
+        }
+        Some(found) => Ok(value_to_string(&found.to_data())),
+    }
+}
+
+/// Extract variables from a JSON response body
+pub fn extract_variables(body: &str, extractions: &[VariableExtraction]) -> Vec<ExtractionResult> {
+    let json: Result<Value, String> =
+        serde_json::from_str(body).map_err(|e| format!("Response is not valid JSON: {}", e));
+    extractions
+        .iter()
+        .map(|extraction| {
+            let value = json
+                .as_ref()
+                .map_err(String::clone)
+                .and_then(|json| extract_single(json, &extraction.expression));
+            match value {
+                Ok(value) => ExtractionResult {
+                    name: extraction.name.clone(),
+                    value,
+                    success: true,
+                    error: None,
+                },
+                Err(error) => ExtractionResult {
+                    name: extraction.name.clone(),
+                    value: String::new(),
+                    success: false,
+                    error: Some(error),
+                },
+            }
+        })
+        .collect()
+}
+
 /// Extract a value using a JSONPath expression (convenience function)
 pub fn extract_jsonpath(body: &str, jsonpath: &str) -> Result<String, String> {
     let json: Value = serde_json::from_str(body).map_err(|e| format!("Invalid JSON: {}", e))?;
-
-    let path = JsonPath::try_from(jsonpath).map_err(|e| format!("Invalid JSONPath: {}", e))?;
-
-    let found = path.find_slice(&json);
-
-    found
-        .into_iter()
-        .next()
-        .map(|v| value_to_string(&v.to_data()))
-        .ok_or_else(|| format!("No match for '{}'", jsonpath))
+    extract_single(&json, jsonpath)
 }
 
 /// Common JSONPath patterns for quick extraction
@@ -200,6 +162,14 @@ mod tests {
         // jsonpath-rust returns empty string for nonexistent fields
         // Some implementations return error, but this one returns null/empty
         assert!(result.is_err() || result.as_ref().map(|s| s.is_empty()).unwrap_or(true));
+    }
+
+    /// REGRESSION: a path matching nothing returned `Ok("")`, so the
+    /// response panel showed an empty success.
+    #[test]
+    fn extract_jsonpath_reports_no_match() {
+        let result = extract_jsonpath(r#"{"id": 1}"#, "$.missing");
+        assert!(result.is_err(), "{result:?}");
     }
 
     #[test]

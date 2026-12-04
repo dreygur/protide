@@ -1,5 +1,10 @@
+use super::console_log::error_entry;
 use super::*;
 use gpui::Context;
+
+/// The protocol and verb a proto that does not compile is logged under.
+const GRPC_PROTOCOL: &str = "gRPC";
+const PARSE_METHOD: &str = "PROTO";
 
 impl<E: WebSocketExecutor> RequestPanel<E> {
     pub(super) fn load_proto_file(&mut self, cx: &mut Context<Self>) {
@@ -25,14 +30,23 @@ impl<E: WebSocketExecutor> RequestPanel<E> {
     pub fn load_grpc_proto_from_path(&mut self, path: std::path::PathBuf, cx: &mut Context<Self>) {
         match std::fs::read_to_string(&path) {
             Ok(content) => {
+                log::info!("Proto loaded: {}", path.display());
                 self.grpc_proto_path = Some(path);
                 self.grpc_proto_content = content.clone();
-                self.parse_proto_services(&content);
-                log::info!(
-                    "Proto loaded: {} ({} services)",
-                    self.grpc_proto_path.as_ref().unwrap().display(),
-                    self.grpc_services.len()
-                );
+                if let Err(e) = self.parse_proto_services(&content) {
+                    let target = self
+                        .grpc_proto_path
+                        .as_ref()
+                        .map(|p| p.display().to_string())
+                        .unwrap_or_default();
+                    log::warn!("Proto did not compile, read as text: {target}: {e}");
+                    let message =
+                        format!("{e}; services were read from the text, every method as unary");
+                    self.log_console(
+                        error_entry(GRPC_PROTOCOL, PARSE_METHOD, &target, message),
+                        cx,
+                    );
+                }
                 cx.notify();
             }
             Err(e) => {
@@ -41,15 +55,20 @@ impl<E: WebSocketExecutor> RequestPanel<E> {
         }
     }
 
-    pub(super) fn parse_proto_services(&mut self, content: &str) {
+    /// Fill the service and method pickers from the proto. One that does
+    /// not compile is read as text, every method unary, and its compile
+    /// error returned so the caller can report it.
+    pub(super) fn parse_proto_services(&mut self, content: &str) -> Result<(), String> {
         self.grpc_services.clear();
         self.grpc_methods.clear();
         self.grpc_service = None;
         self.grpc_method = None;
 
-        if let Some(ref path) = self.grpc_proto_path.clone()
-            && let Ok(pool) = protide_core::protocols::grpc::parse_proto_file(path)
-        {
+        let parsed = match &self.grpc_proto_path {
+            Some(path) => protide_core::protocols::grpc::parse_proto_file(path),
+            None => Err("no proto file".to_string()),
+        };
+        if let Ok(pool) = &parsed {
             for svc in pool.services() {
                 let svc_name = svc.full_name().to_string();
                 self.grpc_services.push(svc_name.clone());
@@ -73,7 +92,7 @@ impl<E: WebSocketExecutor> RequestPanel<E> {
             if let Some(m) = self.grpc_methods.first() {
                 self.grpc_method = Some(m.clone());
             }
-            return;
+            return Ok(());
         }
 
         // Fallback: basic text parsing
@@ -112,5 +131,6 @@ impl<E: WebSocketExecutor> RequestPanel<E> {
         if let Some(m) = self.grpc_methods.first() {
             self.grpc_method = Some(m.clone());
         }
+        parsed.map(|_| ())
     }
 }

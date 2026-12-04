@@ -60,7 +60,7 @@ Supports HTTP, GraphQL, WebSocket, gRPC, tRPC, and Socket.IO protocols.
 - Record/proxy mode: forwards requests to target, captures responses as static routes
 
 **Collaboration (Local-First Sync)**
-- CRDT-based state (LWW registers, Lamport timestamps)
+- CRDT state: last writer wins registers on wall clock timestamps, ties broken by node id
 - P2P via libp2p (mDNS + Gossipsub)
 - BYOB file sync (Dropbox/Drive/GitHub)
 - UDP live probe for LAN presence
@@ -150,8 +150,11 @@ protide/
 2. **File format**: Extended .http file format with annotations (`# @name`, `# @protocol`, etc.).
    A body line starting with `\`s then `#` (after indentation) gains one `\` on write and loses
    one on read (`http-parser/src/body_escape.rs`), so no body, imported or typed, can turn into
-   annotations or scripts. Imported environments are always added, renamed on a clash, never
-   merged into an existing one: a spec's `baseUrl` must never reach an environment holding secrets.
+   annotations or scripts. The same escape covers a body's first line when it looks like a
+   request line, script lines that look like `###` or `# @`, and a blank line opening or closing
+   a body (written as `\`; a line of only `\`s gains one), so those round trip while trailing
+   blank lines in hand written files stay layout. Imported environments are always added,
+   renamed on a clash, never merged into an existing one: a spec's `baseUrl` must never reach an environment holding secrets.
 3. **No database**: File-system based storage (collections = folders)
 4. **UI framework**: GPUI from Zed - GPU-accelerated, immediate mode style
 5. **Collaboration**: Local-first CRDT, no central server required
@@ -190,7 +193,7 @@ make verify     # fmt-check -> clippy (-D warnings) -> test -> audit
 make hooks      # one-time: enable .githooks (pre-commit fmt+clippy, pre-push verify)
 ```
 
-- **1017 tests** (110 http-parser + 411 protide-core + 394 protide-ui + 100 lsp + 2 mcp),
+- **1191 tests** (119 http-parser + 493 protide-core + 460 protide-ui + 114 lsp + 5 mcp),
   none `#[ignore]`d — the five recorded defects are fixed, see **Fixed Defects** below.
   `protide-core` drops tests without `--features full-sync`; the PAKE tests are
   `#![cfg(feature = "pake-auth")]`.

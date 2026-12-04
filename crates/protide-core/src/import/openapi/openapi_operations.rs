@@ -9,6 +9,7 @@ use super::{Import, Spec, param_in, param_name};
 
 const ACCEPT: &str = "Accept";
 const COOKIE: &str = "Cookie";
+const SERVERS: &str = "servers";
 
 fn text(node: &Value, key: &str) -> Option<String> {
     node.get(key).and_then(Value::as_str).map(str::to_string)
@@ -86,7 +87,18 @@ pub(super) fn parse_operation(
         None => swagger2_body(&params, operation, &op, spec, &mut headers, import),
     };
 
-    if let Some(first) = operation.pointer("/produces/0").and_then(Value::as_str)
+    if operation.get(SERVERS).is_some() {
+        import.warn(format!(
+            "{op}: operation servers are not imported; requests use {}",
+            placeholder(BASE_URL_VAR)
+        ));
+    }
+
+    let first_produces = operation
+        .pointer("/produces/0")
+        .and_then(Value::as_str)
+        .or_else(|| spec.produces.first().map(String::as_str));
+    if let Some(first) = first_produces
         && !headers.iter().any(|h| h.key.eq_ignore_ascii_case(ACCEPT))
     {
         headers.push(KeyValue::new(ACCEPT, first));

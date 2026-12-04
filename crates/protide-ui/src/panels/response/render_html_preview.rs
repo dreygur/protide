@@ -22,9 +22,9 @@ pub(super) struct HtmlLine {
     pub style: HtmlStyle,
 }
 
+/// `&amp;` goes last, so `&amp;lt;` decodes to `&lt;`, not `<`.
 fn decode_entities(s: &str) -> String {
-    s.replace("&amp;", "&")
-        .replace("&lt;", "<")
+    s.replace("&lt;", "<")
         .replace("&gt;", ">")
         .replace("&quot;", "\"")
         .replace("&apos;", "'")
@@ -35,11 +35,13 @@ fn decode_entities(s: &str) -> String {
         .replace("&mdash;", "—")
         .replace("&ndash;", "–")
         .replace("&hellip;", "…")
+        .replace("&amp;", "&")
 }
 
-/// Extract the `<title>` text from an HTML document.
+/// Extract the `<title>` text from an HTML document. ASCII lowercasing keeps
+/// every byte offset valid in `html`; full Unicode lowercasing does not.
 fn extract_title(html: &str) -> Option<String> {
-    let lower = html.to_lowercase();
+    let lower = html.to_ascii_lowercase();
     let start = lower.find("<title>")? + 7;
     let end = lower[start..].find("</title>")? + start;
     let raw = html[start..end].trim();

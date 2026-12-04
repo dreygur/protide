@@ -25,6 +25,12 @@ pub fn begin_popup_frame() {
     OPEN_POPUPS.with_borrow_mut(Vec::clear);
 }
 
+/// How many popups the current frame drew.
+#[cfg(test)]
+pub(super) fn drawn_popups() -> usize {
+    OPEN_POPUPS.with_borrow(Vec::len)
+}
+
 /// Close every open popup menu and listbox. Returns false when none was open.
 fn dismiss_popups(window: &mut Window, cx: &mut App) -> bool {
     let open = OPEN_POPUPS.take();

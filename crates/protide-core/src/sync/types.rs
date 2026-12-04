@@ -152,6 +152,9 @@ pub enum SyncEvent {
         relative_path: String,
         content: String,
         deleted: bool,
+        /// When the peer wrote this version (ms since the epoch), to
+        /// compare with the local file's mtime before overwriting it
+        timestamp_ms: u64,
     },
 }
 
@@ -190,8 +193,8 @@ pub struct SyncConfig {
     pub live_probe_port: u16,
     /// PAKE pairing code for secure P2P
     pub pairing_code: Option<String>,
-    /// Where to persist this node's identity UUID across restarts
-    pub node_id_path: Option<PathBuf>,
+    /// This node's identity, loaded once; a fresh one when `None`
+    pub node_id: Option<NodeId>,
     /// Secret of the paired group this node belongs to; the CRDT sync topic
     /// is derived from it
     pub group_secret: Option<GroupSecret>,
@@ -224,7 +227,7 @@ impl Default for SyncConfig {
             live_probe_enabled: false,
             live_probe_port: 42069,
             pairing_code: None,
-            node_id_path: None,
+            node_id: None,
             group_secret: None,
         }
     }
@@ -252,7 +255,7 @@ impl SyncConfig {
             p2p_enabled: true,
             live_probe_enabled: true,
             pairing_code,
-            node_id_path,
+            node_id: Some(node_id),
             group_secret,
             ..Default::default()
         }
@@ -503,7 +506,7 @@ mod tests {
         assert!(!config.live_probe_enabled);
         assert!(config.sync_folder.is_none());
         assert!(config.pairing_code.is_none());
-        assert!(config.node_id_path.is_none());
+        assert!(config.node_id.is_none());
         assert!(config.node_name.starts_with("protide-"));
         assert_ne!(SyncConfig::default().node_name, config.node_name);
     }
@@ -522,9 +525,19 @@ mod tests {
                 assert_ne!(config.node_name, user);
             }
         }
-        assert_eq!(config.node_id_path, Some(path));
+        assert_eq!(config.node_id, Some(load_or_create_node_id(&path)));
         assert!(config.p2p_enabled && config.live_probe_enabled);
         assert_eq!(config.pairing_code.is_some(), cfg!(feature = "pake-auth"));
+    }
+
+    /// REGRESSION: `lan` and `SyncEngine::new` each loaded the node id, so
+    /// without a writable id file the name came from another random id
+    /// than the one the engine used.
+    #[test]
+    fn the_lan_name_matches_the_engine_id_without_an_id_file() {
+        let config = SyncConfig::lan(None, None);
+        let engine = crate::sync::SyncEngine::new(config.clone());
+        assert_eq!(config.node_name, engine.node_id().display_name());
     }
 
     /// A persisted group secret is rejoined; without one a pake-auth node

@@ -1,14 +1,14 @@
-//! Socket.IO panel: what join, leave and emit put on the channel, settings
-//! that persist, and the event log.
+//! Socket.IO and WebSocket panels: what join, leave and emit put on the
+//! channel, settings that persist, errors, and the message logs.
 
 use std::sync::mpsc;
 
 use gpui::{AppContext as _, Entity, TestAppContext, VisualTestContext};
-use protide_core::execution::sio::{SioCommand, SioDirection, SioEvent};
-use protide_core::execution::ws::TungsteniteExecutor;
+use protide_core::execution::sio::{SioCommand, SioDirection, SioEvent, SioUiEvent};
+use protide_core::execution::ws::{TungsteniteExecutor, WsDirection, WsMessage};
 
 use crate::panels::request::RequestPanel;
-use crate::panels::request_types::{EditTarget, RequestMode, SioConnectionState};
+use crate::panels::request_types::{EditTarget, PendingEditor, RequestMode, SioConnectionState};
 use crate::panels::response::ResponsePanel;
 use crate::test_support::{bind_text_keys, drag, init_theme};
 
@@ -169,6 +169,7 @@ async fn saved_namespaces_and_rooms_open_after_the_main_connect(cx: &mut TestApp
     let (tx, rx) = mpsc::channel();
     p.update(cx, |p, _| {
         p.sio_send_tx = Some(tx);
+        p.sio_state = SioConnectionState::Connecting;
         p.sio_connected("/admin".into());
     });
     assert!(matches!(rx.try_recv(), Ok(SioCommand::ConnectNamespace(ns)) if ns == "/chat"));
@@ -355,4 +356,81 @@ async fn dragging_the_divider_resizes_the_emit_area(cx: &mut TestAppContext) {
         divider.center() - gpui::point(gpui::px(0.0), gpui::px(40.0)),
     );
     p.read_with(cx, |p, _| assert_eq!(p.sio_compose_h, start + 40.0));
+}
+
+#[gpui::test]
+async fn closing_every_namespace_then_adding_one_restores_nothing(cx: &mut TestAppContext) {
+    let (p, cx, rx) = connected_panel(cx);
+    p.update(cx, |p, _| {
+        p.sio.pending_rooms = vec!["lobby".into()];
+        p.sio.namespace_disconnected("/");
+        p.sio_connected("/extra".into());
+    });
+    assert!(rx.try_recv().is_err(), "the saved rooms were joined again");
+}
+
+#[gpui::test]
+async fn a_socketio_error_reaches_the_console_with_a_hint(cx: &mut TestAppContext) {
+    let (p, cx, _rx) = connected_panel(cx);
+    let console = cx.new(crate::panels::console::ConsolePanel::new);
+    p.update(cx, |p, cx| {
+        p.set_console_panel(console.clone(), cx);
+        p.url = "http://nowhere.test".into();
+        p.apply_sio_events(
+            vec![SioUiEvent::Error("dns error: failed to lookup".into())],
+            cx,
+        );
+    });
+    console.read_with(cx, |c, _| {
+        let entry = c.entries.back().expect("the error is logged");
+        assert_eq!(entry.protocol, "Socket.IO");
+        assert!(entry.troubleshoot_hint.is_some());
+    });
+    p.read_with(cx, |p, _| {
+        assert_eq!(p.sio_state, SioConnectionState::Error)
+    });
+}
+
+fn ws_message(content: &str) -> WsMessage {
+    WsMessage {
+        direction: WsDirection::Received,
+        content: content.into(),
+        timestamp: chrono::Local::now(),
+    }
+}
+
+#[gpui::test]
+async fn the_websocket_filter_shows_only_matching_messages(cx: &mut TestAppContext) {
+    let (p, cx) = events_panel(cx);
+    p.update(cx, |p, cx| {
+        p.request_mode = RequestMode::WebSocket;
+        let messages = vec![ws_message("chat hi"), ws_message("ping")];
+        p.ws_log.update(cx, |log, cx| log.push(messages, cx));
+        cx.notify();
+    });
+    cx.run_until_parked();
+    assert!(
+        cx.debug_bounds("field-WsFilter").is_some(),
+        "the filter is drawn"
+    );
+
+    p.update(cx, |p, cx| {
+        p.ws_filter = "CHAT".into();
+        p.sync_after_edit(EditTarget::WsFilter, cx);
+    });
+    cx.run_until_parked();
+    p.read_with(cx, |p, cx| {
+        assert_eq!(p.ws_log.read(cx).list.item_count(), 1)
+    });
+}
+
+#[gpui::test]
+async fn a_leftover_http_pre_script_does_not_run_on_websocket(cx: &mut TestAppContext) {
+    let (p, cx) = events_panel(cx);
+    p.update(cx, |p, cx| {
+        p.queue_editor(PendingEditor::PreScript, "env.set('x', '1')".into());
+        cx.notify();
+    });
+    cx.run_until_parked();
+    p.read_with(cx, |p, cx| assert_eq!(p.ws_on_message_script(cx), ""));
 }

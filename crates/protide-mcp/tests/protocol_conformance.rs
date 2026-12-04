@@ -1,13 +1,7 @@
-//! Regression tests proving the protide-mcp stdio server silently swallows
-//! certain classes of syntactically-valid-or-invalid JSON-RPC 2.0 input
-//! instead of returning a JSON-RPC error response, per the spec
-//! (https://www.jsonrpc.org/specification#error_object -- Parse error -32700,
-//! and batch-request handling in section 6).
-//!
-//! Both scenarios below cause the server to emit *zero* bytes on stdout for
-//! a message that a spec-conformant client is entitled to expect a response
-//! for, which means a caller waiting on that response (matched by `id`) will
-//! hang forever / time out rather than receiving a clean error.
+//! The protide-mcp stdio server answers every request that carries an `id`,
+//! with a JSON-RPC 2.0 error when it cannot serve it
+//! (https://www.jsonrpc.org/specification#error_object). A message left
+//! unanswered would leave the client waiting on that `id` forever.
 
 use std::io::{BufRead, BufReader, Write};
 use std::process::{Command, Stdio};
@@ -113,4 +107,40 @@ fn batch_request_with_real_id_gets_invalid_request_error() {
     let resp: serde_json::Value = serde_json::from_str(&lines[0]).unwrap();
     assert_eq!(resp["id"], serde_json::Value::Null);
     assert_eq!(resp["error"]["code"], -32600);
+}
+
+/// FIXED: `ping`, which MCP requires a server to answer with an empty
+/// result, got "Method not found".
+#[test]
+fn ping_gets_an_empty_result() {
+    let lines = run_mcp("{\"jsonrpc\":\"2.0\",\"id\":7,\"method\":\"ping\"}\n");
+    assert_eq!(lines.len(), 1, "{lines:?}");
+    let resp: serde_json::Value = serde_json::from_str(&lines[0]).unwrap();
+    assert_eq!(resp["id"], 7);
+    assert_eq!(resp["result"], serde_json::json!({}));
+}
+
+/// FIXED: an unknown tool or bad arguments came back as a tool result, and a
+/// misspelt `mode` silently ran as HTTP. MCP wants -32602 for both.
+#[test]
+fn invalid_tool_input_gets_invalid_params() {
+    let calls = [
+        r#"{"name":"nope","arguments":{}}"#,
+        r#"{"name":"send_request","arguments":{"method":"GET","url":"http://127.0.0.1:9","mode":"GraphQL"}}"#,
+        r#"{"name":"send_request","arguments":{"method":"BREW","url":"http://127.0.0.1:9"}}"#,
+        r#"{"name":"send_request","arguments":{"url":"http://127.0.0.1:9"}}"#,
+    ];
+    let input: String = calls
+        .iter()
+        .enumerate()
+        .map(|(id, params)| {
+            format!("{{\"jsonrpc\":\"2.0\",\"id\":{id},\"method\":\"tools/call\",\"params\":{params}}}\n")
+        })
+        .collect();
+    let lines = run_mcp(&input);
+    assert_eq!(lines.len(), calls.len(), "{lines:?}");
+    for line in &lines {
+        let resp: serde_json::Value = serde_json::from_str(line).unwrap();
+        assert_eq!(resp["error"]["code"], -32602, "{line}");
+    }
 }

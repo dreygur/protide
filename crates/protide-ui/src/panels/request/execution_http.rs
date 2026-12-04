@@ -1,10 +1,35 @@
+use super::super::request_types::RequestEvent;
 use super::super::request_utils::undefined_variables;
-use super::graphql::dns_troubleshoot_hint;
+use super::console_log::error_entry;
+use super::execution_http_body::sends_body;
 use super::script_trust::ALL_SCRIPTS;
 use super::*;
 use gpui::Context;
 
+impl<E: WebSocketExecutor> gpui::EventEmitter<RequestEvent> for RequestPanel<E> {}
+
 impl<E: WebSocketExecutor> RequestPanel<E> {
+    /// Write variables a request or its scripts set, then the ones its
+    /// scripts removed, to the active environment.
+    pub(super) fn apply_script_env<'a>(
+        &self,
+        changes: impl IntoIterator<Item = &'a (String, String)>,
+        removals: &[String],
+        cx: &mut gpui::App,
+    ) {
+        let Some(explorer) = &self.explorer_panel else {
+            return;
+        };
+        explorer.update(cx, |panel, cx| {
+            for (name, value) in changes {
+                panel.set_env_variable(name, value, cx);
+            }
+            for name in removals {
+                panel.remove_variable(name, cx);
+            }
+        });
+    }
+
     /// Send the request once its scripts are trusted.
     pub fn send_request(&mut self, cx: &mut Context<Self>) {
         self.run_trusted(ALL_SCRIPTS, Self::send_trusted_request, cx);
@@ -54,18 +79,8 @@ impl<E: WebSocketExecutor> RequestPanel<E> {
         let method = self.method.clone();
         let variable_extractions = self.variable_extractions.clone();
 
-        let written_headers: Vec<(String, String)> = self
-            .headers
-            .iter()
-            .filter(|h| h.enabled && !h.key.is_empty())
-            .map(|h| (h.key.clone(), h.value.clone()))
-            .collect();
-        let mut headers: Vec<(String, String)> = written_headers
-            .iter()
-            .map(|(k, v)| (substitute(k), substitute(v)))
-            .collect();
-
-        headers.extend(self.build_auth_headers(&substitute));
+        let written_headers = self.enabled_headers(&|s: &str| s.to_string());
+        let mut headers = self.wire_headers(&substitute);
 
         let exec_body =
             self.build_execution_body(is_graphql_mode, &method, &body_content, &substitute);
@@ -142,22 +157,24 @@ impl<E: WebSocketExecutor> RequestPanel<E> {
             RequestMode::SocketIo => "Socket.IO",
         };
         let log_method = method.as_str().to_string();
-        let log_url = final_url.clone();
+        // The URL as written: the sent one carries resolved secrets and the
+        // API key query, which must not reach the log or the console.
+        let log_url = self.url.clone();
         log::info!("[{}] → {} {}", log_protocol, log_method, log_url);
 
-        let timeout_secs: u64 = self
-            .timeout_input
-            .read(cx)
-            .value()
-            .to_string()
-            .trim()
-            .parse()
-            .unwrap_or(30);
-        let verify_ssl = self.verify_ssl;
+        let settings = self.run_settings(cx);
+        let event_name = self
+            .loaded_request
+            .as_ref()
+            .and_then(|r| r.meta.name.clone())
+            .unwrap_or_else(|| self.url.clone());
         let impersonate_browser = self.impersonate_browser;
-        let req = ExecutionRequest {
+        let binary_path = self.binary_file_path.clone().filter(|_| {
+            self.body_type == BodyType::Binary && sends_body(&method) && !is_graphql_mode
+        });
+        let mut req = ExecutionRequest {
             method: method.as_str().to_string(),
-            url: final_url.clone(),
+            url: final_url,
             headers,
             body: exec_body,
             mode: exec_mode,
@@ -166,13 +183,21 @@ impl<E: WebSocketExecutor> RequestPanel<E> {
             tests: tests_script,
             env_vars,
             variable_extractions,
-            timeout_secs,
-            verify_ssl,
+            timeout_secs: settings.timeout_secs,
+            verify_ssl: settings.verify_ssl,
             impersonate_browser,
         };
 
         self.spawn_request(
-            move |cancel| protide_core::execution::execute(req, cancel),
+            move |cancel| {
+                if let Some(path) = binary_path {
+                    let bytes = std::fs::read(&path).map_err(|e| {
+                        format!("Could not read the body file {}: {e}", path.display())
+                    })?;
+                    req.body = ExecutionBody::Binary(bytes);
+                }
+                protide_core::execution::execute(req, cancel)
+            },
             move |this, result, cx| match result {
                 Ok(data) => {
                     log::info!(
@@ -185,17 +210,18 @@ impl<E: WebSocketExecutor> RequestPanel<E> {
                     cx.update_global::<super::super::history::RequestHistory, _>(|history, _| {
                         history.update_response(history_id, data.status, data.time);
                     });
-                    if (!data.extracted_vars.is_empty() || !data.env_changes.is_empty())
-                        && let Some(explorer) = &this.explorer_panel
-                    {
-                        explorer.update(cx, |panel, cx| {
-                            for (name, value) in
-                                data.extracted_vars.iter().chain(data.env_changes.iter())
-                            {
-                                panel.set_env_variable(name, value, cx);
-                            }
-                        });
-                    }
+                    cx.emit(RequestEvent::HttpFinished {
+                        name: event_name,
+                        status: data.status,
+                        time_ms: data.time.as_millis() as u64,
+                        method: log_method.clone(),
+                        url: log_url.clone(),
+                    });
+                    this.apply_script_env(
+                        data.extracted_vars.iter().chain(&data.env_changes),
+                        &data.env_removals,
+                        cx,
+                    );
                     if let Some(console) = &this.console_panel {
                         let duration_ms = data.time.as_millis() as u64;
                         let status = data.status;
@@ -242,28 +268,10 @@ impl<E: WebSocketExecutor> RequestPanel<E> {
                 }
                 Err(e) => {
                     log::error!("[{}] Request failed {}: {}", log_protocol, log_url, e);
-                    if let Some(console) = &this.console_panel {
-                        let err = e.clone();
-                        let hint = dns_troubleshoot_hint(&err);
-                        console.update(cx, |panel, cx| {
-                            panel.log(
-                                ConsoleEntry {
-                                    timestamp: chrono::Local::now(),
-                                    level: LogLevel::Error,
-                                    source: ConsoleEntrySource::Request,
-                                    protocol: log_protocol.to_string(),
-                                    method: log_method.clone(),
-                                    url: log_url.clone(),
-                                    status: 0,
-                                    duration_ms: 0,
-                                    error: Some(err),
-                                    response_body: String::new(),
-                                    troubleshoot_hint: hint,
-                                },
-                                cx,
-                            );
-                        });
-                    }
+                    this.log_console(
+                        error_entry(log_protocol, &log_method, &log_url, e.clone()),
+                        cx,
+                    );
                     this.response_panel.update(cx, |panel, cx| {
                         panel.set_error(e, cx);
                     });

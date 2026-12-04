@@ -6,6 +6,44 @@ use std::sync::{Arc, Mutex, RwLock};
 const PROXY_HOP_HEADER: &str = "x-protide-proxy-hops";
 /// Maximum number of proxy hops before a request is rejected as a likely loop.
 const MAX_PROXY_HOPS: u32 = 5;
+/// Connection scoped headers a proxy must not pass on (RFC 9110 7.6.1).
+const HOP_BY_HOP: [&str; 4] = ["connection", "keep-alive", "transfer-encoding", "upgrade"];
+
+/// Whether `name` (lowercase) belongs to one connection, not the message.
+fn is_hop_by_hop(name: &str) -> bool {
+    HOP_BY_HOP.contains(&name)
+}
+
+/// The recorded route for one proxied exchange: the upstream status,
+/// headers and body, so replaying it serves what the target served.
+/// Content-Length is left to the replay, which knows the body it sends.
+fn recorded_route(
+    method: &str,
+    path: &str,
+    head: &axum::http::response::Parts,
+    body: &[u8],
+) -> MockRoute {
+    let method_enum = match method.to_uppercase().as_str() {
+        "GET" => HttpMethod::Get,
+        "POST" => HttpMethod::Post,
+        "PUT" => HttpMethod::Put,
+        "PATCH" => HttpMethod::Patch,
+        "DELETE" => HttpMethod::Delete,
+        "HEAD" => HttpMethod::Head,
+        "OPTIONS" => HttpMethod::Options,
+        _ => HttpMethod::Any,
+    };
+    let mut response = MockResponse::from_bytes(head.status.as_u16(), body.to_vec());
+    for (name, value) in &head.headers {
+        if name == axum::http::header::CONTENT_LENGTH {
+            continue;
+        }
+        if let Ok(value) = value.to_str() {
+            response = response.with_header(name.as_str(), value);
+        }
+    }
+    MockRoute::new(method_enum, path, response)
+}
 
 /// Build the forwarded URL, correctly re-attaching the `?` separator that
 /// `Uri::query()` strips (it returns the query string without the leading `?`).
@@ -106,37 +144,21 @@ pub(super) fn create_router(
             let full_url = build_proxy_url(target, &path, &query);
             req_headers.push((PROXY_HOP_HEADER.to_string(), (hop_count + 1).to_string()));
             let resp = proxy_request(&method, &full_url, req_headers, body_bytes.to_vec()).await;
-            let status = resp.status().as_u16();
-            let body_clone = axum::body::to_bytes(resp.into_body(), 16 * 1024 * 1024)
-                .await
-                .unwrap_or_default();
-            let body_str = String::from_utf8_lossy(&body_clone).into_owned();
-            let method_enum = match method.to_uppercase().as_str() {
-                "GET" => HttpMethod::Get,
-                "POST" => HttpMethod::Post,
-                "PUT" => HttpMethod::Put,
-                "PATCH" => HttpMethod::Patch,
-                "DELETE" => HttpMethod::Delete,
-                "HEAD" => HttpMethod::Head,
-                "OPTIONS" => HttpMethod::Options,
-                _ => HttpMethod::Any,
+            let (head, body) = resp.into_parts();
+            let body = match axum::body::to_bytes(body, 16 * 1024 * 1024).await {
+                Ok(body) => body,
+                Err(e) => {
+                    return (
+                        StatusCode::BAD_GATEWAY,
+                        format!("Record proxy could not read the upstream body: {e}"),
+                    )
+                        .into_response();
+                }
             };
-            let new_route = MockRoute::new(
-                method_enum,
-                &path,
-                MockResponse::new(status, body_str.clone()),
-            );
             if let Ok(mut recorded) = state.recorded_routes.lock() {
-                recorded.push(new_route);
+                recorded.push(recorded_route(&method, &path, &head, &body));
             }
-            let mut builder = axum::http::Response::builder().status(status);
-            builder = builder.header("Content-Type", "application/json");
-            return builder.body(Body::from(body_str)).unwrap_or_else(|_| {
-                axum::http::Response::builder()
-                    .status(502)
-                    .body(Body::from("Record proxy error"))
-                    .expect("infallible response builder")
-            });
+            return axum::http::Response::from_parts(head, Body::from(body));
         }
 
         if let Some(route) = matched {
@@ -215,11 +237,25 @@ pub(super) async fn proxy_request(
             let status = resp.status().as_u16();
             let mut builder = axum::http::Response::builder().status(status);
             for (k, v) in resp.headers() {
+                if is_hop_by_hop(k.as_str()) {
+                    continue;
+                }
                 if let Ok(val) = v.to_str() {
                     builder = builder.header(k.as_str(), val);
                 }
             }
-            let body_bytes = resp.bytes().await.unwrap_or_default();
+            let body_bytes = match resp.bytes().await {
+                Ok(bytes) => bytes,
+                Err(e) => {
+                    return axum::http::Response::builder()
+                        .status(StatusCode::BAD_GATEWAY)
+                        .body(Body::from(format!(
+                            "Proxy error reading upstream body: {}",
+                            e
+                        )))
+                        .expect("infallible response builder");
+                }
+            };
             builder.body(Body::from(body_bytes)).unwrap_or_else(|_| {
                 axum::http::Response::builder()
                     .status(502)

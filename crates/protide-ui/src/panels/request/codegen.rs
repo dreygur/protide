@@ -6,6 +6,9 @@ use gpui::{ClipboardItem, Context, Window};
 // say so plainly rather than silently emitting an empty body.
 const FILE_UPLOAD_NOTE: &str =
     "# File upload bodies aren't supported by code generation yet; attach the file manually.";
+/// GraphQL always posts JSON.
+const GRAPHQL_METHOD: &str = "POST";
+const JSON_CONTENT_TYPE: &str = "application/json";
 
 impl<E: WebSocketExecutor> RequestPanel<E> {
     /// Generate code for current request using selected language
@@ -25,15 +28,10 @@ impl<E: WebSocketExecutor> RequestPanel<E> {
                 .map_or_else(|| s.to_string(), |env| env.substitute(s))
         };
 
-        let mut headers: Vec<(String, String)> = self
-            .headers
-            .iter()
-            .filter(|h| h.enabled && !h.key.is_empty())
-            .map(|h| (substitute(&h.key), substitute(&h.value)))
-            .collect();
-        headers.extend(self.build_auth_headers(&substitute));
-
+        let headers = self.wire_headers(&substitute);
+        let graphql = self.request_mode == RequestMode::GraphQL;
         let body = match self.body_type {
+            _ if graphql => Some(self.graphql_body(&substitute, cx)),
             BodyType::Binary => self.binary_file_path.as_ref().map(|p| {
                 format!("# Binary body from file: {}; read and send this file's bytes as the request body.", p.display())
             }),
@@ -46,12 +44,17 @@ impl<E: WebSocketExecutor> RequestPanel<E> {
             }
         };
 
+        let (method, content_type) = if graphql {
+            (GRAPHQL_METHOD, Some(JSON_CONTENT_TYPE))
+        } else {
+            (self.method.as_str(), self.body_type.content_type())
+        };
         let request = protide_core::codegen::CodegenRequest {
-            method: self.method.as_str().to_string(),
+            method: method.to_string(),
             url: self.with_auth_query(substitute(&self.url), &substitute),
             headers,
             body,
-            content_type: self.body_type.content_type().map(str::to_string),
+            content_type: content_type.map(str::to_string),
         };
 
         let code = protide_core::codegen::generate(&request, language);

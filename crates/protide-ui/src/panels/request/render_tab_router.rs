@@ -54,6 +54,7 @@ impl<E: WebSocketExecutor> RequestPanel<E> {
                 SioConnectionState::Connected => WsConnectionState::Connected,
                 SioConnectionState::Connecting => WsConnectionState::Connecting,
                 SioConnectionState::Disconnected => WsConnectionState::Disconnected,
+                SioConnectionState::Error => WsConnectionState::Error,
             }),
             _ => None,
         }

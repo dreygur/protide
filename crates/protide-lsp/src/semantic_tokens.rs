@@ -1,3 +1,5 @@
+use crate::symbols::{offset_in, utf16_len};
+use std::ops::Range;
 use tower_lsp::lsp_types::SemanticToken;
 
 pub const TOK_KEYWORD: u32 = 0;
@@ -7,145 +9,13 @@ pub const TOK_PARAMETER: u32 = 3;
 pub const TOK_COMMENT: u32 = 4;
 pub const TOK_NUMBER: u32 = 5;
 
-pub fn tokenize(content: &str) -> Vec<SemanticToken> {
-    let mut tokens = Vec::new();
-    let mut prev_line = 0u32;
-    let mut prev_start = 0u32;
+const VAR_OPEN: &str = "{{";
+const VAR_CLOSE: &str = "}}";
 
-    for (line_num, line) in content.lines().enumerate() {
-        let ln = line_num as u32;
-        let trimmed = line.trim_start();
+/// A token within one line, in bytes: start, length, type.
+type Span = (usize, usize, u32);
 
-        let tok = if trimmed.starts_with("###") {
-            Some((0u32, line.len() as u32, TOK_KEYWORD))
-        } else if trimmed.starts_with('#') {
-            // Covers plain `#` comments and `# @name`-style annotations alike.
-            Some((0, line.len() as u32, TOK_COMMENT))
-        } else if let Some(rest) = try_request_line(trimmed) {
-            // Method length must be measured within `trimmed`, not `line` -
-            // searching the untrimmed line for the first space finds
-            // `indent + method_len`, not `method_len`, which on any indented
-            // request line made the keyword token's length swallow the
-            // indentation and pushed the URL token's start/length off by the
-            // same amount.
-            let method_len = trimmed.find(' ').unwrap_or(trimmed.len()) as u32;
-            let indent = (line.len() - trimmed.len()) as u32;
-            tokens.push(make_token(
-                ln,
-                prev_line,
-                indent,
-                prev_start,
-                method_len,
-                TOK_KEYWORD,
-            ));
-            prev_line = ln;
-            prev_start = indent;
-            let url_start = indent + method_len + 1;
-            let url_len = rest.trim().len() as u32;
-            Some((url_start, url_len, TOK_STRING))
-        } else if trimmed.contains(':') && !trimmed.starts_with('{') {
-            let colon = line.find(':').unwrap_or(0);
-            let indent = (line.len() - trimmed.len()) as u32;
-            tokens.push(make_token(
-                ln,
-                prev_line,
-                indent,
-                prev_start,
-                colon as u32,
-                TOK_PROPERTY,
-            ));
-            prev_line = ln;
-            prev_start = indent;
-            None
-        } else {
-            None
-        };
-
-        if let Some((start, len, tok_type)) = tok {
-            tokens.push(make_token(ln, prev_line, start, prev_start, len, tok_type));
-            prev_line = ln;
-            prev_start = start;
-        }
-
-        // Highlight {{variables}} and numeric literals within the line
-        highlight_inline(line, ln, &mut prev_line, &mut prev_start, &mut tokens);
-    }
-
-    tokens
-}
-
-fn highlight_inline(
-    line: &str,
-    ln: u32,
-    prev_line: &mut u32,
-    prev_start: &mut u32,
-    tokens: &mut Vec<SemanticToken>,
-) {
-    // Collect all inline spans first, then emit in position order to avoid delta underflow.
-    let mut spans: Vec<(u32, u32, u32)> = Vec::new(); // (start, len, tok_type)
-
-    // {{variables}}
-    let mut search = line;
-    let mut offset = 0usize;
-    while let Some(open) = search.find("{{") {
-        if let Some(close) = search[open + 2..].find("}}") {
-            spans.push(((offset + open) as u32, (close + 4) as u32, TOK_PARAMETER));
-            let skip = open + close + 4;
-            offset += skip;
-            search = &search[skip.min(search.len())..];
-        } else {
-            break;
-        }
-    }
-
-    // Standalone numeric literals (port numbers, status codes)
-    let mut i = 0usize;
-    while i < line.len() {
-        let c = line.as_bytes()[i];
-        if c.is_ascii_digit() {
-            let prev_ok = i == 0 || {
-                let p = line.as_bytes()[i - 1];
-                !p.is_ascii_alphanumeric() && p != b'_'
-            };
-            if prev_ok {
-                let end = line[i..]
-                    .find(|ch: char| !ch.is_ascii_digit())
-                    .map(|n| i + n)
-                    .unwrap_or(line.len());
-                let next_ok = line
-                    .as_bytes()
-                    .get(end)
-                    .is_none_or(|&n| !n.is_ascii_alphanumeric() && n != b'_');
-                if next_ok {
-                    spans.push((i as u32, (end - i) as u32, TOK_NUMBER));
-                }
-                i = end;
-                continue;
-            }
-        }
-        i += 1;
-    }
-
-    // Sort by start position, emit delta-encoded
-    spans.sort_unstable_by_key(|&(start, _, _)| start);
-    for (start, len, tok_type) in spans {
-        // Skip tokens that would underflow (can happen if spans overlap with outer tokens)
-        if start < *prev_start && *prev_line == ln {
-            continue;
-        }
-        tokens.push(make_token(
-            ln,
-            *prev_line,
-            start,
-            *prev_start,
-            len,
-            tok_type,
-        ));
-        *prev_line = ln;
-        *prev_start = start;
-    }
-}
-
+/// The text after the method when `s` is a request line.
 pub fn try_request_line(s: &str) -> Option<&str> {
     let methods = [
         "GET ",
@@ -166,6 +36,7 @@ pub fn try_request_line(s: &str) -> Option<&str> {
     None
 }
 
+/// Delta encodes one token against the previous one.
 pub fn make_token(
     line: u32,
     prev_line: u32,
@@ -187,6 +58,128 @@ pub fn make_token(
         token_type: tok_type,
         token_modifiers_bitset: 0,
     }
+}
+
+fn variables(line: &str) -> Vec<Span> {
+    let mut spans = Vec::new();
+    let mut from = 0;
+    while let Some(open) = line[from..].find(VAR_OPEN).map(|i| from + i) {
+        let Some(close) = line[open + VAR_OPEN.len()..].find(VAR_CLOSE) else {
+            break;
+        };
+        let len = VAR_OPEN.len() + close + VAR_CLOSE.len();
+        spans.push((open, len, TOK_PARAMETER));
+        from = open + len;
+    }
+    spans
+}
+
+/// Standalone numeric literals: port numbers, status codes.
+fn numbers(line: &str) -> Vec<Span> {
+    let bytes = line.as_bytes();
+    let is_word = |b: u8| b.is_ascii_alphanumeric() || b == b'_';
+    let mut spans = Vec::new();
+    let mut i = 0;
+    while i < bytes.len() {
+        if !bytes[i].is_ascii_digit() || (i > 0 && is_word(bytes[i - 1])) {
+            i += 1;
+            continue;
+        }
+        let end = line[i..]
+            .find(|c: char| !c.is_ascii_digit())
+            .map_or(line.len(), |n| i + n);
+        if bytes.get(end).is_none_or(|&b| !is_word(b)) {
+            spans.push((i, end - i, TOK_NUMBER));
+        }
+        i = end;
+    }
+    spans
+}
+
+/// `spans` in order with any span that overlaps an earlier one dropped.
+fn disjoint(mut spans: Vec<Span>) -> Vec<Span> {
+    spans.sort_unstable();
+    let mut end = 0;
+    spans.retain(|&(start, len, _)| {
+        let keep = start >= end;
+        if keep {
+            end = start + len;
+        }
+        keep
+    });
+    spans
+}
+
+/// `base` over `range` with the `inner` spans inside it cut out, so no two
+/// tokens overlap.
+fn carve(range: Range<usize>, inner: Vec<Span>, base: u32) -> Vec<Span> {
+    let mut spans = Vec::new();
+    let mut at = range.start;
+    for span in inner {
+        if span.0 > at {
+            spans.push((at, span.0 - at, base));
+        }
+        at = span.0 + span.1;
+        spans.push(span);
+    }
+    if range.end > at {
+        spans.push((at, range.end - at, base));
+    }
+    spans
+}
+
+/// Non overlapping spans of one line, in order. A comment or separator is
+/// one token; a URL is a string with its variables cut out.
+fn line_spans(line: &str) -> Vec<Span> {
+    let trimmed = line.trim_start();
+    let indent = line.len() - trimmed.len();
+    if trimmed.starts_with("###") {
+        return vec![(0, line.len(), TOK_KEYWORD)];
+    }
+    if trimmed.starts_with('#') {
+        return vec![(0, line.len(), TOK_COMMENT)];
+    }
+    if let Some(rest) = try_request_line(trimmed) {
+        let url = rest.trim();
+        let url_start = offset_in(line, url);
+        let url_end = url_start + url.len();
+        let vars: Vec<Span> = variables(line)
+            .into_iter()
+            .filter(|&(s, n, _)| s >= url_start && s + n <= url_end)
+            .collect();
+        let mut spans = vec![(indent, trimmed.len() - rest.len() - 1, TOK_KEYWORD)];
+        spans.extend(carve(url_start..url_end, vars, TOK_STRING));
+        return spans;
+    }
+    let mut inline = variables(line);
+    inline.extend(numbers(line));
+    let inline = disjoint(inline);
+    if let Some(colon) = trimmed.find(':').filter(|_| !trimmed.starts_with('{')) {
+        let name_end = indent + colon;
+        let mut spans = vec![(indent, colon, TOK_PROPERTY)];
+        spans.extend(inline.into_iter().filter(|&(s, _, _)| s >= name_end));
+        return spans;
+    }
+    inline
+}
+
+/// Semantic tokens of `content`, columns in UTF-16 units as LSP requires.
+pub fn tokenize(content: &str) -> Vec<SemanticToken> {
+    let mut tokens = Vec::new();
+    let mut prev_line = 0u32;
+    let mut prev_start = 0u32;
+
+    for (line_num, line) in content.lines().enumerate() {
+        let ln = line_num as u32;
+        for (start, len, tok_type) in line_spans(line) {
+            let col = utf16_len(&line[..start]);
+            let width = utf16_len(&line[start..start + len]);
+            tokens.push(make_token(ln, prev_line, col, prev_start, width, tok_type));
+            prev_line = ln;
+            prev_start = col;
+        }
+    }
+    tokens
 }
 
 #[cfg(test)]
@@ -221,6 +214,49 @@ mod tests {
             "URL token should start right after 'GET ' (3 + 1 space)"
         );
         assert_eq!(url.length, "https://example.com".len() as u32);
+    }
+
+    /// Tokens as absolute `(line, start, length, type)`.
+    fn absolute(content: &str) -> Vec<(u32, u32, u32, u32)> {
+        let (mut line, mut start) = (0, 0);
+        tokenize(content)
+            .iter()
+            .map(|t| {
+                if t.delta_line > 0 {
+                    start = 0;
+                }
+                line += t.delta_line;
+                start += t.delta_start;
+                (line, start, t.length, t.token_type)
+            })
+            .collect()
+    }
+
+    /// FIXED: the length was measured from column 0, so an indented header
+    /// name token swallowed the colon and the space after it.
+    #[test]
+    fn an_indented_header_name_token_covers_only_the_name() {
+        assert_eq!(absolute("  X-Key: v"), vec![(0, 2, 5, TOK_PROPERTY)]);
+    }
+
+    /// FIXED: columns were bytes, but LSP counts UTF-16 units.
+    #[test]
+    fn token_columns_are_utf16_units() {
+        let tokens = absolute("GET https://例え.com/{{id}}");
+        assert!(tokens.contains(&(0, 19, 6, TOK_PARAMETER)), "{tokens:?}");
+    }
+
+    /// FIXED: numbers and variables were emitted inside comment, URL and
+    /// header name tokens, which LSP does not allow.
+    #[test]
+    fn tokens_never_overlap() {
+        let tokens = absolute("# port 8080\nGET {{base}}/v1/2\nX-1: 2\n");
+        for pair in tokens.windows(2) {
+            let ((l1, s1, n1, _), (l2, s2, _, _)) = (pair[0], pair[1]);
+            assert!(l1 < l2 || s1 + n1 <= s2, "{tokens:?}");
+        }
+        assert!(tokens.contains(&(1, 4, 8, TOK_PARAMETER)), "{tokens:?}");
+        assert!(tokens.contains(&(1, 12, 5, TOK_STRING)), "{tokens:?}");
     }
 
     #[test]

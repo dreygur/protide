@@ -66,6 +66,10 @@ argon2 = { workspace = true, optional = true }
 rand = { workspace = true, optional = true }
 zeroize = { workspace = true, optional = true }
 
+# Opens shared sync folder files without following links or blocking on a FIFO
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
+
 [features]
 default = []
 p2p-sync = ["dep:libp2p", "dep:argon2"]

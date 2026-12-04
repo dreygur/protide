@@ -110,6 +110,7 @@ impl MainWindow {
                     if saved && let Some(load) = load.borrow_mut().take() {
                         explorer.update(cx, |e, cx| load(e, cx)).ok();
                     }
+                    saved
                 }
             };
             let discard = switch.clone();
@@ -128,10 +129,8 @@ impl MainWindow {
                 buttons,
                 cx,
             )
-            .on_ok(move |_, cx| {
-                switch(true, cx);
-                true
-            })
+            // A failed save keeps the alert open, so the edits are not lost.
+            .on_ok(move |_, cx| switch(true, cx))
         });
     }
 

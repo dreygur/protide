@@ -1,6 +1,10 @@
 //! Workspace management - loading and watching .http file collections
 
-use notify::{Event, RecommendedWatcher, RecursiveMode, Result as NotifyResult, Watcher};
+use notify::event::{CreateKind, RemoveKind};
+use notify::{
+    Event, EventKind, RecommendedWatcher, RecursiveMode, Result as NotifyResult, Watcher,
+};
+use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{self, Receiver};
 
@@ -23,6 +27,51 @@ pub struct CollectionEntry {
     pub depth: usize,
 }
 
+/// Every folder under `dir`, so a later removal can still be told apart
+/// from a file's.
+fn collect_dirs(dir: &Path, out: &mut HashSet<PathBuf>) {
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return;
+    };
+    for path in entries.filter_map(|e| e.ok()).map(|e| e.path()) {
+        if path.is_dir() {
+            collect_dirs(&path, out);
+            out.insert(path);
+        }
+    }
+}
+
+/// Workspace events for one notify event. A removed path no longer exists
+/// to be asked `is_dir()`, so `dirs` remembers the folders seen.
+fn map_event(event: Event, dirs: &mut HashSet<PathBuf>) -> Vec<WorkspaceEvent> {
+    let mut out = Vec::new();
+    for path in event.paths {
+        let evt = match event.kind {
+            EventKind::Create(kind) => {
+                if kind == CreateKind::Folder || path.is_dir() {
+                    dirs.insert(path.clone());
+                    WorkspaceEvent::DirCreated(path)
+                } else {
+                    WorkspaceEvent::FileCreated(path)
+                }
+            }
+            EventKind::Modify(_) => WorkspaceEvent::FileModified(path),
+            EventKind::Remove(kind) => {
+                let was_dir = dirs.contains(&path) || kind == RemoveKind::Folder;
+                dirs.retain(|d| !d.starts_with(&path));
+                if was_dir {
+                    WorkspaceEvent::DirDeleted(path)
+                } else {
+                    WorkspaceEvent::FileDeleted(path)
+                }
+            }
+            _ => continue,
+        };
+        out.push(evt);
+    }
+    out
+}
+
 /// Active workspace with optional file watcher
 pub struct Workspace {
     pub root: PathBuf,
@@ -37,29 +86,11 @@ impl Workspace {
         let (tx, rx) = mpsc::channel::<WorkspaceEvent>();
 
         let watcher_tx = tx.clone();
+        let mut dirs = HashSet::new();
+        collect_dirs(&root, &mut dirs);
         let mut watcher = notify::recommended_watcher(move |result: NotifyResult<Event>| {
             if let Ok(event) = result {
-                use notify::EventKind::*;
-                for path in event.paths {
-                    let is_dir = path.is_dir();
-                    let evt = match event.kind {
-                        Create(_) => {
-                            if is_dir {
-                                WorkspaceEvent::DirCreated(path)
-                            } else {
-                                WorkspaceEvent::FileCreated(path)
-                            }
-                        }
-                        Modify(_) => WorkspaceEvent::FileModified(path),
-                        Remove(_) => {
-                            if is_dir {
-                                WorkspaceEvent::DirDeleted(path)
-                            } else {
-                                WorkspaceEvent::FileDeleted(path)
-                            }
-                        }
-                        _ => continue,
-                    };
+                for evt in map_event(event, &mut dirs) {
                     let _ = watcher_tx.send(evt);
                 }
             }
@@ -256,6 +287,24 @@ mod tests {
                 .iter()
                 .all(|e| e.path.extension().map(|x| x == "http").unwrap_or(true))
         );
+    }
+
+    /// FIXED: a removed path was asked `is_dir()` after it was gone, so a
+    /// deleted folder always came through as `FileDeleted`.
+    #[test]
+    fn a_removed_known_folder_is_dir_deleted() {
+        let dir = PathBuf::from("/ws/api");
+        let mut dirs = HashSet::from([dir.clone(), dir.join("v1")]);
+        let event = Event::new(EventKind::Remove(RemoveKind::Any)).add_path(dir.clone());
+        let mapped = map_event(event, &mut dirs);
+        assert!(matches!(&mapped[..], [WorkspaceEvent::DirDeleted(p)] if *p == dir));
+        assert!(dirs.is_empty(), "nested folders go with it: {dirs:?}");
+
+        let file = Event::new(EventKind::Remove(RemoveKind::Any)).add_path("/ws/a.http".into());
+        assert!(matches!(
+            &map_event(file, &mut dirs)[..],
+            [WorkspaceEvent::FileDeleted(_)]
+        ));
     }
 
     #[test]

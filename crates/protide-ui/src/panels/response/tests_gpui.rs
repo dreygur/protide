@@ -477,6 +477,37 @@ mod header_selection_tests {
         assert!(menu_has(cx, "Copy Path"), "the row menu opens");
         assert!(!menu_has(cx, "Copy"));
     }
+
+    // FIXED: the Extract tab kept the last response's result after a new one.
+    #[gpui::test]
+    async fn a_new_response_clears_the_extracted_value(cx: &mut TestAppContext) {
+        let (panel, _cx) = headers_panel(cx, vec![]);
+        panel.update(_cx, |p, cx| {
+            p.extraction_result = Some(Ok("7".to_string()));
+            p.extraction_text = "7".into();
+            p.set_response(response(vec![]), cx);
+            assert!(p.extraction_result.is_none());
+            assert!(p.extraction_text.is_empty());
+        });
+    }
+
+    // FIXED: Clear dropped only `response`, so the JSON rows, bodies and
+    // selection stayed copyable with nothing on screen.
+    #[gpui::test]
+    async fn clearing_a_response_leaves_nothing_to_copy(cx: &mut TestAppContext) {
+        let (panel, _cx) = headers_panel(cx, vec![]);
+        panel.update(_cx, |p, cx| {
+            let mut json = response(vec![]);
+            json.body = r#"{"a":1}"#.to_string();
+            p.set_response(json, cx);
+            p.extraction_result = Some(Ok("1".to_string()));
+            p.clear_response(cx);
+            assert!(p.response.is_none());
+            assert!(p.json_value.is_none() && p.json_rows.is_empty());
+            assert!(p.raw_body.is_empty() && p.formatted_body.is_empty());
+            assert!(p.extraction_result.is_none());
+        });
+    }
 }
 
 #[cfg(test)]

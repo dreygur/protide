@@ -53,6 +53,24 @@ pub fn url_encode(input: &str) -> String {
     result
 }
 
+/// `url_encode`, except `{{variable}}` spans stay as typed, so text saved
+/// to a file still substitutes when it is sent.
+pub fn url_encode_template(input: &str) -> String {
+    let mut out = String::new();
+    let mut rest = input;
+    while let Some(start) = rest.find("{{") {
+        let Some(len) = rest[start..].find("}}") else {
+            break;
+        };
+        let end = start + len + "}}".len();
+        out.push_str(&url_encode(&rest[..start]));
+        out.push_str(&rest[start..end]);
+        rest = &rest[end..];
+    }
+    out.push_str(&url_encode(rest));
+    out
+}
+
 /// URL decode a string from query parameters
 pub fn url_decode(input: &str) -> String {
     let mut bytes: Vec<u8> = Vec::with_capacity(input.len());

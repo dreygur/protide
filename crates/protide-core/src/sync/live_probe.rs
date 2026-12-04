@@ -1,4 +1,5 @@
-use std::net::{SocketAddr, UdpSocket};
+use log::{debug, warn};
+use std::net::{Ipv4Addr, SocketAddr, UdpSocket};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver};
@@ -58,7 +59,7 @@ pub struct LiveProbe {
     node_name: String,
     running: Arc<AtomicBool>,
     activity_rx: Receiver<(SocketAddr, LiveActivity)>,
-    _reader: Option<thread::JoinHandle<()>>,
+    reader: Option<thread::JoinHandle<()>>,
 }
 
 impl LiveProbe {
@@ -88,19 +89,21 @@ impl LiveProbe {
             .try_clone()
             .map_err(|e| format!("Failed to clone socket: {}", e))?;
 
-        // Spawn a reader thread that listens for broadcasts
-        let _reader = thread::Builder::new()
+        // Spawn a reader thread that listens for broadcasts. Our own
+        // broadcasts loop back and are dropped.
+        let own_id = node_id.0.clone();
+        let reader = thread::Builder::new()
             .name("protide-live-probe".into())
             .spawn(move || {
                 let mut buf = [0u8; MAX_PACKET];
                 while running_clone.load(Ordering::Relaxed) {
-                    match reader_socket.recv_from(&mut buf) {
-                        Ok((len, src)) => {
-                            if let Some(activity) = decode_packet(&buf[..len]) {
-                                let _ = activity_tx.send((src, activity));
-                            }
-                        }
-                        Err(_) => continue,
+                    let Ok((len, src)) = reader_socket.recv_from(&mut buf) else {
+                        continue;
+                    };
+                    if let Some(activity) = decode_packet(&buf[..len])
+                        && activity.node_id != own_id
+                    {
+                        let _ = activity_tx.send((src, activity));
                     }
                 }
             })
@@ -112,7 +115,7 @@ impl LiveProbe {
             node_name,
             running,
             activity_rx,
-            _reader: Some(_reader),
+            reader: Some(reader),
         })
     }
 
@@ -165,8 +168,26 @@ impl LiveProbe {
 }
 
 impl Drop for LiveProbe {
+    /// Stop the reader and wait for it, so its socket is closed and the
+    /// port can be bound again as soon as this returns.
     fn drop(&mut self) {
         self.running.store(false, Ordering::Relaxed);
+        // An empty datagram to ourselves wakes the reader at once instead
+        // of after its read timeout.
+        if let Ok(addr) = self.socket.local_addr() {
+            let wake = SocketAddr::from((Ipv4Addr::LOCALHOST, addr.port()));
+            if let Err(e) = self.socket.send_to(&[], wake) {
+                debug!(
+                    "[LiveProbe] Wake failed, waiting for the read timeout: {}",
+                    e
+                );
+            }
+        }
+        if let Some(reader) = self.reader.take()
+            && reader.join().is_err()
+        {
+            warn!("[LiveProbe] Reader thread panicked");
+        }
     }
 }
 
@@ -299,6 +320,59 @@ mod tests {
         let packet = encode_packet(&sample(&"x".repeat(4096))).unwrap();
         assert!(packet.len() > MAX_PACKET);
         assert!(decode_packet(&packet[..MAX_PACKET]).is_none());
+    }
+
+    /// A port free at the time of the call.
+    fn free_port() -> u16 {
+        UdpSocket::bind((Ipv4Addr::UNSPECIFIED, 0))
+            .unwrap()
+            .local_addr()
+            .unwrap()
+            .port()
+    }
+
+    /// REGRESSION: the reader thread kept its socket up to a read timeout
+    /// after Drop, so turning sync off and on failed to bind the port.
+    #[test]
+    fn a_dropped_probe_frees_its_port_at_once() {
+        let port = free_port();
+        let probe = LiveProbe::start(NodeId::new(), "a".into(), Some(port)).unwrap();
+        drop(probe);
+        assert!(LiveProbe::start(NodeId::new(), "a".into(), Some(port)).is_ok());
+    }
+
+    /// A broadcast loops back to its sender; the probe must not report our
+    /// own activity as a peer's.
+    #[test]
+    fn a_probe_ignores_its_own_packets() {
+        let port = free_port();
+        let me = NodeId::new();
+        let probe = LiveProbe::start(me.clone(), "me".into(), Some(port)).unwrap();
+        let sender = UdpSocket::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+        let to = (Ipv4Addr::LOCALHOST, port);
+        let own = LiveActivity {
+            node_id: me.0.clone(),
+            ..sample("https://a.example")
+        };
+        sender.send_to(&encode_packet(&own).unwrap(), to).unwrap();
+        sender
+            .send_to(&encode_packet(&sample("https://b.example")).unwrap(), to)
+            .unwrap();
+
+        // Loopback keeps order, so once the peer's packet is in, ours was
+        // already handled.
+        let deadline = std::time::Instant::now() + Duration::from_secs(5);
+        let mut seen = Vec::new();
+        while !seen
+            .iter()
+            .any(|(_, a): &(SocketAddr, LiveActivity)| a.node_id == "node-1")
+            && std::time::Instant::now() < deadline
+        {
+            seen.extend(probe.drain_activities());
+            thread::yield_now();
+        }
+        let ids: Vec<_> = seen.iter().map(|(_, a)| a.node_id.as_str()).collect();
+        assert_eq!(ids, ["node-1"]);
     }
 
     /// End-to-end over a loopback socket pair: the exact bytes `broadcast`

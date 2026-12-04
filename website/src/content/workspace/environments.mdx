@@ -14,10 +14,12 @@ Protide starts with two environments:
 
 | Environment | Variables |
 | --- | --- |
-| **Development** *(active)* | `base_url = http://localhost:3000`, `api_key = dev-api-key-123` |
-| **Production** | `base_url = https://api.example.com`, `api_key = prod-api-key-456` |
+| **Development** *(active)* | `base_url = http://localhost:3000`, `api_key` (empty) |
+| **Production** | `base_url = https://api.example.com`, `api_key` (empty) |
 
-Edit them, rename them, add your own, or delete the ones you do not need — one environment always
+`api_key` starts empty in both, so no sample key is ever sent; fill in your own.
+
+Edit them, rename them, add your own, or delete the ones you do not need; one environment always
 remains.
 
 ## Where substitution applies

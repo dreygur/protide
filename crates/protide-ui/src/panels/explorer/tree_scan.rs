@@ -1,5 +1,6 @@
 use super::*;
 use log::debug;
+use std::path::Path;
 
 fn request_badge(req: &http_parser::Request) -> String {
     match req.protocol() {
@@ -52,62 +53,85 @@ pub(super) fn file_item(path: PathBuf, name: String) -> CollectionItem {
     }
 }
 
-impl ExplorerPanel {
-    pub(super) fn scan_directory(&self, path: &PathBuf) -> Vec<CollectionItem> {
-        debug!("Scanning: {}", path.display());
-        let mut items = Vec::new();
-
-        if let Ok(entries) = fs::read_dir(path) {
-            let mut entries: Vec<_> = entries.filter_map(|e| e.ok()).collect();
-            entries.sort_by(|a, b| {
-                let a_is_dir = a.path().is_dir();
-                let b_is_dir = b.path().is_dir();
-                match (a_is_dir, b_is_dir) {
-                    (true, false) => std::cmp::Ordering::Less,
-                    (false, true) => std::cmp::Ordering::Greater,
-                    _ => a.file_name().cmp(&b.file_name()),
-                }
-            });
-
-            for entry in entries {
-                let entry_path = entry.path();
-                let name = entry.file_name().to_string_lossy().to_string();
-
-                if name.starts_with('.') {
-                    continue;
-                }
-
-                if entry_path.is_dir() {
-                    let children = self.scan_directory(&entry_path);
-                    if !children.is_empty() || self.folder_has_http_files(&entry_path) {
-                        items.push(CollectionItem {
-                            name,
-                            path: entry_path,
-                            is_folder: true,
-                            children,
-                            method: None,
-                            expanded: false,
-                            request_index: None,
-                        });
-                    }
-                } else if entry_path.extension().is_some_and(|ext| ext == "http") {
-                    items.push(file_item(entry_path, name));
-                }
-            }
-        }
-
-        items
+/// The tree under `path`. `open` holds the canonical folders being scanned
+/// above this one: a symlink back to any of them is a cycle and is skipped,
+/// while a symlink to a folder elsewhere still lists normally.
+fn scan_tree(path: &Path, open: &mut Vec<PathBuf>) -> Vec<CollectionItem> {
+    debug!("Scanning: {}", path.display());
+    let Ok(canonical) = fs::canonicalize(path) else {
+        return Vec::new();
+    };
+    if open.contains(&canonical) {
+        debug!("Skipping symlink cycle at {}", path.display());
+        return Vec::new();
     }
-
-    fn folder_has_http_files(&self, path: &PathBuf) -> bool {
-        if let Ok(entries) = fs::read_dir(path) {
-            for entry in entries.filter_map(|e| e.ok()) {
-                let entry_path = entry.path();
-                if entry_path.is_file() && entry_path.extension().is_some_and(|ext| ext == "http") {
-                    return true;
-                }
-            }
+    let Ok(entries) = fs::read_dir(path) else {
+        return Vec::new();
+    };
+    open.push(canonical);
+    let mut entries: Vec<_> = entries.filter_map(|e| e.ok()).collect();
+    entries.sort_by(|a, b| {
+        let a_is_dir = a.path().is_dir();
+        let b_is_dir = b.path().is_dir();
+        match (a_is_dir, b_is_dir) {
+            (true, false) => std::cmp::Ordering::Less,
+            (false, true) => std::cmp::Ordering::Greater,
+            _ => a.file_name().cmp(&b.file_name()),
         }
-        false
+    });
+
+    let mut items = Vec::new();
+    for entry in entries {
+        let entry_path = entry.path();
+        let name = entry.file_name().to_string_lossy().to_string();
+        if name.starts_with('.') {
+            continue;
+        }
+        if entry_path.is_dir() {
+            // A folder holding a .http file has a child, so an empty list
+            // means nothing worth showing below it.
+            let children = scan_tree(&entry_path, open);
+            if !children.is_empty() {
+                items.push(CollectionItem {
+                    name,
+                    path: entry_path,
+                    is_folder: true,
+                    children,
+                    method: None,
+                    expanded: false,
+                    request_index: None,
+                });
+            }
+        } else if entry_path.extension().is_some_and(|ext| ext == "http") {
+            items.push(file_item(entry_path, name));
+        }
+    }
+    open.pop();
+    items
+}
+
+impl ExplorerPanel {
+    pub(super) fn scan_directory(&self, path: &Path) -> Vec<CollectionItem> {
+        scan_tree(path, &mut Vec::new())
+    }
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use super::*;
+    use crate::test_support::TempDir;
+
+    // FIXED: a symlink to an ancestor folder recursed until the stack blew.
+    #[test]
+    fn a_symlink_cycle_is_scanned_once() {
+        let tmp = TempDir::new("scan-cycle");
+        fs::create_dir(tmp.join("api")).unwrap();
+        tmp.write("api/a.http", "GET https://a.test\n");
+        std::os::unix::fs::symlink(tmp.path(), tmp.path().join("api/loop")).unwrap();
+
+        let items = scan_tree(tmp.path(), &mut Vec::new());
+        assert_eq!(items.len(), 1);
+        let names: Vec<_> = items[0].children.iter().map(|c| c.name.as_str()).collect();
+        assert_eq!(names, ["a.http"]);
     }
 }

@@ -4,11 +4,19 @@ use chacha20poly1305::aead::{Aead, KeyInit, OsRng};
 use chacha20poly1305::{ChaCha20Poly1305, Key, Nonce};
 use spake2::{Ed25519Group, Identity, Password, Spake2};
 
-use rand::{Rng, RngCore};
+use rand::rngs::StdRng;
+use rand::{Rng, RngCore, SeedableRng};
+use zeroize::{Zeroize, ZeroizeOnDrop, Zeroizing};
 
 use super::types::GroupSecret;
 
 const PAKE_IDENTITY: &[u8] = b"protide-p2p-pairing";
+
+/// Length of the seed a responder's SPAKE2 state is drawn from.
+const PAKE_SEED_LEN: usize = 32;
+
+/// Seed of a responder's SPAKE2 state, wiped when dropped.
+pub type PakeSeed = Zeroizing<[u8; PAKE_SEED_LEN]>;
 
 /// Pairing code vocabulary, kept apart from `types::ADJECTIVES` and
 /// `types::NOUNS` so existing display names never change. Exactly 256
@@ -50,10 +58,17 @@ const CODE_NUMBER_RANGE: u32 = 1000;
 
 /// A SPAKE2 handshake result - two peers derive a shared key from a
 /// low-entropy password/pairing code without revealing it over the wire.
-#[derive(Debug, Clone)]
+/// The key is wiped on drop and Debug never prints it.
+#[derive(Clone, Zeroize, ZeroizeOnDrop)]
 pub struct PakeSession {
     /// Shared symmetric key derived from SPAKE2 (32 bytes)
     pub shared_key: [u8; 32],
+}
+
+impl std::fmt::Debug for PakeSession {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("PakeSession(..)")
+    }
 }
 
 /// Initiate a SPAKE2 handshake (side A).
@@ -67,23 +82,35 @@ pub fn pake_initiate(password: &str) -> Result<(Vec<u8>, Spake2<Ed25519Group>), 
     Ok((msg, state))
 }
 
-/// Respond to a SPAKE2 handshake (side B).
+/// A fresh random seed for `pake_respond`.
+pub fn pake_seed() -> PakeSeed {
+    let mut seed = Zeroizing::new([0u8; PAKE_SEED_LEN]);
+    OsRng.fill_bytes(seed.as_mut());
+    seed
+}
+
+/// Respond to a SPAKE2 handshake (side B) with the state drawn from
+/// `seed`. One seed always gives the same state and message, so the state
+/// can be rebuilt for every reply instead of being spent on the first.
 /// Returns the outbound message to send back to the initiator.
-pub fn pake_respond(password: &str) -> Result<(Vec<u8>, Spake2<Ed25519Group>), String> {
-    let (state, msg) = Spake2::<Ed25519Group>::start_b(
+pub fn pake_respond(password: &str, seed: &PakeSeed) -> (Vec<u8>, Spake2<Ed25519Group>) {
+    let (state, msg) = Spake2::<Ed25519Group>::start_b_with_rng(
         &Password::new(password.as_bytes()),
         &Identity::new(PAKE_IDENTITY),
         &Identity::new(PAKE_IDENTITY),
+        StdRng::from_seed(**seed),
     );
-    Ok((msg, state))
+    (msg, state)
 }
 
 /// Finish the SPAKE2 handshake by processing the peer's message.
 /// Returns the shared session key on success.
 pub fn pake_finish(state: Spake2<Ed25519Group>, peer_msg: &[u8]) -> Result<PakeSession, String> {
-    let key_bytes = state
-        .finish(peer_msg)
-        .map_err(|e| format!("SPAKE2 finish error: {:?}", e))?;
+    let key_bytes = Zeroizing::new(
+        state
+            .finish(peer_msg)
+            .map_err(|e| format!("SPAKE2 finish error: {:?}", e))?,
+    );
 
     if key_bytes.len() != 32 {
         return Err("SPAKE2 produced unexpected key length".into());
@@ -278,6 +305,15 @@ mod tests {
         }
     }
 
+    /// REGRESSION: the derived Debug printed the session key.
+    #[test]
+    fn a_session_never_prints_its_key() {
+        let session = PakeSession {
+            shared_key: [7; 32],
+        };
+        assert!(!format!("{session:?}").contains("7, 7"));
+    }
+
     #[test]
     fn test_full_handshake() {
         let password = "apple-banana-123";
@@ -285,7 +321,7 @@ mod tests {
         // Alice initiates
         let (msg_a, state_a) = pake_initiate(password).unwrap();
         // Bob responds
-        let (msg_b, state_b) = pake_respond(password).unwrap();
+        let (msg_b, state_b) = pake_respond(password, &pake_seed());
 
         // Both sides finish
         let session_a = pake_finish(state_a, &msg_b).unwrap();
@@ -300,7 +336,7 @@ mod tests {
         let password = "test-pairing-code-123";
 
         let (_msg_a, state_a) = pake_initiate(password).unwrap();
-        let (msg_b, _state_b) = pake_respond(password).unwrap();
+        let (msg_b, _state_b) = pake_respond(password, &pake_seed());
 
         let session = pake_finish(state_a, &msg_b).unwrap();
 
@@ -314,7 +350,7 @@ mod tests {
     #[test]
     fn test_different_passwords_dont_match() {
         let (msg_a, state_a) = pake_initiate("password-a").unwrap();
-        let (msg_b, state_b) = pake_respond("password-b").unwrap();
+        let (msg_b, state_b) = pake_respond("password-b", &pake_seed());
 
         let session_a = pake_finish(state_a, &msg_b).unwrap();
         let session_b = pake_finish(state_b, &msg_a).unwrap();
@@ -340,7 +376,7 @@ mod tests {
         let (msg_a, state_a) = pake_initiate("correct-horse-battery").unwrap();
         // Attacker/mismatched peer uses a totally different code, unrelated
         // to the real pairing code.
-        let (msg_b, state_b) = pake_respond("totally-different-code").unwrap();
+        let (msg_b, state_b) = pake_respond("totally-different-code", &pake_seed());
 
         let session_a = pake_finish(state_a, &msg_b).unwrap();
         let session_b = pake_finish(state_b, &msg_a).unwrap();
@@ -372,7 +408,7 @@ mod tests {
     fn test_key_confirmation_accepts_matching_codes() {
         let password = "apple-banana-123";
         let (msg_a, state_a) = pake_initiate(password).unwrap();
-        let (msg_b, state_b) = pake_respond(password).unwrap();
+        let (msg_b, state_b) = pake_respond(password, &pake_seed());
 
         let session_a = pake_finish(state_a, &msg_b).unwrap();
         let session_b = pake_finish(state_b, &msg_a).unwrap();

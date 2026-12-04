@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 use protide_core::import::ImportResult;
 use protide_core::models::{Environment, EnvironmentState};
 
-use super::util::sanitize_filename;
+use super::util::{folder_path, sanitize_filename};
 
 const HTTP_EXT: &str = "http";
 
@@ -16,12 +16,14 @@ fn create_dir(dir: &Path) -> Result<(), String> {
 }
 
 /// `stem.http`, or `stem_2.http`, `stem_3.http` once that name is taken in
-/// this import. Keys are lowercased because macOS and Windows file systems
-/// ignore case.
+/// this import or already on disk. Keys are lowercased because macOS and
+/// Windows file systems ignore case.
 fn unique_path(dir: &Path, stem: &str, taken: &mut HashSet<String>) -> PathBuf {
     let mut name = format!("{stem}.{HTTP_EXT}");
     let mut n = 2;
-    while !taken.insert(dir.join(&name).to_string_lossy().to_lowercase()) {
+    while dir.join(&name).exists()
+        || !taken.insert(dir.join(&name).to_string_lossy().to_lowercase())
+    {
         name = format!("{stem}_{n}.{HTTP_EXT}");
         n += 1;
     }
@@ -45,7 +47,7 @@ pub(super) fn write_requests(
             .map(sanitize_filename)
             .unwrap_or_else(|| format!("request-{}", i + 1));
         let parent = match result.request_folders.get(i) {
-            Some(Some(folder)) => collection_dir.join(sanitize_filename(folder)),
+            Some(Some(folder)) => collection_dir.join(folder_path(folder)),
             _ => collection_dir.to_path_buf(),
         };
         create_dir(&parent)?;
@@ -119,6 +121,36 @@ mod tests {
         ] {
             assert!(tmp.path().join(file).is_file(), "{file} missing");
         }
+    }
+
+    // FIXED: names were only unique within one import, so a file already on
+    // disk was overwritten.
+    #[test]
+    fn an_import_never_overwrites_a_file_on_disk() {
+        let tmp = TempDir::new("import-keep");
+        let mine = tmp.write("getUser.http", "GET https://mine.test\n");
+        let mut result = ImportResult::new();
+        result.add_request(named("getUser"));
+
+        assert_eq!(write_requests(&result, tmp.path()), Ok(1));
+        assert_eq!(
+            fs::read_to_string(&mine).unwrap(),
+            "GET https://mine.test\n"
+        );
+        assert!(tmp.path().join("getUser_2.http").is_file());
+    }
+
+    // FIXED: a nested Postman folder "A/B" became one folder "A-B".
+    #[test]
+    fn a_nested_folder_path_writes_nested_folders() {
+        let tmp = TempDir::new("import-nested");
+        let mut result = ImportResult::new();
+        result.add_request_in_folder(named("getUser"), Some("A/B".to_string()));
+        result.add_request_in_folder(named("escape"), Some("../x/./y".to_string()));
+
+        assert_eq!(write_requests(&result, tmp.path()), Ok(2));
+        assert!(tmp.path().join("A/B/getUser.http").is_file());
+        assert!(tmp.path().join("x/y/escape.http").is_file());
     }
 
     #[test]

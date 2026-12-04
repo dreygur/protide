@@ -27,21 +27,31 @@ impl ExplorerPanel {
             },
             |this, file_path, cx| {
                 last_paths::save_last_dir("import_collection", &file_path);
-                if let Ok(content) = fs::read_to_string(&file_path) {
-                    let (title, msg) = match this.apply_import(&content, &file_path, cx) {
-                        Ok(msg) => ("Import Complete", msg),
-                        Err(e) => {
-                            error!("Import failed: {}", e);
-                            ("Import Failed", e)
-                        }
-                    };
-                    if let Some(win) = this.main_window.upgrade() {
-                        win.update(cx, |win, cx| win.show_modal(title, &msg, cx));
+                let (title, msg) = match this.import_file(&file_path, cx) {
+                    Ok(msg) => ("Import Complete", msg),
+                    Err(e) => {
+                        error!("Import failed: {}", e);
+                        ("Import Failed", e)
                     }
+                };
+                if let Some(win) = this.main_window.upgrade() {
+                    win.update(cx, |win, cx| win.show_modal(title, &msg, cx));
                 }
                 cx.notify();
             },
         );
+    }
+
+    /// Read and import `file_path`; a file that cannot be read is an error
+    /// to show like any other, not a silent no-op.
+    pub(super) fn import_file(
+        &mut self,
+        file_path: &Path,
+        cx: &mut Context<Self>,
+    ) -> Result<String, String> {
+        let content = fs::read_to_string(file_path)
+            .map_err(|e| format!("Failed to read {}: {e}", file_path.display()))?;
+        self.apply_import(&content, file_path, cx)
     }
 
     /// Import `content` next to `file_path`, or into the open workspace, and

@@ -77,11 +77,6 @@ impl ScriptContext {
         self.env.contains_key(name)
     }
 
-    /// Remove environment variable
-    pub fn remove_env(&mut self, name: &str) {
-        self.env.remove(name);
-    }
-
     /// Add console output
     pub fn log(&mut self, message: String) {
         self.console_output.push(message);

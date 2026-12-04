@@ -43,7 +43,7 @@ fn only_http_files_and_folders_that_contain_them_appear_in_the_tree(cx: &mut Tes
     write(&root.join("docs-only/readme.md"), "hi");
 
     let p = panel(cx);
-    let items = p.read_with(cx, |p, _| p.scan_directory(&root.to_path_buf()));
+    let items = p.read_with(cx, |p, _| p.scan_directory(root));
 
     assert_eq!(names(&items), vec!["nested", "a.http"]);
     assert!(find(&items, "nested").is_folder);
@@ -60,7 +60,7 @@ fn folders_are_listed_before_files(cx: &mut TestAppContext) {
     write(&root.join("mmm/x.http"), "GET https://x.test\n");
 
     let p = panel(cx);
-    let items = p.read_with(cx, |p, _| p.scan_directory(&root.to_path_buf()));
+    let items = p.read_with(cx, |p, _| p.scan_directory(root));
     assert_eq!(names(&items), vec!["mmm", "aaa.http", "zzz.http"]);
 }
 
@@ -73,7 +73,7 @@ fn hidden_entries_are_skipped(cx: &mut TestAppContext) {
     write(&root.join("visible.http"), "GET https://x.test\n");
 
     let p = panel(cx);
-    let items = p.read_with(cx, |p, _| p.scan_directory(&root.to_path_buf()));
+    let items = p.read_with(cx, |p, _| p.scan_directory(root));
     assert_eq!(names(&items), vec!["visible.http"]);
 }
 
@@ -84,7 +84,7 @@ fn nested_requests_are_scanned_recursively(cx: &mut TestAppContext) {
     write(&root.join("a/b/c/deep.http"), "GET https://x.test\n");
 
     let p = panel(cx);
-    let items = p.read_with(cx, |p, _| p.scan_directory(&root.to_path_buf()));
+    let items = p.read_with(cx, |p, _| p.scan_directory(root));
     let a = find(&items, "a");
     let b = find(&a.children, "b");
     let c = find(&b.children, "c");
@@ -110,7 +110,7 @@ fn unicode_file_and_folder_names_survive_the_scan(cx: &mut TestAppContext) {
     write(&root.join("日本語/リクエスト.http"), "GET https://x.test\n");
 
     let p = panel(cx);
-    let items = p.read_with(cx, |p, _| p.scan_directory(&root.to_path_buf()));
+    let items = p.read_with(cx, |p, _| p.scan_directory(root));
     assert_eq!(names(&items), vec!["日本語"]);
     assert_eq!(
         names(&find(&items, "日本語").children),
@@ -535,6 +535,9 @@ async fn a_restored_file_without_a_draft_is_loaded(cx: &mut TestAppContext) {
 
 #[gpui::test]
 async fn a_history_url_selects_and_a_plain_click_loads_it(cx: &mut TestAppContext) {
+    // FIXED: the row drew a 40 char cut with "...", so Cmd+A, Cmd+C copied
+    // a truncated URL. Layout clips the full URL instead.
+    const LONG_URL: &str = "https://h.test/users/42/orders?page=2&sort=created_at";
     use crate::components::selection::surface_of;
     use crate::panels::history::RequestHistory;
     use crate::panels::request::RequestPanel;
@@ -544,7 +547,7 @@ async fn a_history_url_selects_and_a_plain_click_loads_it(cx: &mut TestAppContex
     cx.update(gpui_component::init);
     crate::test_support::bind_text_keys(cx);
     let mut history = RequestHistory::new();
-    let id = history.add("GET".into(), "https://h.test/users".into(), vec![], None);
+    let id = history.add("GET".into(), LONG_URL.into(), vec![], None);
     cx.set_global(history);
     let (ex, cx) = cx.add_window_view(|window, cx| {
         let response = cx.new(|cx| ResponsePanel::new(window, cx));
@@ -564,11 +567,56 @@ async fn a_history_url_selects_and_a_plain_click_loads_it(cx: &mut TestAppContex
     let (keyed, menu) = crate::test_support::copy_selectable(cx, surface);
     let shown = keyed.clone().expect("the URL copies");
     assert_eq!(menu, keyed);
-    assert!("https://h.test/users".ends_with(&shown), "{shown}");
+    assert!(LONG_URL.starts_with(&shown), "{shown}");
     assert_eq!(url(&ex, cx), "", "a drag selects text, not the entry");
+    cx.write_to_clipboard(gpui::ClipboardItem::new_string(String::new()));
+    cx.simulate_keystrokes("secondary-a secondary-c");
+    let all = cx.read_from_clipboard().and_then(|item| item.text());
+    assert_eq!(all.as_deref(), Some(LONG_URL));
 
     let text = crate::test_support::painted(cx, format!("selectable-{surface}"));
     cx.simulate_click(text.center(), gpui::Modifiers::none());
     cx.run_until_parked();
-    assert_eq!(url(&ex, cx), "https://h.test/users");
+    assert_eq!(url(&ex, cx), LONG_URL);
+}
+
+// FIXED: closing a project cleared only the tree, so its environments,
+// history and selection stayed loaded with no project open.
+#[gpui::test]
+fn closing_a_project_forgets_what_it_loaded(cx: &mut TestAppContext) {
+    use crate::panels::history::RequestHistory;
+    use protide_core::models::Environment;
+
+    let tmp = TempDir::new("close-project");
+    write(&tmp.path().join("a.http"), "GET https://a.test\n");
+    let p = panel(cx);
+    p.update(cx, |e, cx| {
+        e.init_workspace(tmp.path().to_path_buf(), None, cx);
+        e.env_state.add_environment(Environment::new("Mine"));
+        e.selected_item = Some(tmp.path().join("a.http"));
+        gpui::BorrowAppContext::update_global::<RequestHistory, _>(cx, |h, _| {
+            h.add("GET".into(), "https://a.test".into(), vec![], None);
+        });
+        e.forget_workspace(cx);
+        assert!(e.workspace_path.is_none() && e.workspace_watcher.is_none());
+        assert!(e.selected_item.is_none());
+        assert!(
+            !e.env_state
+                .environments
+                .iter()
+                .any(|env| env.name == "Mine")
+        );
+        assert!(cx.global::<RequestHistory>().entries().is_empty());
+    });
+}
+
+// FIXED: an unreadable import file did nothing at all; it reports now.
+#[gpui::test]
+fn an_unreadable_import_file_is_reported(cx: &mut TestAppContext) {
+    let tmp = TempDir::new("import-missing");
+    let p = panel(cx);
+    p.update(cx, |e, cx| {
+        let err = e.import_file(&tmp.join("gone.json"), cx).unwrap_err();
+        assert!(err.starts_with("Failed to read"), "{err}");
+    });
 }

@@ -323,6 +323,82 @@ mod tests {
         target.stop();
     }
 
+    /// REGRESSION: record mode labelled every reply JSON and dropped the
+    /// upstream headers, live and in the recorded route.
+    #[test]
+    fn record_mode_keeps_upstream_headers() {
+        let mut target = MockServer::new(0);
+        target.add_route(MockRoute::new(
+            HttpMethod::Get,
+            "/page",
+            MockResponse::ok("<p>hi</p>")
+                .with_header("Content-Type", "text/html")
+                .with_header("X-Custom", "kept"),
+        ));
+        let target_addr = target.start().expect("target should start");
+
+        let mut recorder = MockServer::new(0);
+        recorder.set_record_mode(true, Some(format!("http://{}", target_addr)));
+        let addr = recorder.start().expect("recorder should start");
+
+        let resp = test_client()
+            .get(format!("http://{}/page", addr))
+            .send()
+            .expect("request should complete");
+        assert_eq!(resp.headers()["content-type"], "text/html");
+        assert_eq!(resp.headers()["x-custom"], "kept");
+        assert_eq!(resp.text().expect("body"), "<p>hi</p>");
+
+        let recorded = recorder.drain_recorded();
+        let headers = &recorded[0].response.headers;
+        let content_type = headers
+            .iter()
+            .find(|(k, _)| k.eq_ignore_ascii_case("content-type"))
+            .map(|(_, v)| v.as_str());
+        assert_eq!(content_type, Some("text/html"));
+
+        recorder.stop();
+        target.stop();
+    }
+
+    /// REGRESSION: a recorded body was stored as lossy UTF8 text, so a
+    /// recorded PNG replayed with its bytes replaced.
+    #[test]
+    fn a_recorded_binary_body_replays_byte_for_byte() {
+        let png: &[u8] = &[0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A, 0x00, 0xFF];
+        let mut reply = format!(
+            "HTTP/1.1 200 OK\r\nContent-Type: image/png\r\nContent-Length: {}\r\n\r\n",
+            png.len()
+        )
+        .into_bytes();
+        reply.extend_from_slice(png);
+        let target = crate::execution::test_server::TestServer::spawn_raw(vec![reply]);
+
+        let mut recorder = MockServer::new(0);
+        let target_url = target.url("");
+        recorder.set_record_mode(true, Some(target_url.trim_end_matches('/').to_string()));
+        let addr = recorder.start().expect("recorder should start");
+        let live = test_client()
+            .get(format!("http://{}/logo.png", addr))
+            .send()
+            .expect("request should complete");
+        assert_eq!(live.bytes().expect("body").as_ref(), png);
+        let recorded = recorder.drain_recorded();
+        recorder.stop();
+
+        let mut replay = MockServer::new(0);
+        for route in recorded {
+            replay.add_route(route);
+        }
+        let addr = replay.start().expect("replay should start");
+        let replayed = test_client()
+            .get(format!("http://{}/logo.png", addr))
+            .send()
+            .expect("request should complete");
+        assert_eq!(replayed.bytes().expect("body").as_ref(), png);
+        replay.stop();
+    }
+
     /// Regression test for the proxy hop-count guard in `server.rs`: two real
     /// mock server instances are configured to proxy `/loop` at each other,
     /// forming a genuine cycle. Without a hop limit this would recurse forever
