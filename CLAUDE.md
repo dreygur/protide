@@ -193,7 +193,7 @@ make verify     # fmt-check -> clippy (-D warnings) -> test -> audit
 make hooks      # one-time: enable .githooks (pre-commit fmt+clippy, pre-push verify)
 ```
 
-- **1072 tests** (110 http-parser + 457 protide-core + 385 protide-ui + 113 lsp + 7 mcp),
+- **1074 tests** (110 http-parser + 457 protide-core + 387 protide-ui + 113 lsp + 7 mcp),
   none `#[ignore]`d — the five recorded defects are fixed, see **Fixed Defects** below.
   `protide-core` drops tests without `--features full-sync`; the PAKE tests are
   `#![cfg(feature = "pake-auth")]`.

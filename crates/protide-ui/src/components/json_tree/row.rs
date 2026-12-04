@@ -25,17 +25,19 @@ fn plain_press(event: &ClickEvent) -> bool {
     }
 }
 
-/// Row `line_num`, counted from 1, selectable through `paint`. `expanded`
-/// holds the leaf paths whose long string is shown in full.
+/// Row `i` of `rows`, numbered from 1, selectable through `paint`.
+/// `expanded` holds the leaf paths whose long string is shown in full.
 pub(crate) fn render_json_row(
-    line_num: usize,
-    row: &JsonRow,
+    rows: &[JsonRow],
+    i: usize,
     colors: &crate::theme::Colors,
     actions: &JsonRowActions,
     layout: RowLayout,
     expanded: &HashSet<String>,
     paint: &LinePaint,
 ) -> Stateful<gpui::Div> {
+    let row = &rows[i];
+    let line_num = i + 1;
     let guide_color = colors.border;
     let hover_bg = colors.hover_overlay;
     let depth = row.depth;
@@ -111,8 +113,7 @@ pub(crate) fn render_json_row(
         })
     };
 
-    let content =
-        render_json_row_content(line_num, row, colors, actions, wrap_mode, expanded, paint);
+    let content = render_json_row_content(rows, i, colors, actions, wrap_mode, expanded, paint);
 
     // Click path for collapsible rows
     let click_path: Option<String> = match &row.kind {

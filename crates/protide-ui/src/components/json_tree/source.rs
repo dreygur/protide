@@ -93,9 +93,12 @@ fn segments<'a>(row: &'a JsonRow, value: Option<&Value>, shown_len: usize) -> Ve
     }
     match &row.kind {
         RowKind::Leaf {
-            val: PrimVal::Str { raw, display },
+            val: val @ PrimVal::Str { display, .. },
             ..
-        } => push(display.len(), escaped(raw), Kind::Str(raw)),
+        } => {
+            let raw = val.raw_str().unwrap_or_default();
+            push(display.len(), escaped(raw), Kind::Str(raw))
+        }
         RowKind::Leaf { val, .. } => {
             let text = value_text(val);
             push(text.len(), text.to_string(), Kind::Verbatim);

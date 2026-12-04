@@ -77,8 +77,7 @@ impl ResponsePanel {
         let theme = theme::current(cx);
         let c = &theme.colors;
         let pretty = self.body_view_mode == BodyViewMode::Pretty;
-        // Count like the editor gutter does: a trailing newline opens one more line.
-        let line_count = self.body_viewer.read(cx).value().split('\n').count();
+        let line_count = self.body_lines;
         let copied = self.copy_feedback == Some(CopyFeedback::Body);
         let mut tools = vec![div().child(counted(line_count, "line")).into_any_element()];
         if pretty {
@@ -114,11 +113,7 @@ impl ResponsePanel {
             .tooltip(tooltip_text("Copy response"))
             .on_click(cx.listener(|this, _, _, cx| {
                 // The editor holds clipped text; copy the whole body.
-                let content = if this.body_view_mode == BodyViewMode::Raw {
-                    this.raw_body.clone()
-                } else {
-                    this.formatted_body.clone()
-                };
+                let content = this.view_text(this.body_view_mode).into_owned();
                 cx.write_to_clipboard(ClipboardItem::new_string(content));
                 this.show_copy_feedback(CopyFeedback::Body, cx);
             }))
@@ -172,13 +167,8 @@ impl ResponsePanel {
     /// Shows the body as `mode`: Raw the bytes received, the others the
     /// formatted text.
     pub(super) fn set_body_view(&mut self, mode: BodyViewMode, cx: &mut Context<Self>) {
-        let pending = if mode == BodyViewMode::Raw {
-            (self.raw_body.clone(), String::new())
-        } else {
-            (self.formatted_body.clone(), self.formatted_lang.clone())
-        };
         self.body_view_mode = mode;
-        self.body_pending = Some(pending);
+        self.viewer_stale = true;
         self.view_menu_open = false;
         cx.notify();
     }

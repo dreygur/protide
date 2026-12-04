@@ -4,7 +4,7 @@ use std::collections::HashSet;
 use gpui::{SharedString, div, prelude::*, px};
 
 use super::lines::{KEY_SEP, brackets, folded_summary, key_len, quoted_key, row_key};
-use super::{COLLAPSE_CHARS, JsonRow, JsonRowActions, PrimVal, RowKind};
+use super::{COLLAPSE_CHARS, JsonRow, JsonRowActions, PrimVal, RowKind, row_path};
 use crate::components::clip::clip_body;
 use crate::components::selection::LinePaint;
 
@@ -32,14 +32,15 @@ fn string_display(txt: &SharedString, expanded: bool) -> SharedString {
 }
 
 pub(super) fn render_json_row_content(
-    line_num: usize,
-    row: &JsonRow,
+    rows: &[JsonRow],
+    i: usize,
     colors: &crate::theme::Colors,
     actions: &JsonRowActions,
     wrap_mode: bool,
     expanded: &HashSet<String>,
     paint: &LinePaint,
 ) -> gpui::AnyElement {
+    let row = &rows[i];
     let key_color = colors.info;
     let colon_color = colors.text_secondary;
     let c_accent = colors.accent;
@@ -70,7 +71,7 @@ pub(super) fn render_json_row_content(
     let c_success = colors.success;
 
     match &row.kind {
-        RowKind::Leaf { key, val, path } => {
+        RowKind::Leaf { key, val } => {
             // Display text is computed at flatten time, so the render path allocates nothing.
             let (txt, col, is_str): (SharedString, _, bool) = match val {
                 PrimVal::Null => (SharedString::new_static("null"), c_secondary, false),
@@ -80,15 +81,15 @@ pub(super) fn render_json_row_content(
                     false,
                 ),
                 PrimVal::Num(n) => (n.clone(), c_put, false),
-                PrimVal::Str { display, .. } => (display.clone(), c_success, true),
+                PrimVal::Str { display, .. } => (display.clone().into(), c_success, true),
                 PrimVal::EmptyArr => (SharedString::new_static("[]"), c_secondary, false),
                 PrimVal::EmptyObj => (SharedString::new_static("{}"), c_secondary, false),
             };
 
             // Long strings in wrap mode: show truncated text + expand/collapse toggle
             if wrap_mode && is_str && txt.len() > COLLAPSE_CHARS + 3 {
-                let expanded = expanded.contains(path);
-                let path = path.clone();
+                let path = row_path(rows, i);
+                let expanded = expanded.contains(&path);
                 let expand = actions.expand.clone();
                 let display = string_display(&txt, expanded);
                 let btn_label: &'static str = if expanded {
@@ -111,7 +112,7 @@ pub(super) fn render_json_row_content(
                     )
                     .child(
                         div()
-                            .id(SharedString::from(format!("str-toggle-{line_num}")))
+                            .id(SharedString::from(format!("str-toggle-{}", i + 1)))
                             .cursor_pointer()
                             .text_size(px(crate::theme::text::META))
                             .text_color(c_secondary)

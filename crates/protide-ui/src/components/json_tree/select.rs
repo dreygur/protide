@@ -66,7 +66,7 @@ mod tests {
     fn rows(value: &Value, folded: &[&str]) -> Vec<JsonRow> {
         let folded: HashSet<String> = folded.iter().map(|p| p.to_string()).collect();
         let mut rows = Vec::new();
-        flatten_json(value, 0, None, "", &folded, &mut rows);
+        flatten_json(value, &folded, &mut rows);
         rows
     }
 

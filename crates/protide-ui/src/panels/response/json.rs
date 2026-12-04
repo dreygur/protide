@@ -24,14 +24,7 @@ impl ResponsePanel {
     pub(super) fn rebuild_json_rows(&mut self) {
         self.json_rows.clear();
         if let Some(json) = &self.json_value {
-            flatten_json(
-                json,
-                0,
-                None,
-                "",
-                &self.json_tree_collapsed,
-                &mut self.json_rows,
-            );
+            flatten_json(json, &self.json_tree_collapsed, &mut self.json_rows);
         }
     }
 

@@ -13,9 +13,14 @@ pub(super) fn with_ctx_menu(
 ) -> gpui::AnyElement {
     with_copy_menu(row_div, move |cx| {
         weak.read_with(cx, |this, _| {
-            this.json_rows
-                .get(row_i)
-                .map(|row| copy_items(row, &this.raw_body, selection_text(this)))
+            (row_i < this.json_rows.len()).then(|| {
+                copy_items(
+                    &this.json_rows,
+                    row_i,
+                    this.raw_body(),
+                    selection_text(this),
+                )
+            })
         })
         .ok()
         .flatten()

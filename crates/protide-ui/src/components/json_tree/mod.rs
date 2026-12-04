@@ -25,7 +25,7 @@ pub(crate) use copy_menu::copy_items;
 #[cfg(test)]
 pub(crate) use lines::row_line_text;
 pub use model::{JsonRow, PrimVal, RowKind, flatten_json};
-pub(crate) use model::{nested_paths, row_count, toggle_fold};
+pub(crate) use model::{nested_paths, row_count, row_path, toggle_fold};
 pub(crate) use row::render_json_row;
 pub(crate) use select::JsonLines;
 

@@ -1,17 +1,11 @@
 use super::render_menus::body_menu;
 use super::*;
-use crate::components::clip::clip_lines;
 use crate::components::selection::selection_root;
 use crate::components::ui_kit::with_context_menu;
 
 impl Render for ResponsePanel {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        if let Some((text, lang)) = self.body_pending.take() {
-            self.body_viewer.update(cx, |s, cx| {
-                s.set_value(clip_lines(&text), window, cx);
-                s.set_highlighter(&lang, cx);
-            });
-        }
+        self.sync_viewer(window, cx);
         let theme = theme::current(cx);
         let is_col_dragging = self.resp_col_drag.is_some();
         div()

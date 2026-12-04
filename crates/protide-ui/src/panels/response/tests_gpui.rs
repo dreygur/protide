@@ -468,7 +468,7 @@ mod header_selection_tests {
             p.clear_response(cx);
             assert!(p.response.is_none());
             assert!(p.json_value.is_none() && p.json_rows.is_empty());
-            assert!(p.raw_body.is_empty() && p.formatted_body.is_empty());
+            assert!(p.raw_body().is_empty() && p.formatted_body().is_empty());
             assert!(p.extraction_result.is_none());
         });
     }
@@ -662,6 +662,26 @@ mod chrome_tests {
             assert!(p.body_view_mode == BodyViewMode::Raw);
             assert!(!p.view_menu_open);
         });
+    }
+
+    // FIXED: a JSON body shown as a tree was also loaded, highlighted, into
+    // the hidden code viewer, which held most of a large response's memory.
+    #[gpui::test]
+    async fn only_a_shown_code_viewer_holds_the_body(cx: &mut TestAppContext) {
+        let (panel, cx) = panel(cx);
+        let viewer_text = |cx: &mut VisualTestContext| {
+            let viewer = panel.read_with(cx, |p, _| p.body_viewer.clone());
+            viewer.read_with(cx, |state, _| state.value().to_string())
+        };
+        assert_eq!(viewer_text(cx), "");
+
+        panel.update(cx, |p, cx| p.set_body_view(BodyViewMode::Raw, cx));
+        cx.run_until_parked();
+        assert_eq!(viewer_text(cx), r#"{"a":1}"#);
+
+        panel.update(cx, |p, cx| p.set_body_view(BodyViewMode::Pretty, cx));
+        cx.run_until_parked();
+        assert_eq!(viewer_text(cx), "");
     }
 
     /// The panel `left` px from the window's edge, as beside the request.

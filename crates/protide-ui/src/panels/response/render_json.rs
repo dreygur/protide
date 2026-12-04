@@ -26,10 +26,9 @@ impl ResponsePanel {
         cx: &Context<Self>,
     ) -> gpui::AnyElement {
         let paint = self.text_selection.paint(JSON_SURFACE, i, colors);
-        let row = &self.json_rows[i];
         let row_div = render_json_row(
-            i + 1,
-            row,
+            &self.json_rows,
+            i,
             colors,
             actions,
             layout,

@@ -97,7 +97,7 @@ impl JsonBody {
 
     fn reflatten(&mut self) {
         self.rows.clear();
-        flatten_json(&self.value, 0, None, "", &self.folded, &mut self.rows);
+        flatten_json(&self.value, &self.folded, &mut self.rows);
     }
 
     /// Pages already opened stay open, so the toggled row never moves out
@@ -245,17 +245,25 @@ impl<T: LogEntry> MessageLog<T> {
             .font_family("JetBrains Mono")
             .text_size(px(ROW_FONT))
             .on_mouse_down(MouseButton::Left, on_press(body, cx))
-            .children(json.rows[..shown].iter().enumerate().map(|(i, row)| {
+            .children((0..shown).map(|i| {
                 let paint = self.selection.paint(body, i, colors);
-                let row_div =
-                    render_json_row(i + 1, row, colors, &actions, LAYOUT, &json.expanded, &paint)
-                        .debug_selector(move || format!("{prefix}-json-{seq}-{}", i + 1));
+                let row_div = render_json_row(
+                    &json.rows,
+                    i,
+                    colors,
+                    &actions,
+                    LAYOUT,
+                    &json.expanded,
+                    &paint,
+                )
+                .debug_selector(move || format!("{prefix}-json-{seq}-{}", i + 1));
                 let weak = cx.weak_entity();
                 with_copy_menu(row_div, move |cx| {
                     weak.read_with(cx, |log, _| match log.json.get(&seq)? {
                         Body::Tree(json) => {
                             let selected = selected_on(log, body);
-                            Some(copy_items(json.rows.get(i)?, &json.body, selected))
+                            (i < json.rows.len())
+                                .then(|| copy_items(&json.rows, i, &json.body, selected))
                         }
                         _ => None,
                     })

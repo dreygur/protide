@@ -1,11 +1,12 @@
 use super::lines::value_text;
-use super::{JsonRow, PrimVal, RowKind};
+use super::{JsonRow, RowKind, row_path};
 
-/// What a right click on `row` offers to copy, as (label, text): first the
-/// `selected` text, if any, and last the whole `body`. A closing bracket
-/// offers only the selection.
+/// What a right click on row `i` offers to copy, as (label, text): first
+/// the `selected` text, if any, and last the whole `body`. A closing
+/// bracket offers only the selection.
 pub(crate) fn copy_items(
-    row: &JsonRow,
+    rows: &[JsonRow],
+    i: usize,
     body: &str,
     selected: Option<String>,
 ) -> Vec<(String, String)> {
@@ -13,26 +14,20 @@ pub(crate) fn copy_items(
         .map(|text| ("Copy".to_string(), text))
         .into_iter()
         .collect();
-    let (key, path, value) = match &row.kind {
-        RowKind::Leaf { key, val, path } => {
-            // A string copies as received, not as drawn.
-            let value = match val {
-                PrimVal::Str { raw, .. } => raw.clone(),
-                other => value_text(other).to_string(),
-            };
-            (key, path, Some(value))
-        }
-        RowKind::Open { key, path, .. } | RowKind::Folded { key, path, .. } => (key, path, None),
+    let (key, value) = match &rows[i].kind {
+        // A string copies as received, not as drawn.
+        RowKind::Leaf { key, val } => (key, Some(val.raw_str().unwrap_or(value_text(val)))),
+        RowKind::Open { key, .. } | RowKind::Folded { key, .. } => (key, None),
         RowKind::Close { .. } => return items,
     };
 
     if let Some(value) = value {
-        items.push(("Copy Value".to_string(), value));
+        items.push(("Copy Value".to_string(), value.to_string()));
     }
     if let Some(k) = key {
-        items.push(("Copy Key".to_string(), k.clone()));
+        items.push(("Copy Key".to_string(), k.to_string()));
     }
-    items.push(("Copy Path".to_string(), path.clone()));
+    items.push(("Copy Path".to_string(), row_path(rows, i)));
     items.push(("Copy Body".to_string(), body.to_string()));
     items
 }

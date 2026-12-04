@@ -23,6 +23,7 @@ use protide_core::chaining;
 use protide_core::scripting::results::TestResult;
 use tracing::{debug, warn};
 
+mod body_text;
 mod ingest;
 mod json;
 mod json_select;
@@ -61,16 +62,17 @@ pub struct ResponsePanel {
     pub(super) copy_feedback: Option<CopyFeedback>,
     /// Editor for viewing response body
     pub(super) body_viewer: Entity<InputState>,
-    /// Pending (body_text, language) to apply to body_viewer on next render (needs &mut Window)
-    pub(super) body_pending: Option<(String, String)>,
+    /// The view or body changed since `body_viewer` was last filled
+    pub(super) viewer_stale: bool,
+    /// Lines the Body tab's view shows, counted as its text is set
+    pub(super) body_lines: usize,
     /// Which view of the Body tab is active: Pretty / Raw / Preview
     pub(super) body_view_mode: BodyViewMode,
     /// The status row's Pretty / Raw / Preview listbox is open
     pub(super) view_menu_open: bool,
-    /// Unmodified response body, used by the Raw view and Preview renderer
-    pub(super) raw_body: String,
-    /// Pretty printed body text (same language as body_viewer was last set to)
-    pub(super) formatted_body: String,
+    /// Pretty printed XML; other bodies format from `json_value` or show
+    /// as received (see `formatted_body()`)
+    pub(super) pretty_xml: Option<String>,
     /// Language id of the formatted body ("json", "xml", "html", "")
     pub(super) formatted_lang: String,
     /// Parsed JSON value for tree rendering (Some when body is valid JSON)
@@ -126,11 +128,11 @@ impl ResponsePanel {
             error: None,
             copy_feedback: None,
             body_viewer,
-            body_pending: None,
+            viewer_stale: false,
+            body_lines: 0,
             body_view_mode: BodyViewMode::Pretty,
             view_menu_open: false,
-            raw_body: String::new(),
-            formatted_body: String::new(),
+            pretty_xml: None,
             formatted_lang: String::new(),
             json_value: None,
             json_invalid: false,
