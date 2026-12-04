@@ -40,10 +40,15 @@ impl MainWindow {
 
     /// The flyout's "Reset sync group" button.
     pub(super) fn render_reset_group_button(&self, cx: &mut Context<Self>) -> Stateful<Div> {
-        button("reset-sync-group", ButtonKind::Ghost, cx)
-            .h(px(24.0))
-            .text_size(px(text::META))
-            .on_click(cx.listener(|this, _, window, cx| this.open_reset_group_dialog(window, cx)))
-            .child("Reset sync group")
+        button(
+            "reset-sync-group",
+            "Reset sync group",
+            ButtonKind::Ghost,
+            cx,
+        )
+        .h(px(24.0))
+        .text_size(px(text::META))
+        .on_click(cx.listener(|this, _, window, cx| this.open_reset_group_dialog(window, cx)))
+        .child("Reset sync group")
     }
 }

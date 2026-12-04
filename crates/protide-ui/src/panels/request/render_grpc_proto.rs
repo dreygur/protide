@@ -1,6 +1,6 @@
 //! gRPC proto tab rendering for RequestPanel
 
-use gpui::{Context, IntoElement, ParentElement, Styled, div, prelude::*, px};
+use gpui::{Context, IntoElement, ParentElement, Role, Styled, div, prelude::*, px};
 
 use super::RequestPanel;
 use super::select::GRPC_PROTO;
@@ -31,11 +31,16 @@ impl RequestPanel {
                     .items_center()
                     .gap(px(12.0))
                     .child(
-                        button("load-proto-btn", ButtonKind::Primary, cx)
-                            .h(px(sizes::INPUT_MD))
-                            .px(px(16.0))
-                            .on_click(cx.listener(|this, _, _, cx| this.load_proto_file(cx)))
-                            .child("Load .proto file"),
+                        button(
+                            "load-proto-btn",
+                            "Load .proto file",
+                            ButtonKind::Primary,
+                            cx,
+                        )
+                        .h(px(sizes::INPUT_MD))
+                        .px(px(16.0))
+                        .on_click(cx.listener(|this, _, _, cx| this.load_proto_file(cx)))
+                        .child("Load .proto file"),
                     )
                     .when_some(proto_path, |el, path| {
                         el.child(
@@ -53,6 +58,8 @@ impl RequestPanel {
                         .child(
                             div()
                                 .id("clear-proto-btn")
+                                .role(Role::Button)
+                                .aria_label("Clear proto file")
                                 .flex_none()
                                 .h(px(sizes::INPUT_MD))
                                 .px(px(12.0))

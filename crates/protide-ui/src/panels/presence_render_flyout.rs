@@ -1,5 +1,5 @@
 use crate::components::ui_kit::counted;
-use gpui::{ClipboardItem, MouseButton, ParentElement, Styled, div, prelude::*, px};
+use gpui::{ClipboardItem, MouseButton, ParentElement, Role, Styled, div, prelude::*, px};
 
 use crate::components::icons::{ICON_COPY, ICON_NETWORK, ICON_SM, icon};
 use crate::components::ui_kit::{popover_shadow, status_dot};
@@ -127,6 +127,8 @@ impl PresenceManager {
                         .child(
                             div()
                                 .id("pairing-copy-btn")
+                                .role(Role::Button)
+                                .aria_label("Copy Code")
                                 .h(px(26.0))
                                 .w_full()
                                 .flex()

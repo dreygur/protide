@@ -20,6 +20,11 @@ impl ExplorerPanel {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
+        let label = match target {
+            EnvEditTarget::VarKey(_) => "Variable name",
+            EnvEditTarget::VarValue(_) => "Variable value",
+            EnvEditTarget::NewEnvName => "Environment name",
+        };
         let input = self.cell_input(target, window, cx);
         let selector = id.into().to_string();
         div()
@@ -28,7 +33,7 @@ impl ExplorerPanel {
                 el.flex_none().w(px(w)).min_w(px(MIN_FIELD_W))
             })
             .when(width.is_none(), |el| el.flex_1().min_w(px(0.0)))
-            .child(input_field(&input).w_full())
+            .child(input_field(&input, label).w_full())
     }
 
     /// The rename field over a tree row's name.
@@ -41,7 +46,7 @@ impl ExplorerPanel {
                 .mr(px(RENAME_GAP))
                 // A press anywhere else in the panel cancels the rename.
                 .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                .child(input_field(input).w_full()),
+                .child(input_field(input, "Rename").w_full()),
         )
     }
 }

@@ -41,6 +41,7 @@ impl MainWindow {
         [
             self.split_handle(
                 "dock-resize-handle",
+                "Resize dock",
                 Axis::Vertical,
                 self.drag_dock.is_some(),
                 move |this, event| this.drag_dock = Some((f32::from(event.position.y), height)),
@@ -58,10 +59,10 @@ impl MainWindow {
                 .child(
                     tab_strip(cx)
                         .px(px(4.0))
-                        .child(tab_row("dock-tabs").children(tabs))
+                        .child(tab_row("dock-tabs", "Dock").children(tabs))
                         .children(tools)
                         .child(
-                            icon_btn("dock-close", ICON_CLOSE, cx)
+                            icon_btn("dock-close", "Close dock", ICON_CLOSE, cx)
                                 .ml(px(6.0))
                                 .tooltip(tooltip_text("Close dock"))
                                 .on_click(cx.listener(|this, _, _, cx| {

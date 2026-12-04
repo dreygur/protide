@@ -3,7 +3,8 @@
 //! outside it and on Escape; Up and Down move the highlight, Enter picks.
 
 use gpui::{
-    AnyElement, Context, Div, KeyDownEvent, ParentElement, Styled, Window, div, prelude::*, px,
+    AnyElement, Context, Div, KeyDownEvent, ParentElement, Role, Stateful, Styled, Window, div,
+    prelude::*, px,
 };
 
 use super::super::request_types::BodyType;
@@ -95,12 +96,18 @@ impl RequestPanel {
         let select = div()
             .relative()
             .child(
-                ghost_select("body-type-select", label_of(self.body_type), open, cx)
-                    .debug_selector(|| "body-type-select".into())
-                    .pl(px(4.0))
-                    .on_click(cx.listener(|this, _, window, cx| {
-                        this.open_body_type_menu(window, cx);
-                    })),
+                ghost_select(
+                    "body-type-select",
+                    "Body type",
+                    label_of(self.body_type),
+                    open,
+                    cx,
+                )
+                .debug_selector(|| "body-type-select".into())
+                .pl(px(4.0))
+                .on_click(cx.listener(|this, _, window, cx| {
+                    this.open_body_type_menu(window, cx);
+                })),
             )
             .when(open, |el| {
                 let entity = cx.entity();
@@ -127,10 +134,10 @@ impl RequestPanel {
             .child(right)
     }
 
-    fn render_body_type_listbox(&self, cx: &mut Context<Self>) -> Div {
+    fn render_body_type_listbox(&self, cx: &mut Context<Self>) -> Stateful<Div> {
         let c = theme::current(cx).colors;
         let highlighted = self.body_type_menu;
-        menu_surface(cx)
+        menu_surface("body-type-menu", Role::Menu, cx)
             .absolute()
             .top(px(sizes::INPUT_XS + 4.0))
             .left_0()
@@ -141,7 +148,7 @@ impl RequestPanel {
             }))
             .children(BODY_TYPES.iter().map(|&(bt, label)| {
                 let selected = bt == self.body_type;
-                menu_item(format!("body-type-{label}"), cx)
+                menu_item(format!("body-type-{label}"), label, cx)
                     .debug_selector(move || format!("body-type-option-{label}"))
                     .pl(px(10.0))
                     .when(highlighted == Some(bt), |el| el.bg(c.menu_hover))

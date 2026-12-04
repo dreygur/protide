@@ -4,9 +4,9 @@ use super::super::request_types::{PendingEditor, TrpcPlaygroundProc, TrpcProcKin
 use super::RequestPanel;
 use super::render_trpc_pg_row::kind_toggle;
 use crate::components::icons::ICON_PLUS;
-use crate::components::ui_kit::{icon_btn, tooltip_text};
+use crate::components::ui_kit::{icon_btn, input_group, tooltip_text};
 use crate::theme::{self, MONO_FONT, text};
-use gpui::{Context, IntoElement, ParentElement, Styled, div, prelude::*, px};
+use gpui::{Context, IntoElement, ParentElement, Role, Styled, div, prelude::*, px};
 use gpui_component::{Sizable, input::Input};
 
 impl RequestPanel {
@@ -41,6 +41,8 @@ impl RequestPanel {
 
         div()
             .id("trpc-pg-proc-list")
+            .role(Role::ListBox)
+            .aria_label("Procedures")
             .flex_1()
             .w_full()
             .overflow_scroll()
@@ -80,12 +82,12 @@ impl RequestPanel {
         let c = theme::current(cx).colors;
         let add_kind = self.trpc_pg_add_kind;
         let chip = |kind: TrpcProcKind, id: &'static str, cx: &mut Context<Self>| {
-            kind_toggle(kind, add_kind == kind, 22.0, cx)
-                .id(id)
-                .on_click(cx.listener(move |this, _, _, cx| {
+            kind_toggle(id, kind, add_kind == kind, 22.0, cx).on_click(cx.listener(
+                move |this, _, _, cx| {
                     this.trpc_pg_add_kind = kind;
                     cx.notify();
-                }))
+                },
+            ))
         };
         div()
             .flex_none()
@@ -96,18 +98,30 @@ impl RequestPanel {
             .gap(px(4.0))
             .border_t_1()
             .border_color(c.border)
-            .child(chip(TrpcProcKind::Query, "trpc-pg-kind-q", cx))
-            .child(chip(TrpcProcKind::Mutation, "trpc-pg-kind-m", cx))
             .child(
-                div().flex_1().min_w_0().font_family(MONO_FONT).child(
-                    Input::new(&self.trpc_pg_add_input)
-                        .with_size(gpui_component::Size::Small)
-                        // Inputs set their own 14px text; match the rows.
-                        .text_size(px(text::BODY)),
-                ),
+                div()
+                    .id("trpc-pg-kind")
+                    .role(Role::RadioGroup)
+                    .aria_label("New procedure kind")
+                    .flex()
+                    .gap(px(4.0))
+                    .child(chip(TrpcProcKind::Query, "trpc-pg-kind-q", cx))
+                    .child(chip(TrpcProcKind::Mutation, "trpc-pg-kind-m", cx)),
             )
             .child(
-                icon_btn("trpc-pg-add-btn", ICON_PLUS, cx)
+                input_group(div(), "trpc-pg-add", "New procedure")
+                    .flex_1()
+                    .min_w_0()
+                    .font_family(MONO_FONT)
+                    .child(
+                        Input::new(&self.trpc_pg_add_input)
+                            .with_size(gpui_component::Size::Small)
+                            // Inputs set their own 14px text; match the rows.
+                            .text_size(px(text::BODY)),
+                    ),
+            )
+            .child(
+                icon_btn("trpc-pg-add-btn", "Add procedure", ICON_PLUS, cx)
                     .tooltip(tooltip_text("Add procedure"))
                     .on_click(cx.listener(|this, _, _, cx| {
                         let name = this.trpc_pg_add_input.read(cx).value().trim().to_string();

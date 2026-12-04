@@ -1,7 +1,8 @@
 use std::collections::HashSet;
 
-use gpui::{ClickEvent, Modifiers, SharedString, Stateful, div, prelude::*, px};
+use gpui::{ClickEvent, Modifiers, Role, SharedString, Stateful, div, prelude::*, px};
 
+use super::lines::row_line_text;
 use super::row_content::render_json_row_content;
 use super::{
     CHEVRON_W, GUTTER_FONT, GUTTER_W, Gutter, INDENT_W, JsonRow, JsonRowActions, ROW_H, RowKind,
@@ -163,9 +164,59 @@ pub(crate) fn render_json_row(
         return row_div;
     };
     let fold = actions.fold.clone();
-    row_div.on_click(move |event, _, cx| {
-        if plain_press(event) {
-            fold(path.clone(), cx);
-        }
-    })
+    row_div
+        .role(Role::Button)
+        .aria_label(row_line_text(row).into_owned())
+        .aria_expanded(is_open)
+        .on_click(move |event, _, cx| {
+            if plain_press(event) {
+                fold(path.clone(), cx);
+            }
+        })
+}
+
+#[cfg(test)]
+mod tests {
+    use std::collections::HashSet;
+    use std::rc::Rc;
+
+    use gpui::accesskit::Node;
+    use gpui::{Element, Role, TestAppContext};
+
+    use super::render_json_row;
+    use crate::components::json_tree::{Gutter, JsonRowActions, RowLayout, flatten_json};
+    use crate::components::selection::TextSelection;
+
+    #[gpui::test]
+    fn a_fold_row_is_a_button_named_by_its_line_and_open_state(cx: &mut TestAppContext) {
+        let mut rows = Vec::new();
+        flatten_json(
+            &serde_json::json!({"a": {"b": 1}}),
+            &HashSet::new(),
+            &mut rows,
+        );
+        let actions = JsonRowActions {
+            fold: Rc::new(|_, _| {}),
+            expand: Rc::new(|_, _| {}),
+        };
+        let layout = RowLayout {
+            wrap: false,
+            gutter: Gutter::Hidden,
+        };
+        cx.update(|cx| {
+            let colors = crate::theme::Colors::dark();
+            let selection = TextSelection::new(None, cx);
+            let row = |i| {
+                let paint = selection.paint(0, i, &colors);
+                render_json_row(&rows, i, &colors, &actions, layout, &HashSet::new(), &paint)
+            };
+            let fold = row(1);
+            let mut node = Node::new(Role::Unknown);
+            fold.write_a11y_info(&mut node);
+            assert_eq!(fold.a11y_role(), Some(Role::Button));
+            assert_eq!(node.label(), Some("\"a\": {"));
+            assert_eq!(node.is_expanded(), Some(true));
+            assert_eq!(row(2).a11y_role(), None, "a leaf is read only text");
+        });
+    }
 }

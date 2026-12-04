@@ -6,8 +6,8 @@ use crate::main_window::SidebarView;
 use crate::panels::explorer::CollectionItem;
 use crate::theme::{self, sizes, text};
 use gpui::{
-    ClickEvent, Context, FontWeight, IntoElement, ParentElement, Render, Styled, Window, div,
-    prelude::*, px,
+    ClickEvent, Context, Div, FontWeight, IntoElement, ParentElement, Render, Role, Stateful,
+    Styled, Window, div, prelude::*, px,
 };
 use std::path::PathBuf;
 
@@ -26,7 +26,7 @@ impl DocsPanel {
         idx: usize,
         selected: Option<(&PathBuf, usize)>,
         cx: &Context<Self>,
-    ) -> impl IntoElement {
+    ) -> Stateful<Div> {
         let theme = theme::current(cx);
         let c = &theme.colors;
         let is_folder = item.is_folder;
@@ -52,7 +52,14 @@ impl DocsPanel {
             .pr(px(6.0))
             .text_size(px(text::META))
             .when(!is_folder, |el| {
-                el.cursor_pointer()
+                let label = match &method {
+                    Some(m) => format!("{m} {name}"),
+                    None => name.clone(),
+                };
+                el.role(Role::ListBoxOption)
+                    .aria_label(label)
+                    .aria_selected(is_selected)
+                    .cursor_pointer()
                     .when(is_selected, |el| el.bg(c.accent.opacity(0.15)))
                     .when(!is_selected, |el| el.hover(|s| s.bg(c.row_hover)))
                     // On the click, not the press, so a drag over the name
@@ -162,6 +169,8 @@ impl Render for DocsPanel {
                     .child(
                         div()
                             .id("docs-list")
+                            .role(Role::ListBox)
+                            .aria_label("Endpoints")
                             .w(px(LIST_W))
                             .h_full()
                             .flex_shrink_0()
@@ -257,6 +266,33 @@ mod tests {
         cx.run_until_parked();
         docs.read_with(cx, |docs, _| {
             assert_eq!(docs.detail.as_ref().map(|d| &d.path), Some(&path));
+        });
+    }
+
+    #[gpui::test]
+    fn an_endpoint_row_is_an_option_named_by_method_and_name(cx: &mut TestAppContext) {
+        use gpui::accesskit::Node;
+        use gpui::{Element, Role};
+        init_theme(cx);
+        let item = CollectionItem {
+            name: "users.http".to_string(),
+            path: "users.http".into(),
+            is_folder: false,
+            children: Vec::new(),
+            method: Some("GET".to_string()),
+            expanded: false,
+            request_index: None,
+        };
+        let docs = cx.new(DocsPanel::new);
+        docs.update(cx, |docs, cx| {
+            for (selected, expected) in [(Some((&item.path, 0)), true), (None, false)] {
+                let row = docs.render_list_row(&item, 0, 0, selected, cx);
+                let mut node = Node::new(Role::Unknown);
+                row.write_a11y_info(&mut node);
+                assert_eq!(row.a11y_role(), Some(Role::ListBoxOption));
+                assert_eq!(node.label(), Some("GET users"));
+                assert_eq!(node.is_selected(), Some(expected));
+            }
         });
     }
 

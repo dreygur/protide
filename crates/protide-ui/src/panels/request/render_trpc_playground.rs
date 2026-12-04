@@ -4,7 +4,7 @@ use super::RequestPanel;
 use super::select::PG_SCHEMA_ERROR;
 use crate::components::icons::{ICON_FILE, ICON_GLOBE, ICON_REFRESH, ICON_SEARCH, ICON_SM, icon};
 use crate::components::ui_kit::{
-    ButtonKind, button, count_chip, icon_btn, resize_handle, tooltip_text,
+    ButtonKind, button, count_chip, icon_btn, input_group, resize_handle, tooltip_text,
 };
 use crate::theme::{self, sizes, text};
 use gpui::{
@@ -49,17 +49,22 @@ impl RequestPanel {
                     .child(add_row),
             )
             .child(
-                resize_handle("trpc-pg-sidebar-handle", Axis::Horizontal, is_dragging, cx)
-                    .h_full()
-                    .tooltip(tooltip_text("Drag to resize"))
-                    .on_mouse_down(
-                        gpui::MouseButton::Left,
-                        cx.listener(move |this, event: &MouseDownEvent, _, cx| {
-                            this.trpc_pg_sidebar_drag =
-                                Some((f32::from(event.position.x), sidebar_w));
-                            cx.notify();
-                        }),
-                    ),
+                resize_handle(
+                    "trpc-pg-sidebar-handle",
+                    "Resize procedures",
+                    Axis::Horizontal,
+                    is_dragging,
+                    cx,
+                )
+                .h_full()
+                .tooltip(tooltip_text("Drag to resize"))
+                .on_mouse_down(
+                    gpui::MouseButton::Left,
+                    cx.listener(move |this, event: &MouseDownEvent, _, cx| {
+                        this.trpc_pg_sidebar_drag = Some((f32::from(event.position.x), sidebar_w));
+                        cx.notify();
+                    }),
+                ),
             )
             .child(middle)
             .child(right)
@@ -127,33 +132,42 @@ impl RequestPanel {
                     )
                     .child(count_chip(count.to_string(), Some(c.accent), cx))
                     .child(
-                        button("trpc-fetch-schema", ButtonKind::Ghost, cx)
-                            .ml_auto()
-                            .h(px(sizes::INPUT_XS))
-                            .px(px(8.0))
-                            .when(loading, |el| el.cursor_default().text_color(c.text_muted))
-                            .child(icon(ICON_REFRESH, ICON_SM, idle_tone(!loading)))
-                            .child(if loading { "Fetching..." } else { "Fetch" })
-                            .tooltip(tooltip_text("Fetch procedures from the server"))
-                            .when(!loading, |el| {
-                                el.on_click(
-                                    cx.listener(|this, _, _, cx| this.fetch_trpc_schema(cx)),
-                                )
-                            }),
+                        button(
+                            "trpc-fetch-schema",
+                            "Fetch procedures from the server",
+                            ButtonKind::Ghost,
+                            cx,
+                        )
+                        .ml_auto()
+                        .h(px(sizes::INPUT_XS))
+                        .px(px(8.0))
+                        .when(loading, |el| el.cursor_default().text_color(c.text_muted))
+                        .child(icon(ICON_REFRESH, ICON_SM, idle_tone(!loading)))
+                        .child(if loading { "Fetching..." } else { "Fetch" })
+                        .tooltip(tooltip_text("Fetch procedures from the server"))
+                        .when(!loading, |el| {
+                            el.on_click(cx.listener(|this, _, _, cx| this.fetch_trpc_schema(cx)))
+                        }),
                     )
                     .child(
-                        icon_btn("trpc-import-file", ICON_FILE, cx)
+                        icon_btn("trpc-import-file", "Import schema file", ICON_FILE, cx)
                             .tooltip(tooltip_text("Import schema file"))
                             .on_click(cx.listener(|this, _, _, cx| this.import_trpc_from_file(cx))),
                     )
                     .child(
-                        icon_btn("trpc-import-url-toggle", ICON_GLOBE, cx)
-                            .tooltip(tooltip_text("Import schema from URL"))
-                            .when(show_import_url, |el| el.bg(c.accent.opacity(0.1)))
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                this.trpc_pg_show_import_url = !this.trpc_pg_show_import_url;
-                                cx.notify();
-                            })),
+                        icon_btn(
+                            "trpc-import-url-toggle",
+                            "Import schema from URL",
+                            ICON_GLOBE,
+                            cx,
+                        )
+                        .tooltip(tooltip_text("Import schema from URL"))
+                        .aria_expanded(show_import_url)
+                        .when(show_import_url, |el| el.bg(c.accent.opacity(0.1)))
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.trpc_pg_show_import_url = !this.trpc_pg_show_import_url;
+                            cx.notify();
+                        })),
                     ),
             )
             // URL import row
@@ -166,15 +180,18 @@ impl RequestPanel {
                         .items_center()
                         .gap(px(4.0))
                         .child(
-                            div().flex_1().min_w_0().child(
-                                Input::new(&self.trpc_pg_import_url_input)
-                                    .with_size(gpui_component::Size::Small)
-                                    // Inputs set their own 14px text; match the rows.
-                                    .text_size(px(text::BODY)),
-                            ),
+                            input_group(div(), "trpc-pg-import-url", "Schema URL")
+                                .flex_1()
+                                .min_w_0()
+                                .child(
+                                    Input::new(&self.trpc_pg_import_url_input)
+                                        .with_size(gpui_component::Size::Small)
+                                        // Inputs set their own 14px text; match the rows.
+                                        .text_size(px(text::BODY)),
+                                ),
                         )
                         .child(
-                            button("trpc-import-url-btn", ButtonKind::Primary, cx)
+                            button("trpc-import-url-btn", "Import", ButtonKind::Primary, cx)
                                 .px(px(10.0))
                                 .when(loading, |el| el.opacity(0.5).cursor_default())
                                 .when(!loading, |el| {
@@ -188,13 +205,16 @@ impl RequestPanel {
             })
             // Search row
             .child(
-                div().px(px(8.0)).pb(px(8.0)).child(
-                    Input::new(&self.trpc_pg_search_input)
-                        .prefix(icon(ICON_SEARCH, ICON_SM, c.text_secondary))
-                        .with_size(gpui_component::Size::Small)
-                        // Inputs set their own 14px text; match the rows.
-                        .text_size(px(text::BODY)),
-                ),
+                input_group(div(), "trpc-pg-search", "Search procedures")
+                    .px(px(8.0))
+                    .pb(px(8.0))
+                    .child(
+                        Input::new(&self.trpc_pg_search_input)
+                            .prefix(icon(ICON_SEARCH, ICON_SM, c.text_secondary))
+                            .with_size(gpui_component::Size::Small)
+                            // Inputs set their own 14px text; match the rows.
+                            .text_size(px(text::BODY)),
+                    ),
             )
             // Error banner
             .when_some(schema_error, |el, err| {

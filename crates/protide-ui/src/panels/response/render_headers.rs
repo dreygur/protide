@@ -165,7 +165,7 @@ pub(super) fn copy_button(
     } else {
         (None, ICON_COPY, "Copy")
     };
-    button(id, ButtonKind::Outline(tone), cx)
+    button(id, label, ButtonKind::Outline(tone), cx)
         .h(px(24.0))
         .px(px(10.0))
         .gap(px(4.0))

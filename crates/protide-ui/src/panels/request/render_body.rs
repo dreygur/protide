@@ -51,7 +51,7 @@ impl RequestPanel {
                 .flex_1()
                 .w_full()
                 .overflow_hidden()
-                .child(code_editor(&self.body_editor))
+                .child(code_editor(&self.body_editor, "Body"))
                 .into_any_element(),
         };
 
@@ -74,6 +74,11 @@ impl RequestPanel {
         let file_size = path
             .and_then(|p| std::fs::metadata(p).ok())
             .map(|m| human_size(m.len()));
+        let browse = if path.is_some() {
+            "Change File"
+        } else {
+            "Browse File"
+        };
 
         div()
             .flex_1()
@@ -114,16 +119,12 @@ impl RequestPanel {
                             .child("No file selected"),
                     })
                     .child(
-                        button("browse-binary-btn", ButtonKind::Secondary, cx)
+                        button("browse-binary-btn", browse, ButtonKind::Secondary, cx)
                             .h(px(sizes::INPUT_MD))
                             .px(px(16.0))
                             .on_click(cx.listener(|this, _, _, cx| this.browse_binary_file(cx)))
                             .child(icon(ICON_FOLDER, ICON_MD, c.text_secondary))
-                            .child(if path.is_some() {
-                                "Change File"
-                            } else {
-                                "Browse File"
-                            }),
+                            .child(browse),
                     ),
             )
             .into_any_element()

@@ -4,7 +4,8 @@ use super::select::CONSOLE_SURFACE;
 use super::*;
 
 use gpui::{
-    AnyElement, ElementId, Hsla, MouseButton, Render, Stateful, Window, div, list, prelude::*, px,
+    AnyElement, ElementId, Hsla, MouseButton, Render, Role, Stateful, Toggled, Window, div, list,
+    prelude::*, px,
 };
 
 use crate::components::selection::{on_press, selection_root};
@@ -55,15 +56,27 @@ impl ConsolePanel {
                     .bg(c.border_control),
             )
             .child(
-                filter("console-toggle-team", "TEAM", self.show_team, cx)
-                    .on_click(cx.listener(|this, _, _, cx| this.toggle_team(cx))),
+                filter(
+                    "console-toggle-team",
+                    "TEAM",
+                    "Show team logs",
+                    self.show_team,
+                    cx,
+                )
+                .on_click(cx.listener(|this, _, _, cx| this.toggle_team(cx))),
             )
             .child(
-                filter("console-toggle-system", "SYS", self.show_system, cx)
-                    .on_click(cx.listener(|this, _, _, cx| this.toggle_system(cx))),
+                filter(
+                    "console-toggle-system",
+                    "SYS",
+                    "Show system logs",
+                    self.show_system,
+                    cx,
+                )
+                .on_click(cx.listener(|this, _, _, cx| this.toggle_system(cx))),
             )
             .child(
-                button("console-clear", ButtonKind::Ghost, cx)
+                button("console-clear", "Clear", ButtonKind::Ghost, cx)
                     .h(px(24.0))
                     .px(px(10.0))
                     .on_click(cx.listener(|this, _, _, cx| this.clear(cx)))
@@ -73,11 +86,20 @@ impl ConsolePanel {
     }
 }
 
-/// A bordered filter toggle, raised while `on`.
-fn filter(id: &'static str, label: &'static str, on: bool, cx: &gpui::App) -> Stateful<gpui::Div> {
+/// A bordered filter switch showing `text`, named `label`, raised while `on`.
+fn filter(
+    id: &'static str,
+    text: &'static str,
+    label: &'static str,
+    on: bool,
+    cx: &gpui::App,
+) -> Stateful<gpui::Div> {
     let c = theme::current(cx).colors;
     div()
         .id(ElementId::from(id))
+        .role(Role::Switch)
+        .aria_label(label)
+        .aria_toggled(Toggled::from(on))
         .px(px(6.0))
         .py(px(2.0))
         .border_1()
@@ -89,7 +111,7 @@ fn filter(id: &'static str, label: &'static str, on: bool, cx: &gpui::App) -> St
             el.text_color(c.text_secondary)
                 .hover(|s| s.text_color(c.text_primary))
         })
-        .child(label)
+        .child(text)
 }
 
 impl Render for ConsolePanel {
@@ -148,5 +170,27 @@ impl Render for ConsolePanel {
                     cx,
                 ))
             })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use gpui::accesskit::Node;
+    use gpui::{Element, TestAppContext};
+
+    #[gpui::test]
+    fn a_filter_is_a_named_switch_reporting_its_state(cx: &mut TestAppContext) {
+        crate::test_support::init_theme(cx);
+        cx.update(|cx| {
+            for (on, toggled) in [(true, Toggled::True), (false, Toggled::False)] {
+                let el = filter("f", "TEAM", "Show team logs", on, cx);
+                let mut node = Node::new(Role::Unknown);
+                el.write_a11y_info(&mut node);
+                assert_eq!(el.a11y_role(), Some(Role::Switch));
+                assert_eq!(node.label(), Some("Show team logs"));
+                assert_eq!(node.toggled(), Some(toggled));
+            }
+        });
     }
 }

@@ -82,7 +82,7 @@ impl RequestPanel {
             .child(setting_row(
                 "Request Timeout (s)",
                 None,
-                input_field(&self.timeout_input)
+                input_field(&self.timeout_input, "Timeout")
                     .w(px(100.0))
                     .h(px(30.0))
                     .flex_none()
@@ -94,7 +94,7 @@ impl RequestPanel {
             .child(setting_row(
                 "Verify SSL Certificate",
                 None,
-                checkbox("ssl-toggle", verify_ssl, cx).on_mouse_down(
+                checkbox("ssl-toggle", "Verify SSL", verify_ssl, cx).on_mouse_down(
                     MouseButton::Left,
                     cx.listener(|this, _, _, cx| {
                         this.verify_ssl = !this.verify_ssl;
@@ -111,13 +111,14 @@ impl RequestPanel {
             .child(setting_row(
                 "Browser Profile",
                 Some("Chrome 131 headers + sec-fetch-*"),
-                checkbox("impersonate-toggle", impersonate, cx).on_mouse_down(
-                    MouseButton::Left,
-                    cx.listener(|this, _, _, cx| {
-                        this.impersonate_browser = !this.impersonate_browser;
-                        cx.notify();
-                    }),
-                ),
+                checkbox("impersonate-toggle", "Impersonate browser", impersonate, cx)
+                    .on_mouse_down(
+                        MouseButton::Left,
+                        cx.listener(|this, _, _, cx| {
+                            this.impersonate_browser = !this.impersonate_browser;
+                            cx.notify();
+                        }),
+                    ),
                 if impersonate {
                     "enabled: UA + sec-ch-ua + sec-fetch"
                 } else {

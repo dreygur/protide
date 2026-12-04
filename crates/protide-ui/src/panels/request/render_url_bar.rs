@@ -8,6 +8,7 @@ use gpui::{
 
 use super::super::request_types::RequestMode;
 use super::RequestPanel;
+use super::render_kv_input::text_input_a11y;
 use super::url_metrics::URL_INPUT_PADDING;
 use crate::components::ui_kit::{field, select_trigger};
 use crate::theme::{self, MONO_FONT, sizes, space};
@@ -50,7 +51,7 @@ impl RequestPanel {
             .relative()
             .flex_none()
             .child(
-                select_trigger("mode-selector", self.request_mode.label(), open, cx)
+                select_trigger("mode-selector", "Mode", self.request_mode.label(), open, cx)
                     .debug_selector(|| "mode-selector".to_string())
                     .w(px(width))
                     .h(px(sizes::INPUT_MD))
@@ -80,7 +81,7 @@ impl RequestPanel {
             .relative()
             .flex_none()
             .child(
-                select_trigger("method-selector", label, open, cx)
+                select_trigger("method-selector", "Method", label, open, cx)
                     .debug_selector(|| "method-selector".to_string())
                     .min_w(px(92.0))
                     .h(px(sizes::INPUT_MD))
@@ -96,8 +97,8 @@ impl RequestPanel {
     fn render_url_field(&self, window: &Window, cx: &mut Context<Self>) -> impl IntoElement {
         let c = theme::current(cx).colors;
         let is_url_focused = self.url_focus.is_focused(window);
-        field(is_url_focused, cx)
-            .id("url-input")
+        let el = field(is_url_focused, cx).id("url-input");
+        text_input_a11y(el, "Request URL", self.url.clone())
             .debug_selector(|| "url-input".to_string())
             .flex_1()
             .min_w(px(0.0))

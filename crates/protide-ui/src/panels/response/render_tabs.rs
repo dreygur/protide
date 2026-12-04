@@ -23,27 +23,30 @@ impl ResponsePanel {
         tab_strip(cx)
             .pl(px(4.0))
             .pr(px(8.0))
+            .child(tab_row("response-tabs", "Response").children(
+                Tab::ALL.iter().copied().enumerate().map(|(i, tab)| {
+                    tab_item(
+                        SharedString::from(format!("response-tab-{i}")),
+                        tab.label(),
+                        tab == active_tab,
+                        cx,
+                    )
+                    .when(tab == Tab::Tests && test_count > 0, |el| {
+                        el.child(tests_chip(cx))
+                    })
+                    .on_click(cx.listener(move |this, _, _, cx| this.set_tab(tab, cx)))
+                }),
+            ))
             .child(
-                tab_row("response-tabs").children(Tab::ALL.iter().copied().enumerate().map(
-                    |(i, tab)| {
-                        tab_item(
-                            SharedString::from(format!("response-tab-{i}")),
-                            tab.label(),
-                            tab == active_tab,
-                            cx,
-                        )
-                        .when(tab == Tab::Tests && test_count > 0, |el| {
-                            el.child(tests_chip(cx))
-                        })
-                        .on_click(cx.listener(move |this, _, _, cx| this.set_tab(tab, cx)))
-                    },
-                )),
-            )
-            .child(
-                icon_btn("response-collapse", ICON_PANEL_CLOSE, cx)
-                    .debug_selector(|| "response-collapse".to_string())
-                    .tooltip(tooltip_text("Collapse response"))
-                    .on_click(cx.listener(|_, _, _, cx| cx.emit(ResponseEvent::ToggleCollapse))),
+                icon_btn(
+                    "response-collapse",
+                    "Collapse response",
+                    ICON_PANEL_CLOSE,
+                    cx,
+                )
+                .debug_selector(|| "response-collapse".to_string())
+                .tooltip(tooltip_text("Collapse response"))
+                .on_click(cx.listener(|_, _, _, cx| cx.emit(ResponseEvent::ToggleCollapse))),
             )
     }
 }
@@ -70,7 +73,7 @@ pub fn collapsed_response_strip(
         .border_l_1()
         .border_color(c.border)
         .child(
-            icon_btn("response-expand", ICON_PANEL_OPEN, cx)
+            icon_btn("response-expand", "Expand response", ICON_PANEL_OPEN, cx)
                 .tooltip(tooltip_text("Expand response"))
                 .on_click(on_expand),
         )

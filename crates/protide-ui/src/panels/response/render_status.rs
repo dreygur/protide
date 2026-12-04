@@ -7,7 +7,7 @@ use crate::components::ui_kit::{
 };
 use crate::main_window::shortcuts::shortcut_label;
 use crate::theme::text;
-use gpui::{AnyElement, FontWeight};
+use gpui::{AnyElement, FontWeight, Role};
 
 /// Width of the Pretty / Raw / Preview listbox.
 const VIEW_MENU_W: f32 = 120.0;
@@ -107,6 +107,7 @@ impl ResponsePanel {
         tools.push(
             icon_btn(
                 "copy-body-btn",
+                "Copy response",
                 if copied { ICON_CHECK } else { ICON_COPY },
                 cx,
             )
@@ -127,7 +128,7 @@ impl ResponsePanel {
         let mode = self.body_view_mode;
         let open = self.view_menu_open;
         let accent = theme::current(cx).colors.accent;
-        let trigger = ghost_select("response-view-mode", mode.label(), open, cx)
+        let trigger = ghost_select("response-view-mode", "View mode", mode.label(), open, cx)
             .h(px(ROW_CONTROL_H))
             .debug_selector(|| "response-view-mode".to_string())
             .on_click(cx.listener(|this, _, _, cx| {
@@ -142,12 +143,18 @@ impl ResponsePanel {
                 let options = BodyViewMode::ALL.map(|option| {
                     let label = option.label();
                     let id = format!("bvm-{}", label.to_lowercase());
-                    listbox_option(SharedString::from(id.clone()), option == mode, accent, cx)
-                        .debug_selector(move || id.clone())
-                        .child(label)
-                        .on_click(cx.listener(move |this, _, _, cx| this.set_body_view(option, cx)))
+                    listbox_option(
+                        SharedString::from(id.clone()),
+                        label,
+                        option == mode,
+                        accent,
+                        cx,
+                    )
+                    .debug_selector(move || id.clone())
+                    .child(label)
+                    .on_click(cx.listener(move |this, _, _, cx| this.set_body_view(option, cx)))
                 });
-                let menu = menu_surface(cx)
+                let menu = menu_surface("response-view-menu", Role::ListBox, cx)
                     .absolute()
                     .top(px(ROW_CONTROL_H + 2.0))
                     .right_0()

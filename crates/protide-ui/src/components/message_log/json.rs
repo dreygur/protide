@@ -207,11 +207,15 @@ impl<T: LogEntry> MessageLog<T> {
         count: usize,
         colors: &crate::theme::Colors,
         cx: &Context<Self>,
-    ) -> impl IntoElement {
+    ) -> gpui::Stateful<gpui::Div> {
         let prefix = self.prefix;
+        let label = format!("Show {count} more");
         div()
             .id("show-more")
             .debug_selector(move || format!("{prefix}-json-{seq}-more"))
+            .role(gpui::Role::Button)
+            .aria_label(label.clone())
+            .aria_expanded(false)
             .h(px(SHOW_MORE_H))
             .pl(px(SHOW_MORE_INDENT))
             .flex()
@@ -222,7 +226,7 @@ impl<T: LogEntry> MessageLog<T> {
             .on_click(
                 cx.listener(move |log, _, _, cx| log.change_json(seq, JsonBody::show_more, cx)),
             )
-            .child(format!("Show {count} more"))
+            .child(label)
     }
 
     /// At most `json.shown` rows, then a row that opens the next page.

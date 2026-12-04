@@ -6,17 +6,20 @@ use crate::components::ui_kit::{
 };
 use crate::theme::{MONO_FONT, text};
 use gpui::{
-    Context, Div, ElementId, FontWeight, IntoElement, MouseButton, ParentElement, Stateful, Styled,
-    div, hsla, prelude::*, px, relative,
+    Context, Div, ElementId, FontWeight, IntoElement, MouseButton, ParentElement, Role, Stateful,
+    Styled, Toggled, div, hsla, prelude::*, px, relative,
 };
 
-/// A 26px flyout button with 10px text; `kind` fills it.
+/// A 26px flyout button with 10px text named `label`; `kind` fills it.
 pub(super) fn flyout_button(
     id: impl Into<ElementId>,
+    label: &'static str,
     kind: ButtonKind,
     cx: &Context<MainWindow>,
 ) -> Stateful<Div> {
-    button(id, kind, cx).h(px(26.0)).text_size(px(text::HINT))
+    button(id, label, kind, cx)
+        .h(px(26.0))
+        .text_size(px(text::HINT))
 }
 
 impl MainWindow {
@@ -37,7 +40,7 @@ impl MainWindow {
             0.25
         };
 
-        let connect = flyout_button("join-connect-btn", ButtonKind::Outline(None), cx)
+        let connect = flyout_button("join-connect-btn", "Connect", ButtonKind::Outline(None), cx)
             .flex_1()
             .font_weight(FontWeight::SEMIBOLD)
             .when(busy, |el| {
@@ -54,14 +57,19 @@ impl MainWindow {
                     .child("Connect")
                     .on_click(cx.listener(|this, _, _, cx| this.connect_peer(cx)))
             });
-        let paste = flyout_button("join-paste-btn", ButtonKind::Outline(None), cx)
-            .flex_1()
-            .bg(c.hover)
-            .child("Paste & Join")
-            .when(busy, |el| el.text_color(c.text_muted).cursor_default())
-            .when(!busy, |el| {
-                el.on_click(cx.listener(|this, _, window, cx| this.paste_and_join(window, cx)))
-            });
+        let paste = flyout_button(
+            "join-paste-btn",
+            "Paste & Join",
+            ButtonKind::Outline(None),
+            cx,
+        )
+        .flex_1()
+        .bg(c.hover)
+        .child("Paste & Join")
+        .when(busy, |el| el.text_color(c.text_muted).cursor_default())
+        .when(!busy, |el| {
+            el.on_click(cx.listener(|this, _, window, cx| this.paste_and_join(window, cx)))
+        });
 
         let error_msg = match &status {
             ConnectionStatus::Error(msg) => Some(msg.clone()),
@@ -73,7 +81,7 @@ impl MainWindow {
             .flex_col()
             .gap(px(6.0))
             .child(
-                input_field(&self.join_input)
+                input_field(&self.join_input, "Pairing code")
                     .h(px(24.0))
                     .font_family(MONO_FONT)
                     .text_size(px(text::META)),
@@ -101,6 +109,8 @@ impl MainWindow {
                         .child(
                             div()
                                 .id("handshake-retry-btn")
+                                .role(Role::Button)
+                                .aria_label("Retry")
                                 .px(px(6.0))
                                 .py(px(2.0))
                                 .text_size(px(text::BADGE))
@@ -122,6 +132,9 @@ impl MainWindow {
         let enabled = self.presence.enabled;
         let toggle = div()
             .id("collab-toggle")
+            .role(Role::Switch)
+            .aria_label("Collaboration")
+            .aria_toggled(Toggled::from(enabled))
             .h(px(18.0))
             .px(px(6.0))
             .flex()
@@ -175,8 +188,7 @@ impl MainWindow {
             _ => vec![],
         };
 
-        menu_surface(cx)
-            .id("menu-dropdown")
+        menu_surface("menu-dropdown", Role::Menu, cx)
             .absolute()
             .top(relative(1.0))
             .left_0()
@@ -186,7 +198,7 @@ impl MainWindow {
                 let Some((label, keys, action)) = item else {
                     return menu_separator(cx).into_any_element();
                 };
-                menu_item(("menu-item", i), cx)
+                menu_item(("menu-item", i), label, cx)
                     .on_click(cx.listener(move |this, _, window, cx| {
                         this.open_menu = None;
                         cx.notify();

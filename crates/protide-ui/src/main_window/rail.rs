@@ -5,7 +5,9 @@ use super::*;
 use crate::components::icons::{ICON_BOOK, ICON_BRACES, ICON_FOLDER, ICON_TIMER, ICON_XL};
 use crate::components::ui_kit::{left_bar, tooltip_keys, tooltip_text};
 use crate::theme::sizes;
-use gpui::{AnyElement, Axis, Context, IntoElement, ParentElement, Styled, div, prelude::*, px};
+use gpui::{
+    AnyElement, Axis, Context, IntoElement, ParentElement, Role, Styled, div, prelude::*, px,
+};
 
 fn rail_icon(view: SidebarView) -> &'static str {
     match view {
@@ -22,6 +24,8 @@ impl MainWindow {
         let c = theme::current(cx).colors;
         div()
             .id("rail")
+            .role(Role::TabList)
+            .aria_label("Sidebar")
             .w(px(sizes::RAIL))
             .h_full()
             .flex_none()
@@ -36,6 +40,9 @@ impl MainWindow {
                 let active = !self.sidebar_collapsed && self.sidebar_view == view;
                 let button = div()
                     .id(("rail", view as usize))
+                    .role(Role::Tab)
+                    .aria_label(view.label())
+                    .aria_selected(active)
                     .debug_selector(move || format!("rail-{}", view.label()))
                     .size(px(sizes::RAIL_BUTTON))
                     .flex()
@@ -86,6 +93,7 @@ impl MainWindow {
                 .into_any_element(),
             self.split_handle(
                 "sidebar-resize-handle",
+                "Resize sidebar",
                 Axis::Horizontal,
                 self.drag_sidebar.is_some(),
                 move |this, event| this.drag_sidebar = Some((f32::from(event.position.x), width)),

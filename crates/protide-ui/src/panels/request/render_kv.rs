@@ -1,7 +1,9 @@
 //! Key and value table pieces shared by Params, Headers, gRPC metadata and the
 //! form body, built on the kit's table pieces.
 
-use gpui::{Axis, Context, ParentElement, SharedString, Stateful, Styled, div, prelude::*, px};
+use gpui::{
+    Axis, Context, ParentElement, Role, SharedString, Stateful, Styled, div, prelude::*, px,
+};
 
 use super::super::request_types::KvList;
 use super::RequestPanel;
@@ -18,17 +20,23 @@ impl RequestPanel {
         let c = theme::current(cx).colors;
         let start_w = self.kv_col_key_w;
         let active = self.kv_col_drag.is_some();
-        resize_handle("kv-col-drag-handle", Axis::Horizontal, active, cx)
-            .self_stretch()
-            .when(!active, |el| el.bg(c.border_control))
-            .tooltip(tooltip_text("Drag to resize"))
-            .on_mouse_down(
-                gpui::MouseButton::Left,
-                cx.listener(move |this, event: &gpui::MouseDownEvent, _, cx| {
-                    this.kv_col_drag = Some((f32::from(event.position.x), start_w));
-                    cx.notify();
-                }),
-            )
+        resize_handle(
+            "kv-col-drag-handle",
+            "Resize key column",
+            Axis::Horizontal,
+            active,
+            cx,
+        )
+        .self_stretch()
+        .when(!active, |el| el.bg(c.border_control))
+        .tooltip(tooltip_text("Drag to resize"))
+        .on_mouse_down(
+            gpui::MouseButton::Left,
+            cx.listener(move |this, event: &gpui::MouseDownEvent, _, cx| {
+                this.kv_col_drag = Some((f32::from(event.position.x), start_w));
+                cx.notify();
+            }),
+        )
     }
 
     /// "N active": accent once anything counts, neutral at zero.
@@ -128,7 +136,7 @@ impl RequestPanel {
         is_enabled: bool,
         cx: &Context<Self>,
     ) -> Stateful<gpui::Div> {
-        checkbox(id, is_enabled, cx)
+        checkbox(id, "Enabled", is_enabled, cx)
     }
 
     /// The row's X. An empty last row has nothing to remove, so its X is
@@ -140,7 +148,7 @@ impl RequestPanel {
         cx: &Context<Self>,
     ) -> Stateful<gpui::Div> {
         if can_remove {
-            return remove_btn(id, cx).tooltip(tooltip_text("Remove"));
+            return remove_btn(id, "Remove", cx).tooltip(tooltip_text("Remove"));
         }
         let c = theme::current(cx).colors;
         div()
@@ -153,7 +161,7 @@ impl RequestPanel {
             .child(icon(ICON_CLOSE, ICON_SM, c.border_strong))
     }
 
-    /// The full width 32px "+ Add ..." button under a table.
+    /// The full width 32px "+ Add ..." button under a table, named without the "+".
     pub(super) fn render_kv_add_btn(
         &self,
         id: &'static str,
@@ -163,6 +171,8 @@ impl RequestPanel {
         let c = theme::current(cx).colors;
         div()
             .id(id)
+            .role(Role::Button)
+            .aria_label(label.trim_start_matches("+ "))
             .w_full()
             .h(px(sizes::INPUT_MD))
             .border_1()

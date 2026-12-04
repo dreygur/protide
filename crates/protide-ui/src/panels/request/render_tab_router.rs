@@ -64,21 +64,23 @@ impl RequestPanel {
         tab_strip(cx)
             .px(px(4.0))
             .child(
-                tab_row("req-tabs").children(tab_labels.iter().enumerate().map(|(i, label)| {
-                    let count = self.tab_count(label);
-                    tab_item(
-                        SharedString::from(format!("req-tab-{}", i)),
-                        *label,
-                        i == active_tab,
-                        cx,
-                    )
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        this.set_tab(i, cx);
-                    }))
-                    .when(count > 0, |el| {
-                        el.child(count_chip(count.to_string(), None, cx))
-                    })
-                })),
+                tab_row("req-tabs", "Request").children(tab_labels.iter().enumerate().map(
+                    |(i, label)| {
+                        let count = self.tab_count(label);
+                        tab_item(
+                            SharedString::from(format!("req-tab-{}", i)),
+                            *label,
+                            i == active_tab,
+                            cx,
+                        )
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            this.set_tab(i, cx);
+                        }))
+                        .when(count > 0, |el| {
+                            el.child(count_chip(count.to_string(), None, cx))
+                        })
+                    },
+                )),
             )
             .when_some(self.connection_state(), |el, state| {
                 let (label, color, alpha, dot) = connection_badge(state, &c);

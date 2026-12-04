@@ -3,11 +3,11 @@ use super::RequestPanel;
 use super::select::PG_LEAF;
 use crate::components::icons::{ICON_CHECK, ICON_CLOSE, ICON_EDIT, ICON_SM, icon};
 use crate::components::selection::plain_click;
-use crate::components::ui_kit::{left_bar, tooltip_text};
+use crate::components::ui_kit::{input_group, left_bar, tooltip_text};
 use crate::theme::{self, Colors, MONO_FONT, text};
 use gpui::{
-    AppContext, ClickEvent, Context, Div, FontWeight, Hsla, IntoElement, ParentElement, Styled,
-    div, prelude::*, px,
+    AppContext, ClickEvent, Context, Div, ElementId, FontWeight, Hsla, IntoElement, ParentElement,
+    Role, Styled, Toggled, div, prelude::*, px,
 };
 use gpui_component::{Sizable, input::Input};
 
@@ -50,11 +50,21 @@ fn kind_mark() -> Div {
         .font_weight(FontWeight::BOLD)
 }
 
-/// A Q or M toggle: filled in its colour when `on`, outlined when off.
-pub(super) fn kind_toggle(kind: TrpcProcKind, on: bool, size: f32, cx: &impl AppContext) -> Div {
+/// A Q or M radio button: filled in its colour when `on`, outlined when off.
+pub(super) fn kind_toggle(
+    id: impl Into<ElementId>,
+    kind: TrpcProcKind,
+    on: bool,
+    size: f32,
+    cx: &impl AppContext,
+) -> gpui::Stateful<Div> {
     let c = theme::current(cx).colors;
     let color = kind_color(kind, &c);
     kind_mark()
+        .id(id)
+        .role(Role::RadioButton)
+        .aria_label(kind.prefix())
+        .aria_toggled(Toggled::from(on))
         .child(kind_letter(kind))
         .size(px(size))
         .cursor_pointer()
@@ -67,9 +77,10 @@ pub(super) fn kind_toggle(kind: TrpcProcKind, on: bool, size: f32, cx: &impl App
         })
 }
 
-/// A 20px icon action inside a procedure or group row.
+/// A 20px icon action inside a procedure or group row, named `label`.
 pub(super) fn row_action(
     id: String,
+    label: &'static str,
     src: &'static str,
     hover: Hsla,
     cx: &impl AppContext,
@@ -77,6 +88,8 @@ pub(super) fn row_action(
     let c = theme::current(cx).colors;
     div()
         .id(gpui::SharedString::from(id))
+        .role(Role::Button)
+        .aria_label(label)
         .group("pg-action")
         .flex_none()
         .size(px(20.0))
@@ -105,12 +118,12 @@ impl RequestPanel {
 
         if editing == Some(idx) {
             let toggle = |k: TrpcProcKind, id: String, cx: &mut Context<Self>| {
-                kind_toggle(k, edit_kind == k, 16.0, cx)
-                    .id(gpui::SharedString::from(id))
-                    .on_click(cx.listener(move |this, _, _, cx| {
+                kind_toggle(id, k, edit_kind == k, 16.0, cx).on_click(cx.listener(
+                    move |this, _, _, cx| {
                         this.trpc_pg_edit_kind = k;
                         cx.notify();
-                    }))
+                    },
+                ))
             };
             div()
                 .id(format!("trpc-pg-row-{idx}"))
@@ -121,43 +134,68 @@ impl RequestPanel {
                 .gap(px(4.0))
                 .bg(c.accent.opacity(0.04))
                 .shadow(left_bar(c.accent))
-                .child(toggle(
-                    TrpcProcKind::Query,
-                    format!("trpc-pg-ek-q-{idx}"),
-                    cx,
-                ))
-                .child(toggle(
-                    TrpcProcKind::Mutation,
-                    format!("trpc-pg-ek-m-{idx}"),
-                    cx,
-                ))
                 .child(
-                    div().flex_1().min_w_0().font_family(MONO_FONT).child(
-                        Input::new(&self.trpc_pg_edit_input)
-                            .with_size(gpui_component::Size::XSmall)
-                            // Inputs set their own 14px text; match the rows.
-                            .text_size(px(text::BODY)),
-                    ),
+                    div()
+                        .id(format!("trpc-pg-ek-{idx}"))
+                        .role(Role::RadioGroup)
+                        .aria_label("Procedure kind")
+                        .flex()
+                        .gap(px(4.0))
+                        .child(toggle(
+                            TrpcProcKind::Query,
+                            format!("trpc-pg-ek-q-{idx}"),
+                            cx,
+                        ))
+                        .child(toggle(
+                            TrpcProcKind::Mutation,
+                            format!("trpc-pg-ek-m-{idx}"),
+                            cx,
+                        )),
                 )
                 .child(
-                    row_action(format!("trpc-pg-ok-{idx}"), ICON_CHECK, c.success, cx)
-                        .on_mouse_down(
-                            gpui::MouseButton::Left,
-                            cx.listener(move |this, _, _, cx| {
-                                let n = this.trpc_pg_edit_input.read(cx).value().trim().to_string();
-                                if !n.is_empty()
-                                    && let Some(proc) = this.trpc_pg_procedures.get_mut(idx)
-                                {
-                                    proc.name = n;
-                                    proc.kind = this.trpc_pg_edit_kind;
-                                }
-                                this.trpc_pg_editing = None;
-                                cx.notify();
-                            }),
+                    input_group(div(), "trpc-pg-edit", "Procedure name")
+                        .flex_1()
+                        .min_w_0()
+                        .font_family(MONO_FONT)
+                        .child(
+                            Input::new(&self.trpc_pg_edit_input)
+                                .with_size(gpui_component::Size::XSmall)
+                                // Inputs set their own 14px text; match the rows.
+                                .text_size(px(text::BODY)),
                         ),
                 )
                 .child(
-                    row_action(format!("trpc-pg-cl-{idx}"), ICON_CLOSE, c.error, cx).on_mouse_down(
+                    row_action(
+                        format!("trpc-pg-ok-{idx}"),
+                        "Confirm edit",
+                        ICON_CHECK,
+                        c.success,
+                        cx,
+                    )
+                    .on_mouse_down(
+                        gpui::MouseButton::Left,
+                        cx.listener(move |this, _, _, cx| {
+                            let n = this.trpc_pg_edit_input.read(cx).value().trim().to_string();
+                            if !n.is_empty()
+                                && let Some(proc) = this.trpc_pg_procedures.get_mut(idx)
+                            {
+                                proc.name = n;
+                                proc.kind = this.trpc_pg_edit_kind;
+                            }
+                            this.trpc_pg_editing = None;
+                            cx.notify();
+                        }),
+                    ),
+                )
+                .child(
+                    row_action(
+                        format!("trpc-pg-cl-{idx}"),
+                        "Cancel edit",
+                        ICON_CLOSE,
+                        c.error,
+                        cx,
+                    )
+                    .on_mouse_down(
                         gpui::MouseButton::Left,
                         cx.listener(|this, _, _, cx| {
                             this.trpc_pg_editing = None;
@@ -167,13 +205,16 @@ impl RequestPanel {
                 )
                 .into_any_element()
         } else {
-            let leaf = self
+            let (name, leaf) = self
                 .trpc_pg_procedures
                 .get(idx)
-                .map(|p| p.leaf().to_string())
+                .map(|p| (p.name.clone(), p.leaf().to_string()))
                 .unwrap_or_default();
             div()
                 .id(format!("trpc-pg-row-{idx}"))
+                .role(Role::ListBoxOption)
+                .aria_label(name)
+                .aria_selected(is_sel)
                 .group("trpc-pg-row")
                 .h(px(30.0))
                 .pl(px(22.0))
@@ -215,40 +256,50 @@ impl RequestPanel {
                         .opacity(0.0)
                         .group_hover("trpc-pg-row", |s| s.opacity(1.0))
                         .child(
-                            row_action(format!("trpc-pg-ed-{idx}"), ICON_EDIT, c.accent, cx)
-                                .tooltip(tooltip_text("Edit procedure"))
-                                .on_mouse_down(
-                                    gpui::MouseButton::Left,
-                                    cx.listener(move |this, _, _, cx| {
-                                        cx.stop_propagation();
-                                        if let Some(proc) = this.trpc_pg_procedures.get(idx) {
-                                            let n = proc.name.clone();
-                                            this.trpc_pg_editing = Some(idx);
-                                            this.trpc_pg_edit_kind = proc.kind;
-                                            this.queue_editor(PendingEditor::TrpcPgEditInput, n);
-                                            cx.notify();
-                                        }
-                                    }),
-                                ),
+                            row_action(
+                                format!("trpc-pg-ed-{idx}"),
+                                "Edit procedure",
+                                ICON_EDIT,
+                                c.accent,
+                                cx,
+                            )
+                            .tooltip(tooltip_text("Edit procedure"))
+                            .on_mouse_down(
+                                gpui::MouseButton::Left,
+                                cx.listener(move |this, _, _, cx| {
+                                    cx.stop_propagation();
+                                    if let Some(proc) = this.trpc_pg_procedures.get(idx) {
+                                        let n = proc.name.clone();
+                                        this.trpc_pg_editing = Some(idx);
+                                        this.trpc_pg_edit_kind = proc.kind;
+                                        this.queue_editor(PendingEditor::TrpcPgEditInput, n);
+                                        cx.notify();
+                                    }
+                                }),
+                            ),
                         )
                         .child(
-                            row_action(format!("trpc-pg-del-{idx}"), ICON_CLOSE, c.error, cx)
-                                .tooltip(tooltip_text("Remove procedure"))
-                                .on_mouse_down(
-                                    gpui::MouseButton::Left,
-                                    cx.listener(move |this, _, _, cx| {
-                                        cx.stop_propagation();
-                                        this.trpc_pg_procedures.remove(idx);
-                                        match this.trpc_pg_selected {
-                                            Some(s) if s == idx => this.trpc_pg_selected = None,
-                                            Some(s) if s > idx => {
-                                                this.trpc_pg_selected = Some(s - 1)
-                                            }
-                                            _ => {}
-                                        }
-                                        cx.notify();
-                                    }),
-                                ),
+                            row_action(
+                                format!("trpc-pg-del-{idx}"),
+                                "Remove procedure",
+                                ICON_CLOSE,
+                                c.error,
+                                cx,
+                            )
+                            .tooltip(tooltip_text("Remove procedure"))
+                            .on_mouse_down(
+                                gpui::MouseButton::Left,
+                                cx.listener(move |this, _, _, cx| {
+                                    cx.stop_propagation();
+                                    this.trpc_pg_procedures.remove(idx);
+                                    match this.trpc_pg_selected {
+                                        Some(s) if s == idx => this.trpc_pg_selected = None,
+                                        Some(s) if s > idx => this.trpc_pg_selected = Some(s - 1),
+                                        _ => {}
+                                    }
+                                    cx.notify();
+                                }),
+                            ),
                         ),
                 )
                 .into_any_element()

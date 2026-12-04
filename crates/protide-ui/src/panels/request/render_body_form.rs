@@ -1,7 +1,9 @@
 //! Form body rendering for RequestPanel: KEY, TYPE and VALUE columns, a
 //! Text/File type button per row and a file picker for File rows.
 
-use gpui::{Context, IntoElement, ParentElement, SharedString, Styled, div, prelude::*, px};
+use gpui::{
+    Context, IntoElement, ParentElement, Role, SharedString, Styled, Toggled, div, prelude::*, px,
+};
 
 use super::super::request_types::{EditTarget, FormFieldType};
 use super::RequestPanel;
@@ -95,6 +97,9 @@ impl RequestPanel {
                     .child(
                         div()
                             .id(SharedString::from(format!("form-type-{i}")))
+                            .role(Role::Switch)
+                            .aria_label("Send as file")
+                            .aria_toggled(Toggled::from(is_file))
                             .flex_none()
                             .w(px(TYPE_W))
                             .h(px(sizes::INPUT_XS))
@@ -122,14 +127,19 @@ impl RequestPanel {
                             .items_center()
                             .gap(px(8.0))
                             .child(
-                                button(format!("form-file-btn-{i}"), ButtonKind::Secondary, cx)
-                                    .h(px(sizes::INPUT_XS))
-                                    .px(px(10.0))
-                                    .text_size(px(text::META))
-                                    .on_click(cx.listener(move |this, _, _, cx| {
-                                        this.select_form_file(i, cx);
-                                    }))
-                                    .child("Choose File"),
+                                button(
+                                    format!("form-file-btn-{i}"),
+                                    "Choose File",
+                                    ButtonKind::Secondary,
+                                    cx,
+                                )
+                                .h(px(sizes::INPUT_XS))
+                                .px(px(10.0))
+                                .text_size(px(text::META))
+                                .on_click(cx.listener(move |this, _, _, cx| {
+                                    this.select_form_file(i, cx);
+                                }))
+                                .child("Choose File"),
                             )
                             .child(if has_file {
                                 div()

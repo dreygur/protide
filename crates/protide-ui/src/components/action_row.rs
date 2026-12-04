@@ -6,8 +6,8 @@
 //! action buttons calls `cx.stop_propagation()` to block the row click.
 
 use gpui::{
-    AnyElement, App, ClickEvent, ElementId, Hsla, IntoElement, MouseButton, MouseDownEvent,
-    ParentElement, Pixels, SharedString, Window, div, prelude::*, px,
+    AnyElement, App, ClickEvent, Div, ElementId, Hsla, IntoElement, MouseButton, MouseDownEvent,
+    ParentElement, Pixels, Role, SharedString, Stateful, Window, div, prelude::*, px,
 };
 
 use crate::theme;
@@ -20,6 +20,10 @@ type Handler<E> = Box<dyn Fn(&E, &mut Window, &mut App) + 'static>;
 pub struct ActionRow {
     id: ElementId,
     group: SharedString,
+    label: SharedString,
+    role: Role,
+    /// A folder's open state; `None` for rows that do not expand.
+    expanded: Option<bool>,
     height: Pixels,
     selected: bool,
     accent: Hsla,
@@ -34,17 +38,24 @@ pub struct ActionRow {
 }
 
 impl ActionRow {
-    /// A row with the theme's selection and hover colours.
+    /// A row with the theme's selection and hover colours, announced to
+    /// screen readers as `role` (`TreeItem` in a tree, `ListItem` in a list)
+    /// named `label`.
     ///
     /// `group` must be unique per row: use the item index or a stable key.
     pub fn new(
         id: impl Into<ElementId>,
         group: impl Into<SharedString>,
+        label: impl Into<SharedString>,
+        role: Role,
         theme: &theme::Theme,
     ) -> Self {
         Self {
             id: id.into(),
             group: group.into(),
+            label: label.into(),
+            role,
+            expanded: None,
             height: px(28.0),
             selected: false,
             accent: theme.colors.accent,
@@ -64,6 +75,12 @@ impl ActionRow {
 
     pub fn selected(mut self, v: bool) -> Self {
         self.selected = v;
+        self
+    }
+
+    /// Mark the row as a folder, open while `v`.
+    pub fn expanded(mut self, v: bool) -> Self {
+        self.expanded = Some(v);
         self
     }
 
@@ -100,6 +117,13 @@ impl IntoElement for ActionRow {
     type Element = AnyElement;
 
     fn into_element(self) -> AnyElement {
+        self.into_div().into_any_element()
+    }
+}
+
+impl ActionRow {
+    /// The row's element, kept typed so tests can read its a11y node.
+    fn into_div(self) -> Stateful<Div> {
         let group = self.group.clone();
         let has_actions = !self.actions.is_empty();
         let accent = self.accent;
@@ -107,6 +131,9 @@ impl IntoElement for ActionRow {
 
         div()
             .id(self.id)
+            .role(self.role)
+            .aria_label(self.label)
+            .when_some(self.expanded, |el, open| el.aria_expanded(open))
             .group(group.clone())
             // relative so absolutely positioned guide lines resolve against this row
             .relative()
@@ -141,6 +168,37 @@ impl IntoElement for ActionRow {
                         .children(self.actions),
                 )
             })
-            .into_any_element()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use gpui::accesskit::Node;
+    use gpui::{Element, TestAppContext};
+
+    /// The node `row` writes, after checking it is a `role` named `label`.
+    fn node(row: ActionRow, role: Role, label: &str) -> Node {
+        let el = row.into_div();
+        let mut node = Node::new(Role::Unknown);
+        el.write_a11y_info(&mut node);
+        assert_eq!(el.a11y_role(), Some(role));
+        assert_eq!(node.label(), Some(label));
+        node
+    }
+
+    #[gpui::test]
+    fn a_row_is_a_named_item_and_a_folder_reports_whether_it_is_open(cx: &mut TestAppContext) {
+        crate::test_support::init_theme(cx);
+        cx.update(|cx| {
+            let theme = theme::current(cx);
+            let row = |role| ActionRow::new("r", "g", "users", role, &theme);
+            let item = node(row(Role::ListItem), Role::ListItem, "users");
+            assert_eq!(item.is_expanded(), None);
+            for open in [true, false] {
+                let folder = node(row(Role::TreeItem).expanded(open), Role::TreeItem, "users");
+                assert_eq!(folder.is_expanded(), Some(open));
+            }
+        });
     }
 }

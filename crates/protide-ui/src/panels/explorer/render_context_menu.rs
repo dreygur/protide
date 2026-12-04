@@ -2,7 +2,7 @@ use super::*;
 use crate::components::ui_kit::{menu_item, menu_surface};
 use crate::theme::sizes;
 use gpui::{
-    Context, Hsla, IntoElement, MouseButton, ParentElement, Pixels, Point, Stateful, Styled,
+    Context, Hsla, IntoElement, MouseButton, ParentElement, Pixels, Point, Role, Stateful, Styled,
     Window, px,
 };
 
@@ -29,7 +29,7 @@ impl ExplorerPanel {
                     action: fn(&mut Self, PathBuf, &mut Window, &mut Context<Self>)|
          -> Stateful<gpui::Div> {
             let path = path.clone();
-            menu_item(id, cx)
+            menu_item(id, label, cx)
                 .when(tone == c.error, |el| el.text_color(tone))
                 .on_mouse_down(
                     MouseButton::Left,
@@ -58,7 +58,7 @@ impl ExplorerPanel {
             y
         };
 
-        menu_surface(cx)
+        menu_surface("tree-context-menu", Role::Menu, cx)
             .absolute()
             .left(px(left))
             .top(px(top))

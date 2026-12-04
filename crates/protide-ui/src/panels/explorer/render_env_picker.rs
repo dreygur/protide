@@ -3,7 +3,7 @@ use super::*;
 use crate::components::ui_kit::counted;
 use crate::components::ui_kit::{menu_popup, menu_surface, select_trigger, status_dot};
 use crate::theme::{sizes, text};
-use gpui::{AnyElement, Context, IntoElement, ParentElement, Styled, Window, div, px};
+use gpui::{AnyElement, Context, IntoElement, ParentElement, Role, Styled, Window, div, px};
 
 /// Width of the environment menu.
 const MENU_W: f32 = 240.0;
@@ -44,16 +44,16 @@ impl ExplorerPanel {
             .relative()
             .flex_none()
             .child(
-                select_trigger("env-selector", label, open, cx).on_click(cx.listener(
-                    |this, _, _, cx| {
+                select_trigger("env-selector", "Environment", label, open, cx).on_click(
+                    cx.listener(|this, _, _, cx| {
                         this.env_dropdown_open = true;
                         cx.notify();
-                    },
-                )),
+                    }),
+                ),
             )
             .when(open, |el| {
                 let entity = cx.entity();
-                let menu = menu_surface(cx)
+                let menu = menu_surface("env-menu", Role::ListBox, cx)
                     .absolute()
                     .top(px(sizes::INPUT_SM + MENU_GAP))
                     .right_0()

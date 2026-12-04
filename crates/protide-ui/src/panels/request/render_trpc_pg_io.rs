@@ -68,7 +68,7 @@ impl RequestPanel {
                     .flex_1()
                     .w_full()
                     .overflow_hidden()
-                    .child(code_editor(&self.trpc_params_editor)),
+                    .child(code_editor(&self.trpc_params_editor, "Input")),
             )
             .child(self.render_pg_run_bar(cx))
             .into_any_element()
@@ -91,7 +91,7 @@ impl RequestPanel {
             .border_color(c.border)
             .bg(c.bg_secondary)
             .child(
-                button("trpc-pg-run-btn", ButtonKind::Primary, cx)
+                button("trpc-pg-run-btn", "Run", ButtonKind::Primary, cx)
                     .when(!active, |el| el.opacity(0.4).cursor_default())
                     .when(self.trpc_pg_selected.is_none(), |el| {
                         el.tooltip(tooltip_text("Select a procedure to run"))
@@ -162,7 +162,7 @@ impl RequestPanel {
                     })
                     .when(has_result, |el| {
                         el.child(
-                            button("trpc-pg-copy-resp", ButtonKind::Ghost, cx)
+                            button("trpc-pg-copy-resp", "Copy response", ButtonKind::Ghost, cx)
                                 .ml_auto()
                                 .h(px(sizes::INPUT_XS))
                                 .px(px(8.0))
@@ -182,7 +182,7 @@ impl RequestPanel {
                     .flex_1()
                     .w_full()
                     .overflow_hidden()
-                    .child(read_only_code(&self.trpc_pg_result_viewer)),
+                    .child(read_only_code(&self.trpc_pg_result_viewer, "Result")),
             )
             .into_any_element()
     }

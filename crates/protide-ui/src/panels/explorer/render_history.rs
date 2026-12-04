@@ -6,7 +6,8 @@ use crate::components::selection::{
 use crate::components::ui_kit::{count_chip, empty_state};
 use crate::theme::{sizes, text};
 use gpui::{
-    ClickEvent, Context, FontWeight, IntoElement, ParentElement, SharedString, Styled, div, px,
+    ClickEvent, Context, FontWeight, IntoElement, ParentElement, Role, SharedString, Styled, div,
+    px,
 };
 
 /// Text sites of a history row, each keyed by row through `surface_of`.
@@ -88,6 +89,8 @@ impl ExplorerPanel {
                             ActionRow::new(
                                 SharedString::from(format!("history-{}", entry_id)),
                                 SharedString::from(format!("hist-row-{}", entry_idx)),
+                                format!("{method} {url}"),
+                                Role::ListItem,
                                 &theme,
                             )
                             .height(px(sizes::INPUT_MD))

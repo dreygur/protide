@@ -3,7 +3,9 @@
 use crate::components::icons::{ICON_CHECK, ICON_SM, icon};
 use crate::theme::{self, sizes, text};
 use gpui::prelude::*;
-use gpui::{AppContext, Div, ElementId, FontWeight, Hsla, Stateful, div, px};
+use gpui::{
+    AppContext, Div, ElementId, FontWeight, Hsla, Role, SharedString, Stateful, Toggled, div, px,
+};
 
 /// How a labelled button is filled.
 #[derive(Clone, Copy, PartialEq)]
@@ -24,12 +26,20 @@ pub enum ButtonKind {
     Disabled,
 }
 
-/// A 28px labelled button (use `.h()` for 30 in dialogs or 32 on the URL row).
-/// Caller adds children (icon, label, kbd) and `.on_click()`.
-pub fn button(id: impl Into<ElementId>, kind: ButtonKind, cx: &impl AppContext) -> Stateful<Div> {
+/// A 28px labelled button (use `.h()` for 30 in dialogs or 32 on the URL row),
+/// announced to screen readers as a button named `label`. Caller adds
+/// children (icon, visible label, kbd) and `.on_click()`.
+pub fn button(
+    id: impl Into<ElementId>,
+    label: impl Into<SharedString>,
+    kind: ButtonKind,
+    cx: &impl AppContext,
+) -> Stateful<Div> {
     let c = theme::current(cx).colors;
     let base = div()
         .id(id.into())
+        .role(Role::Button)
+        .aria_label(label)
         .flex_none()
         .h(px(sizes::INPUT_SM))
         .px(px(12.0))
@@ -80,15 +90,12 @@ pub fn button(id: impl Into<ElementId>, kind: ButtonKind, cx: &impl AppContext) 
     }
 }
 
-/// A 16px checkbox: accent fill with a dark check when on, a strong border
-/// when off. Caller adds `.on_click()`.
-pub fn checkbox(id: impl Into<ElementId>, checked: bool, cx: &impl AppContext) -> Stateful<Div> {
+/// The 16px box of a checkbox, drawn only: accent fill with a dark check when
+/// on, a strong border when off. For a row that is itself the checkbox, so
+/// screen readers hear one control rather than two.
+pub fn checkbox_box(checked: bool, cx: &impl AppContext) -> Div {
     let c = theme::current(cx).colors;
-    let id = id.into();
-    let selector = id.to_string();
     div()
-        .id(id)
-        .debug_selector(move || selector.clone())
         .flex_none()
         .size(px(16.0))
         .flex()
@@ -107,4 +114,22 @@ pub fn checkbox(id: impl Into<ElementId>, checked: bool, cx: &impl AppContext) -
             el.border_color(c.border_strong)
                 .hover(|s| s.border_color(c.text_muted))
         })
+}
+
+/// A `checkbox_box` screen readers hear as a checkbox named `label`, toggled
+/// as `checked`. Caller adds `.on_click()`.
+pub fn checkbox(
+    id: impl Into<ElementId>,
+    label: impl Into<SharedString>,
+    checked: bool,
+    cx: &impl AppContext,
+) -> Stateful<Div> {
+    let id = id.into();
+    let selector = id.to_string();
+    checkbox_box(checked, cx)
+        .id(id)
+        .role(Role::CheckBox)
+        .aria_label(label)
+        .aria_toggled(Toggled::from(checked))
+        .debug_selector(move || selector.clone())
 }

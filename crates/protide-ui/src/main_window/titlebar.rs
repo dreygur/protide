@@ -5,14 +5,23 @@ use crate::components::icons::{
 use crate::components::ui_kit::{icon_btn, menu_popup, tooltip_live};
 use crate::theme::{sizes, text};
 use gpui::{
-    App, Context, ElementId, IntoElement, MouseButton, ParentElement, Styled, Window, deferred,
-    div, img, prelude::*, px, relative,
+    App, Context, ElementId, IntoElement, MouseButton, ParentElement, Role, Styled, Window,
+    deferred, div, img, prelude::*, px, relative,
 };
 
 /// The theme toggle shows the theme in effect; in system mode that is the
 /// palette the OS appearance resolved to. The tooltip names the mode.
 fn theme_icon(theme: &theme::Theme) -> &'static str {
     if theme.is_dark { ICON_MOON } else { ICON_SUN }
+}
+
+/// The theme toggle's name: the mode it shows.
+fn theme_label(theme: &theme::Theme) -> &'static str {
+    match theme.mode {
+        theme::ThemeMode::Light => "Theme: light",
+        theme::ThemeMode::Dark => "Theme: dark",
+        theme::ThemeMode::System => "Theme: follow system",
+    }
 }
 
 /// Left room for the macOS traffic lights, which overlay the title bar.
@@ -29,6 +38,11 @@ impl MainWindow {
         // macOS overlays its traffic lights on our titlebar, so reserve room for
         // them and let the native buttons stand in for our own window controls.
         let is_macos = cfg!(target_os = "macos");
+        let maximize_label = if window.is_maximized() {
+            "Restore"
+        } else {
+            "Maximize"
+        };
         let drag_area = |id: &'static str| {
             div()
                 .id(id)
@@ -47,6 +61,9 @@ impl MainWindow {
                     .child(
                         div()
                             .id(("menu-btn", id as usize))
+                            .role(Role::MenuItem)
+                            .aria_label(label)
+                            .aria_expanded(is_open)
                             .h_full()
                             .px(px(10.0))
                             .flex()
@@ -86,6 +103,9 @@ impl MainWindow {
             .child(
                 div()
                     .id("presence-bar")
+                    .role(Role::Button)
+                    .aria_label("Collaboration")
+                    .aria_expanded(self.presence.show_pairing)
                     .h_full()
                     .cursor_pointer()
                     .on_click(cx.listener(|this, _, _, cx| {
@@ -133,7 +153,15 @@ impl MainWindow {
                     .px(px(8.0))
                     .child(img(crate::LOGO_ASSET_PATH).size(px(18.0))),
             )
-            .child(div().flex().h_full().children(menus))
+            .child(
+                div()
+                    .id("menu-bar")
+                    .role(Role::MenuBar)
+                    .aria_label("Menu")
+                    .flex()
+                    .h_full()
+                    .children(menus),
+            )
             .child(presence)
             .child(drag_area("titlebar-space").flex_1())
             .child(
@@ -143,21 +171,19 @@ impl MainWindow {
                     .gap(px(6.0))
                     .child(env_picker)
                     .child(
-                        icon_btn("btn-theme-toggle", theme_icon(&theme), cx)
-                            .on_click(cx.listener(|_, _, window, cx| {
-                                theme::toggle(window, cx);
-                                cx.notify();
-                            }))
-                            // Read at render, not here: the tooltip stays open across
-                            // the click and must show the mode the click selected.
-                            .tooltip(tooltip_live(|cx| {
-                                match theme::current(cx).mode {
-                                    theme::ThemeMode::Light => "Theme: light",
-                                    theme::ThemeMode::Dark => "Theme: dark",
-                                    theme::ThemeMode::System => "Theme: follow system",
-                                }
-                                .into()
-                            })),
+                        icon_btn(
+                            "btn-theme-toggle",
+                            theme_label(&theme),
+                            theme_icon(&theme),
+                            cx,
+                        )
+                        .on_click(cx.listener(|_, _, window, cx| {
+                            theme::toggle(window, cx);
+                            cx.notify();
+                        }))
+                        // Read at render, not here: the tooltip stays open across
+                        // the click and must show the mode the click selected.
+                        .tooltip(tooltip_live(|cx| theme_label(&theme::current(cx)).into())),
                     ),
             )
             .when(!is_macos, |el| {
@@ -169,17 +195,17 @@ impl MainWindow {
                         .border_l_1()
                         .border_color(c.border)
                         .child(
-                            window_button("btn-minimize", ICON_MINIMIZE, cx)
+                            window_button("btn-minimize", "Minimize", ICON_MINIMIZE, cx)
                                 .hover(|s| s.bg(c.hover))
                                 .on_click(|_, window, _| window.minimize_window()),
                         )
                         .child(
-                            window_button("btn-maximize", ICON_MAXIMIZE, cx)
+                            window_button("btn-maximize", maximize_label, ICON_MAXIMIZE, cx)
                                 .hover(|s| s.bg(c.hover))
                                 .on_click(|_, window, _| window.zoom_window()),
                         )
                         .child(
-                            window_button("btn-close", ICON_WINDOW_CLOSE, cx)
+                            window_button("btn-close", "Close", ICON_WINDOW_CLOSE, cx)
                                 .hover(|s| s.bg(c.error))
                                 .on_click(|_, _, cx| cx.quit()),
                         ),
@@ -188,14 +214,17 @@ impl MainWindow {
     }
 }
 
-/// A 36px wide Windows and Linux window control.
+/// A 36px wide Windows and Linux window control named `label`.
 fn window_button(
     id: &'static str,
+    label: &'static str,
     icon_path: &'static str,
-    cx: &Context<MainWindow>,
+    cx: &App,
 ) -> gpui::Stateful<gpui::Div> {
     div()
         .id(ElementId::from(id))
+        .role(Role::Button)
+        .aria_label(label)
         .w(px(36.0))
         .h_full()
         .flex()
@@ -224,5 +253,17 @@ mod tests {
 
         assert_eq!(theme_icon(&dark), ICON_MOON);
         assert_eq!(theme_icon(&light), ICON_SUN);
+    }
+
+    #[gpui::test]
+    fn a_window_control_is_a_named_button(cx: &mut gpui::TestAppContext) {
+        crate::test_support::init_theme(cx);
+        cx.update(|cx| {
+            let el = window_button("b", "Minimize", ICON_MINIMIZE, cx);
+            let mut node = gpui::accesskit::Node::new(Role::Unknown);
+            gpui::Element::write_a11y_info(&el, &mut node);
+            assert_eq!(gpui::Element::a11y_role(&el), Some(Role::Button));
+            assert_eq!(node.label(), Some("Minimize"));
+        });
     }
 }

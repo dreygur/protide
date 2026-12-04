@@ -9,7 +9,7 @@ use gpui::prelude::*;
 use gpui::{
     AnyElement, App, Bounds, ClipboardItem, Div, Element, ElementId, FocusHandle, GlobalElementId,
     Hitbox, HitboxBehavior, InspectorElementId, KeyDownEvent, LayoutId, MouseButton,
-    MouseDownEvent, Pixels, Point, SharedString, Stateful, Window, anchored, px,
+    MouseDownEvent, Pixels, Point, Role, SharedString, Stateful, Window, anchored, px,
 };
 use std::{cell::RefCell, rc::Rc};
 
@@ -161,7 +161,7 @@ fn popup(state: &State, window: &Window, cx: &App) -> Option<[AnyElement; 2]> {
     let items = open.items.iter().enumerate().map(|(i, item)| {
         let (state, run) = (state.clone(), item.run.clone());
         let label = item.label.clone();
-        menu_item(("context-menu-item", i), cx)
+        menu_item(("context-menu-item", i), item.label.clone(), cx)
             .debug_selector(move || format!("menu-item-{label}"))
             .when(open.highlighted == Some(i), |el| el.bg(c.menu_hover))
             .when_some(item.icon, |el, path| {
@@ -175,8 +175,7 @@ fn popup(state: &State, window: &Window, cx: &App) -> Option<[AnyElement; 2]> {
         .position(open.at)
         .snap_to_window_with_margin(px(8.0))
         .child(
-            menu_surface(cx)
-                .id("context-menu")
+            menu_surface("context-menu", Role::Menu, cx)
                 .w(px(MENU_W))
                 .track_focus(&open.focus)
                 .on_key_down(move |event, window, cx| on_key(&keys, event, window, cx))

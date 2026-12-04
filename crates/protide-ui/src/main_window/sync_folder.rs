@@ -46,6 +46,11 @@ impl MainWindow {
         let c = theme::current(cx).colors;
         let folder = self.sync_folder.as_ref().map(|p| p.display().to_string());
         let has_folder = folder.is_some();
+        let choose = if has_folder {
+            "Change Folder"
+        } else {
+            "Choose Folder"
+        };
 
         div()
             .px(px(12.0))
@@ -74,20 +79,16 @@ impl MainWindow {
                     .flex()
                     .gap(px(6.0))
                     .child(
-                        flyout_button("sync-folder-choose", ButtonKind::Outline(None), cx)
+                        flyout_button("sync-folder-choose", choose, ButtonKind::Outline(None), cx)
                             .px(px(10.0))
                             .bg(c.hover)
                             .text_color(c.text_primary)
-                            .child(if has_folder {
-                                "Change Folder"
-                            } else {
-                                "Choose Folder"
-                            })
+                            .child(choose)
                             .on_click(cx.listener(|this, _, _, cx| this.choose_sync_folder(cx))),
                     )
                     .when(has_folder, |el| {
                         el.child(
-                            flyout_button("sync-folder-stop", ButtonKind::Ghost, cx)
+                            flyout_button("sync-folder-stop", "Stop", ButtonKind::Ghost, cx)
                                 .px(px(10.0))
                                 .child("Stop")
                                 .on_click(

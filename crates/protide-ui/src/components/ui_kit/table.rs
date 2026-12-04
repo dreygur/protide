@@ -3,7 +3,9 @@
 use crate::components::icons::{ICON_CLOSE, ICON_GRIP, ICON_PLUS, ICON_SM, icon};
 use crate::theme::{self, sizes, text};
 use gpui::prelude::*;
-use gpui::{AppContext, Axis, Div, ElementId, FontWeight, Hsla, SharedString, Stateful, div, px};
+use gpui::{
+    AppContext, Axis, Div, ElementId, FontWeight, Hsla, Role, SharedString, Stateful, div, px,
+};
 
 /// An 11px semibold column label ("KEY", "VALUE", "N active").
 pub fn column_label(label: impl Into<SharedString>, cx: &impl AppContext) -> Div {
@@ -69,22 +71,37 @@ pub fn grip_handle(
         .child(icon(ICON_GRIP, ICON_SM, color))
 }
 
-/// A 28px X that removes its row, red under the pointer. Caller adds
-/// `.on_click()` and a tooltip.
-pub fn remove_btn(id: impl Into<ElementId>, cx: &impl AppContext) -> Stateful<Div> {
-    remove_btn_in(id, theme::current(cx).colors.text_muted, cx)
+/// A 28px X that removes its row, red under the pointer, announced as a
+/// button named `label`. Caller adds `.on_click()` and a tooltip.
+pub fn remove_btn(
+    id: impl Into<ElementId>,
+    label: impl Into<SharedString>,
+    cx: &impl AppContext,
+) -> Stateful<Div> {
+    remove_btn_in(id, label, theme::current(cx).colors.text_muted, cx)
 }
 
 /// A `remove_btn` that is red at rest too, for lists whose X deletes a
 /// whole entry at once (mock routes).
-pub fn danger_remove_btn(id: impl Into<ElementId>, cx: &impl AppContext) -> Stateful<Div> {
-    remove_btn_in(id, theme::current(cx).colors.error, cx)
+pub fn danger_remove_btn(
+    id: impl Into<ElementId>,
+    label: impl Into<SharedString>,
+    cx: &impl AppContext,
+) -> Stateful<Div> {
+    remove_btn_in(id, label, theme::current(cx).colors.error, cx)
 }
 
-fn remove_btn_in(id: impl Into<ElementId>, rest: Hsla, cx: &impl AppContext) -> Stateful<Div> {
+fn remove_btn_in(
+    id: impl Into<ElementId>,
+    label: impl Into<SharedString>,
+    rest: Hsla,
+    cx: &impl AppContext,
+) -> Stateful<Div> {
     let c = theme::current(cx).colors;
     div()
         .id(id.into())
+        .role(Role::Button)
+        .aria_label(label)
         .group("remove-btn")
         .flex_none()
         .size(px(sizes::ICON_BUTTON))
@@ -96,15 +113,19 @@ fn remove_btn_in(id: impl Into<ElementId>, rest: Hsla, cx: &impl AppContext) -> 
         .child(icon(ICON_CLOSE, ICON_SM, rest).group_hover("remove-btn", |s| s.text_color(c.error)))
 }
 
-/// A 32px accent "+ label" row under a list ("Add variable", "Add Field").
+/// A 32px accent "+ label" row under a list ("Add variable", "Add Field"),
+/// announced as a button named `label`.
 pub fn add_row(
     id: impl Into<ElementId>,
     label: impl Into<SharedString>,
     cx: &impl AppContext,
 ) -> Stateful<Div> {
     let c = theme::current(cx).colors;
+    let label: SharedString = label.into();
     div()
         .id(id.into())
+        .role(Role::Button)
+        .aria_label(label.clone())
         .flex_none()
         .h(px(sizes::INPUT_MD))
         .px(px(12.0))
@@ -116,20 +137,26 @@ pub fn add_row(
         .cursor_pointer()
         .hover(|s| s.bg(c.hover))
         .child(icon(ICON_PLUS, ICON_SM, c.accent))
-        .child(label.into())
+        .child(label)
 }
 
 /// A 4px drag handle. `Axis::Horizontal` resizes widths (a column edge),
 /// `Axis::Vertical` resizes heights (an editor's bottom edge). Accent while
-/// `active` or hovered. Caller adds the drag handlers.
+/// `active` or hovered. Screen readers see a splitter named `label`. Caller
+/// adds the drag handlers.
 pub fn resize_handle(
     id: impl Into<ElementId>,
+    label: impl Into<SharedString>,
     axis: Axis,
     active: bool,
     cx: &impl AppContext,
 ) -> Stateful<Div> {
     let c = theme::current(cx).colors;
-    let handle = div().id(id.into()).flex_none();
+    let handle = div()
+        .id(id.into())
+        .role(Role::Splitter)
+        .aria_label(label)
+        .flex_none();
     let handle = match axis {
         Axis::Horizontal => handle
             .w(px(sizes::RESIZE_HANDLE))

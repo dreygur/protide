@@ -103,6 +103,7 @@ impl MainWindow {
                 vec![
                     self.split_handle(
                         "response-resize-handle",
+                        "Resize response",
                         Axis::Horizontal,
                         self.drag_response.is_some(),
                         move |this, event| {
@@ -222,6 +223,7 @@ impl Render for MainWindow {
                                 el.child(
                                     resize_handle(
                                         "codegen-resize-handle",
+                                        "Resize code panel",
                                         Axis::Horizontal,
                                         self.drag_codegen.is_some(),
                                         cx,

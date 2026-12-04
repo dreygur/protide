@@ -71,6 +71,7 @@ impl ResponsePanel {
         let active = self.resp_col_drag.is_some_and(|(id, _, _)| id == drag_id);
         resize_handle(
             ("col-drag-handle", drag_id as usize),
+            "Resize column",
             Axis::Horizontal,
             active,
             cx,

@@ -51,7 +51,7 @@ impl ExplorerPanel {
                     .child(column_label("VALUE", cx).flex_1())
                     .when_some(active_index.filter(|_| can_delete), |el, idx| {
                         el.child(
-                            icon_btn("delete-env-btn", ICON_TRASH, cx)
+                            icon_btn("delete-env-btn", "Delete environment", ICON_TRASH, cx)
                                 .size(px(DELETE_ENV_BUTTON))
                                 .tooltip(tooltip_text("Delete environment"))
                                 .on_click(cx.listener(move |this, _, _, cx| {
@@ -99,12 +99,16 @@ impl ExplorerPanel {
                         cx,
                     ))
                     .child(
-                        remove_btn(SharedString::from(format!("var-remove-{}", i)), cx)
-                            .size(px(sizes::INPUT_XS))
-                            .tooltip(tooltip_text("Remove variable"))
-                            .on_click(cx.listener(move |this, _, _, cx| {
-                                this.remove_variable(&key, cx);
-                            })),
+                        remove_btn(
+                            SharedString::from(format!("var-remove-{}", i)),
+                            "Remove variable",
+                            cx,
+                        )
+                        .size(px(sizes::INPUT_XS))
+                        .tooltip(tooltip_text("Remove variable"))
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            this.remove_variable(&key, cx);
+                        })),
                     )
             }))
             .when(has_vars, |el| {
@@ -122,13 +126,18 @@ impl ExplorerPanel {
                         .h_auto()
                         .px(px(16.0))
                         .child(
-                            button("add-first-var-btn", ButtonKind::Outline(Some(accent)), cx)
-                                .mt(px(6.0))
-                                .on_click(cx.listener(|this, _, _, cx| {
-                                    this.add_variable(cx);
-                                }))
-                                .child(icon(ICON_PLUS, ICON_SM, accent))
-                                .child("Add Variable"),
+                            button(
+                                "add-first-var-btn",
+                                "Add Variable",
+                                ButtonKind::Outline(Some(accent)),
+                                cx,
+                            )
+                            .mt(px(6.0))
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.add_variable(cx);
+                            }))
+                            .child(icon(ICON_PLUS, ICON_SM, accent))
+                            .child("Add Variable"),
                         ),
                 )
             })

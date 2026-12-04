@@ -32,7 +32,7 @@ impl RequestPanel {
                     .child(
                         dialog_header(
                             "Import Request",
-                            icon_btn("close-import-modal", ICON_CLOSE, cx)
+                            icon_btn("close-import-modal", "Close", ICON_CLOSE, cx)
                                 .tooltip(tooltip_text("Close"))
                                 .on_click(cx.listener(|this, _, _, cx| {
                                     this.close_import_modal(cx);
@@ -61,7 +61,7 @@ impl RequestPanel {
                                             .child("Paste cURL command or Postman collection:"),
                                     )
                                     .child(
-                                        button("browse-import", ButtonKind::Ghost, cx)
+                                        button("browse-import", "Browse", ButtonKind::Ghost, cx)
                                             .h(px(26.0))
                                             .px(px(10.0))
                                             .gap(px(5.0))
@@ -78,6 +78,8 @@ impl RequestPanel {
                             .child(
                                 div()
                                     .id("import-editor-wrap")
+                                    .role(gpui::Role::Group)
+                                    .aria_label("Import source")
                                     .w_full()
                                     .h(px(220.0))
                                     .overflow_hidden()
@@ -106,7 +108,7 @@ impl RequestPanel {
                             .px(px(16.0))
                             .py_0()
                             .child(
-                                button("clear-import", ButtonKind::Secondary, cx)
+                                button("clear-import", "Clear", ButtonKind::Secondary, cx)
                                     .h(px(sizes::INPUT_MD))
                                     .px(px(14.0))
                                     .bg(gpui::transparent_black())
@@ -116,7 +118,7 @@ impl RequestPanel {
                                     .child("Clear"),
                             )
                             .child(
-                                button("execute-import", ButtonKind::Primary, cx)
+                                button("execute-import", "Import", ButtonKind::Primary, cx)
                                     .h(px(sizes::INPUT_MD))
                                     .px(px(14.0))
                                     .on_click(cx.listener(|this, _, _, cx| {

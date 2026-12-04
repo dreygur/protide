@@ -65,7 +65,7 @@ impl RequestPanel {
             SendAction::Connecting => "Connecting...",
             SendAction::Disconnect => "Disconnect",
         };
-        button("send-button", kind, cx)
+        button("send-button", label, kind, cx)
             .debug_selector(|| "send-button".to_string())
             .h(px(sizes::INPUT_MD))
             .px(px(16.0))
@@ -108,7 +108,7 @@ impl RequestPanel {
         } else {
             None
         };
-        button("save-button", ButtonKind::Outline(tone), cx)
+        button("save-button", "Save", ButtonKind::Outline(tone), cx)
             .debug_selector(|| "save-button".to_string())
             .h(px(sizes::INPUT_MD))
             .w(px(SAVE_BTN_W))
@@ -135,7 +135,7 @@ impl RequestPanel {
             .relative()
             .flex_none()
             .child(
-                toolbar_btn("more-button", cx)
+                toolbar_btn("more-button", "More actions", cx)
                     .debug_selector(|| "more-button".to_string())
                     .group("more-button")
                     .w(px(sizes::INPUT_MD))

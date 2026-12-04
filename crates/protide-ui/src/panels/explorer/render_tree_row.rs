@@ -1,7 +1,8 @@
 use super::*;
 use crate::theme::{sizes, text};
 use gpui::{
-    Context, FontWeight, IntoElement, MouseDownEvent, ParentElement, SharedString, Styled, div, px,
+    Context, FontWeight, IntoElement, MouseDownEvent, ParentElement, Role, SharedString, Styled,
+    div, px,
 };
 
 /// Method label width: four mono characters at the label size.
@@ -58,10 +59,13 @@ impl ExplorerPanel {
         let mut row = ActionRow::new(
             SharedString::from(format!("collection-item-{}", idx)),
             SharedString::from(format!("coll-row-{}", idx)),
+            display_name.clone(),
+            Role::TreeItem,
             &theme,
         )
         .height(px(sizes::TREE_ROW))
         .selected(is_selected)
+        .when(is_expandable, |row| row.expanded(item.expanded))
         .on_click(cx.listener(move |this, _, _, cx| {
             if is_expandable {
                 this.selected_item = Some(path.clone());
@@ -181,6 +185,7 @@ impl ExplorerPanel {
             row = row.action(
                 icon_btn(
                     SharedString::from(format!("new-in-folder-{}", idx)),
+                    "New request in folder",
                     ICON_PLUS,
                     cx,
                 )

@@ -1,13 +1,15 @@
 //! The Socket.IO Emit area: namespace and event, the JSON payload, the
 //! ACK request and Emit.
 
-use gpui::{AnyElement, Context, IntoElement, ParentElement, Styled, div, prelude::*, px};
+use gpui::{
+    AnyElement, Context, IntoElement, ParentElement, Role, Styled, Toggled, div, prelude::*, px,
+};
 
 use super::super::request_types::EditTarget;
 use super::RequestPanel;
 use super::render_compose::{payload_box, send_button};
 use super::render_socketio_helpers::sio_section_label;
-use crate::components::ui_kit::checkbox;
+use crate::components::ui_kit::checkbox_box;
 use crate::theme::{self, space, text};
 
 /// The namespace field beside the event field.
@@ -47,6 +49,9 @@ impl RequestPanel {
             .child(
                 div()
                     .id("sio-ack-toggle")
+                    .role(Role::CheckBox)
+                    .aria_label("Request ACK")
+                    .aria_toggled(Toggled::from(want_ack))
                     .flex()
                     .items_center()
                     .gap(px(space::MD))
@@ -57,7 +62,7 @@ impl RequestPanel {
                         this.sio_want_ack = !this.sio_want_ack;
                         cx.notify();
                     }))
-                    .child(checkbox("sio-ack-check", want_ack, cx))
+                    .child(checkbox_box(want_ack, cx))
                     .child("Request ACK"),
             )
             .child(

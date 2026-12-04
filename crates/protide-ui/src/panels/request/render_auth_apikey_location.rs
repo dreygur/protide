@@ -1,6 +1,6 @@
 //! The API key's ADD TO segmented control: Header or Query Param.
 
-use gpui::{ParentElement, Styled, div, prelude::*, px};
+use gpui::{ParentElement, Role, Styled, Toggled, div, prelude::*, px};
 
 use super::super::request_types::ApiKeyLocation;
 use crate::theme::{self, MONO_FONT, sizes, text};
@@ -20,9 +20,12 @@ const LOCATIONS: [(ApiKeyLocation, &str, &str, &str); 2] = [
 pub(super) fn apikey_location_picker(
     location: ApiKeyLocation,
     cx: &mut gpui::Context<super::RequestPanel>,
-) -> gpui::Div {
+) -> gpui::Stateful<gpui::Div> {
     let c = theme::current(cx).colors;
     div()
+        .id("api-key-location")
+        .role(Role::RadioGroup)
+        .aria_label("API key location")
         .flex_none()
         .flex()
         .flex_col()
@@ -48,6 +51,9 @@ pub(super) fn apikey_location_picker(
                     let on = at == location;
                     div()
                         .id(id)
+                        .role(Role::RadioButton)
+                        .aria_label(label)
+                        .aria_toggled(Toggled::from(on))
                         .h_full()
                         .flex()
                         .items_center()

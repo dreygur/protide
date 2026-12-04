@@ -19,7 +19,7 @@ impl ResponsePanel {
                 .flex_1()
                 .w_full()
                 .overflow_hidden()
-                .child(read_only_code(&self.body_viewer))
+                .child(read_only_code(&self.body_viewer, "Response body"))
                 .into_any_element()
         };
         div()

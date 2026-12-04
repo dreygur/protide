@@ -36,14 +36,14 @@ impl ExplorerPanel {
                         cx,
                     ))
                     .child(
-                        button("create-env-btn", ButtonKind::Primary, cx)
+                        button("create-env-btn", "Create", ButtonKind::Primary, cx)
                             .on_click(cx.listener(|this, _, _, cx| {
                                 this.create_new_env(cx);
                             }))
                             .child("Create"),
                     )
                     .child(
-                        button("cancel-env-btn", ButtonKind::Secondary, cx)
+                        button("cancel-env-btn", "Cancel", ButtonKind::Secondary, cx)
                             .on_click(cx.listener(|this, _, _, cx| {
                                 this.cancel_new_env(cx);
                             }))

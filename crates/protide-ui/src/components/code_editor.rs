@@ -7,7 +7,9 @@
 
 use std::ops::Range;
 
-use gpui::{App, Div, Entity, KeyDownEvent, Window, div, prelude::*};
+use gpui::{
+    App, Div, ElementId, Entity, KeyDownEvent, SharedString, Stateful, Window, div, prelude::*,
+};
 use gpui_component::input::{
     Backspace, Cut, Delete, DeleteToBeginningOfLine, DeleteToEndOfLine, DeleteToNextWordEnd,
     DeleteToPreviousWordStart, Enter, Escape, Indent, IndentInline, InputState, Outdent,
@@ -17,7 +19,7 @@ use gpui_component::input::{
 use super::auto_pair::{self, Edit};
 use super::code_input;
 use super::edit_keys::typed_text;
-use super::ui_kit::with_copy_menu;
+use super::ui_kit::{input_group, with_copy_menu};
 
 gpui::actions!(code_editor, [FormatCode]);
 
@@ -89,9 +91,16 @@ fn pairing(state: &Entity<InputState>, child: impl IntoElement) -> Div {
         .child(child)
 }
 
-/// A code editor over `state` that fills `size_full` of its parent.
-pub fn code_editor(state: &Entity<InputState>) -> Div {
-    pairing(state, code_input(state).appearance(false).h_full())
+/// The `input_group` id for the editor over `state`, unique per editor.
+fn group_id(state: &Entity<InputState>) -> ElementId {
+    ElementId::View(state.entity_id())
+}
+
+/// A code editor over `state` that fills `size_full` of its parent, a group
+/// screen readers announce as `label`.
+pub fn code_editor(state: &Entity<InputState>, label: impl Into<SharedString>) -> Stateful<Div> {
+    let editor = pairing(state, code_input(state).appearance(false).h_full());
+    input_group(editor, group_id(state), label)
 }
 
 /// Swallows each listed action in the capture phase, before the input.
@@ -161,9 +170,14 @@ fn read_only(state: &Entity<InputState>, child: impl IntoElement) -> impl IntoEl
 
 /// `state` read only at full colour, keeping its highlighting, line
 /// numbers, Cmd+F and virtual scrolling. Build `state` with
-/// `.replaceable(false)` so its search offers no Replace.
-pub fn read_only_code(state: &Entity<InputState>) -> impl IntoElement {
-    read_only(state, code_input(state).appearance(false).h_full())
+/// `.replaceable(false)` so its search offers no Replace. Screen readers
+/// announce it as a group named `label`.
+pub fn read_only_code(
+    state: &Entity<InputState>,
+    label: impl Into<SharedString>,
+) -> impl IntoElement {
+    let viewer = read_only(state, code_input(state).appearance(false).h_full());
+    input_group(div().size_full().child(viewer), group_id(state), label)
 }
 
 #[cfg(test)]
@@ -364,6 +378,21 @@ mod tests {
         assert_eq!(copy_from_menu(cx, "Copy").as_deref(), Some("\"a\""));
         view.read_with(cx, |v, _| {
             assert_eq!((v.inner_right.get(), v.outer_right.get()), (0, 0));
+        });
+    }
+
+    #[gpui::test]
+    fn a_code_editor_is_a_group_named_for_screen_readers(cx: &mut TestAppContext) {
+        init_theme(cx);
+        cx.update(gpui_component::init);
+        let (_, cx) = cx.add_window_view(|_, _| gpui::Empty);
+        cx.update(|window, cx| {
+            let state = cx.new(|cx| InputState::new(window, cx).multi_line(true));
+            let editor = super::code_editor(&state, "Body");
+            let mut node = gpui::accesskit::Node::new(gpui::Role::Unknown);
+            gpui::Element::write_a11y_info(&editor, &mut node);
+            assert_eq!(gpui::Element::a11y_role(&editor), Some(gpui::Role::Group));
+            assert_eq!(node.label(), Some("Body"));
         });
     }
 }

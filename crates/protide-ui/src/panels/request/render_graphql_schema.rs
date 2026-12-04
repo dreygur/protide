@@ -28,20 +28,30 @@ impl RequestPanel {
             .px(px(12.0))
             .py(px(10.0))
             .child(
-                button("gql-schema-refresh", ButtonKind::Secondary, cx)
-                    .px(px(10.0))
-                    .text_color(c.accent)
-                    .border_color(c.accent.opacity(0.4))
-                    .on_click(cx.listener(|this, _, _, cx| this.fetch_graphql_schema(cx)))
-                    .child(icon(ICON_REFRESH, ICON_SM, c.accent))
-                    .child("Refresh Schema"),
+                button(
+                    "gql-schema-refresh",
+                    "Refresh Schema",
+                    ButtonKind::Secondary,
+                    cx,
+                )
+                .px(px(10.0))
+                .text_color(c.accent)
+                .border_color(c.accent.opacity(0.4))
+                .on_click(cx.listener(|this, _, _, cx| this.fetch_graphql_schema(cx)))
+                .child(icon(ICON_REFRESH, ICON_SM, c.accent))
+                .child("Refresh Schema"),
             )
             .child(
-                button("gql-schema-import", ButtonKind::Secondary, cx)
-                    .px(px(10.0))
-                    .on_click(cx.listener(|this, _, _, cx| this.import_graphql_schema_file(cx)))
-                    .child(icon(ICON_FILE, ICON_SM, c.text_primary))
-                    .child("Import File"),
+                button(
+                    "gql-schema-import",
+                    "Import File",
+                    ButtonKind::Secondary,
+                    cx,
+                )
+                .px(px(10.0))
+                .on_click(cx.listener(|this, _, _, cx| this.import_graphql_schema_file(cx)))
+                .child(icon(ICON_FILE, ICON_SM, c.text_primary))
+                .child("Import File"),
             );
 
         let centred = || {

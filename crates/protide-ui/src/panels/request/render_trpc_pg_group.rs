@@ -4,9 +4,10 @@ use super::render_trpc_pg_row::row_action;
 use super::select::PG_GROUP;
 use crate::components::icons::{ICON_CHECK, ICON_CHEVRON_DOWN, ICON_CLOSE, ICON_SM, icon};
 use crate::components::selection::plain_click;
+use crate::components::ui_kit::input_group;
 use crate::theme::{self, MONO_FONT, text};
 use gpui::{
-    ClickEvent, Context, FontWeight, IntoElement, ParentElement, Styled, div, prelude::*, px,
+    ClickEvent, Context, FontWeight, IntoElement, ParentElement, Role, Styled, div, prelude::*, px,
 };
 use gpui_component::{Sizable, input::Input};
 
@@ -30,60 +31,78 @@ impl RequestPanel {
                 .items_center()
                 .gap(px(4.0))
                 .child(
-                    div().flex_1().min_w_0().font_family(MONO_FONT).child(
-                        Input::new(&self.trpc_pg_group_edit_input)
-                            .with_size(gpui_component::Size::XSmall)
-                            // Inputs set their own 14px text; match the rows.
-                            .text_size(px(text::BODY)),
+                    input_group(div(), "trpc-pg-group-edit", "Rename group")
+                        .flex_1()
+                        .min_w_0()
+                        .font_family(MONO_FONT)
+                        .child(
+                            Input::new(&self.trpc_pg_group_edit_input)
+                                .with_size(gpui_component::Size::XSmall)
+                                // Inputs set their own 14px text; match the rows.
+                                .text_size(px(text::BODY)),
+                        ),
+                )
+                .child(
+                    row_action(
+                        format!("trpc-grp-ok-{router}"),
+                        "Confirm rename",
+                        ICON_CHECK,
+                        c.success,
+                        cx,
+                    )
+                    .on_mouse_down(
+                        gpui::MouseButton::Left,
+                        cx.listener(move |this, _, _, cx| {
+                            let nr = this
+                                .trpc_pg_group_edit_input
+                                .read(cx)
+                                .value()
+                                .trim()
+                                .to_string();
+                            let old = router_ok.clone();
+                            for proc in &mut this.trpc_pg_procedures {
+                                let or = proc.router().to_string();
+                                let lf = proc.leaf().to_string();
+                                let hit = if old == "(root)" {
+                                    or.is_empty()
+                                } else {
+                                    or == old
+                                };
+                                if hit {
+                                    proc.name = if nr.is_empty() {
+                                        lf
+                                    } else {
+                                        format!("{}.{}", nr, lf)
+                                    };
+                                }
+                            }
+                            this.trpc_pg_editing_group = None;
+                            cx.notify();
+                        }),
                     ),
                 )
                 .child(
-                    row_action(format!("trpc-grp-ok-{router}"), ICON_CHECK, c.success, cx)
-                        .on_mouse_down(
-                            gpui::MouseButton::Left,
-                            cx.listener(move |this, _, _, cx| {
-                                let nr = this
-                                    .trpc_pg_group_edit_input
-                                    .read(cx)
-                                    .value()
-                                    .trim()
-                                    .to_string();
-                                let old = router_ok.clone();
-                                for proc in &mut this.trpc_pg_procedures {
-                                    let or = proc.router().to_string();
-                                    let lf = proc.leaf().to_string();
-                                    let hit = if old == "(root)" {
-                                        or.is_empty()
-                                    } else {
-                                        or == old
-                                    };
-                                    if hit {
-                                        proc.name = if nr.is_empty() {
-                                            lf
-                                        } else {
-                                            format!("{}.{}", nr, lf)
-                                        };
-                                    }
-                                }
-                                this.trpc_pg_editing_group = None;
-                                cx.notify();
-                            }),
-                        ),
-                )
-                .child(
-                    row_action(format!("trpc-grp-x-{router}"), ICON_CLOSE, c.error, cx)
-                        .on_mouse_down(
-                            gpui::MouseButton::Left,
-                            cx.listener(|this, _, _, cx| {
-                                this.trpc_pg_editing_group = None;
-                                cx.notify();
-                            }),
-                        ),
+                    row_action(
+                        format!("trpc-grp-x-{router}"),
+                        "Cancel rename",
+                        ICON_CLOSE,
+                        c.error,
+                        cx,
+                    )
+                    .on_mouse_down(
+                        gpui::MouseButton::Left,
+                        cx.listener(|this, _, _, cx| {
+                            this.trpc_pg_editing_group = None;
+                            cx.notify();
+                        }),
+                    ),
                 )
                 .into_any_element()
         } else {
             div()
                 .id(format!("trpc-grp-hdr-{}", router))
+                .role(Role::Button)
+                .aria_label(format!("Rename group {router}"))
                 .h(px(22.0))
                 .pl(px(8.0))
                 .flex()

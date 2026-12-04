@@ -5,8 +5,8 @@
 use std::ops::Range;
 
 use gpui::{
-    Context, MouseDownEvent, MouseMoveEvent, MouseUpEvent, ParentElement, Pixels, SharedString,
-    Stateful, Styled, canvas, div, prelude::*, px,
+    Context, Div, MouseDownEvent, MouseMoveEvent, MouseUpEvent, ParentElement, Pixels, Role,
+    SharedString, Stateful, Styled, canvas, div, prelude::*, px,
 };
 
 use super::super::request_types::EditTarget;
@@ -37,6 +37,47 @@ pub(super) const AUTH_FRAME: BoxFrame = BoxFrame {
     pad: 12.0,
 };
 
+/// Marks a hand drawn text box as a text input named `label` holding `value`.
+pub(super) fn text_input_a11y(
+    el: Stateful<Div>,
+    label: impl Into<SharedString>,
+    value: impl Into<SharedString>,
+) -> Stateful<Div> {
+    el.role(Role::TextInput).aria_label(label).aria_value(value)
+}
+
+/// What a screen reader calls the box editing `target`; table rows count from 1.
+fn edit_label(target: EditTarget) -> SharedString {
+    use EditTarget::*;
+    let row = |what: &str, i: usize, part: &str| format!("{what} {} {part}", i + 1).into();
+    match target {
+        ParamKey(i) => row("Param", i, "key"),
+        ParamValue(i) => row("Param", i, "value"),
+        HeaderKey(i) => row("Header", i, "name"),
+        HeaderValue(i) => row("Header", i, "value"),
+        FormKey(i) => row("Form field", i, "key"),
+        FormValue(i) => row("Form field", i, "value"),
+        GrpcMetaKey(i) => row("Metadata", i, "key"),
+        GrpcMetaValue(i) => row("Metadata", i, "value"),
+        BearerToken => "Token".into(),
+        BasicUsername => "Username".into(),
+        BasicPassword => "Password".into(),
+        ApiKeyName => "Key name".into(),
+        ApiKeyValue => "API key".into(),
+        SioNamespace => "Namespace".into(),
+        SioEventName => "Event".into(),
+        SioRoomName => "Room".into(),
+        SioAuth => "Auth (JSON object)".into(),
+        SioJoinEvent => "Join event".into(),
+        SioLeaveEvent => "Leave event".into(),
+        SioNamespaceInput => "Add namespace".into(),
+        SioFilter => "Filter events".into(),
+        WsFilter => "Filter messages".into(),
+        GqlOperation => "Operation name".into(),
+        GqlSchemaSearch => "Filter types".into(),
+    }
+}
+
 impl RequestPanel {
     /// An edit box bound to `target`, showing `shown` (the text, or its mask).
     /// Caller sets the width. `max_chars` cuts the idle text to fit.
@@ -55,8 +96,8 @@ impl RequestPanel {
     ) -> Stateful<gpui::Div> {
         let c = theme::current(cx).colors;
         let BoxFrame { height, pad } = frame;
-        div()
-            .id(SharedString::from(id.clone()))
+        let el = div().id(SharedString::from(id.clone()));
+        text_input_a11y(el, edit_label(target), shown.to_string())
             .debug_selector(move || id)
             .min_w(px(0.0))
             .px(px(pad))
@@ -178,5 +219,36 @@ impl RequestPanel {
             cx,
         )
         .flex_1()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use gpui::Element;
+    use gpui::accesskit::Node;
+
+    /// The role, label and value a text box built by `text_input_a11y` reports.
+    fn announced(label: SharedString, value: &str) -> (Option<Role>, Node) {
+        let el = text_input_a11y(div().id("t"), label, value.to_string());
+        let mut node = Node::new(Role::Unknown);
+        el.write_a11y_info(&mut node);
+        (el.a11y_role(), node)
+    }
+
+    #[test]
+    fn a_text_box_is_a_named_text_input_holding_its_text() {
+        let (role, node) = announced("Request URL".into(), "https://x.dev");
+        assert_eq!(role, Some(Role::TextInput));
+        assert_eq!(node.label(), Some("Request URL"));
+        assert_eq!(node.value(), Some("https://x.dev"));
+    }
+
+    #[test]
+    fn an_edit_box_is_named_after_its_target_and_row() {
+        let (_, node) = announced(edit_label(EditTarget::HeaderValue(1)), "json");
+        assert_eq!(node.label(), Some("Header 2 value"));
+        assert_eq!(&*edit_label(EditTarget::ParamKey(0)), "Param 1 key");
+        assert_eq!(&*edit_label(EditTarget::BasicPassword), "Password");
     }
 }

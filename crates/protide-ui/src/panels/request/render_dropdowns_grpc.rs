@@ -2,8 +2,8 @@
 //! anchored under it.
 
 use gpui::{
-    AnyElement, Context, FontWeight, IntoElement, ParentElement, SharedString, Styled, Window, div,
-    prelude::*, px,
+    AnyElement, Context, FontWeight, IntoElement, ParentElement, Role, SharedString, Styled,
+    Window, div, prelude::*, px,
 };
 
 use super::super::request_types::GrpcStreamingType;
@@ -74,6 +74,7 @@ impl RequestPanel {
 
         let trigger = select_trigger(
             id,
+            label,
             div()
                 .flex_1()
                 .min_w_0()
@@ -131,13 +132,19 @@ impl RequestPanel {
                     let selected = self.grpc_service.as_ref() == Some(svc);
                     let name = svc.clone();
                     let selector = format!("grpc-service-{svc}");
-                    listbox_option(SharedString::from(selector.clone()), selected, c.accent, cx)
-                        .debug_selector(move || selector)
-                        .child(svc.clone())
-                        .on_click(cx.listener(move |this, _, _, cx| {
-                            this.select_grpc_service(name.clone(), cx);
-                        }))
-                        .into_any_element()
+                    listbox_option(
+                        SharedString::from(selector.clone()),
+                        svc.clone(),
+                        selected,
+                        c.accent,
+                        cx,
+                    )
+                    .debug_selector(move || selector)
+                    .child(svc.clone())
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.select_grpc_service(name.clone(), cx);
+                    }))
+                    .into_any_element()
                 })
                 .collect(),
             GrpcPicker::Method => {
@@ -157,25 +164,31 @@ impl RequestPanel {
                         let short = m.full_name.rsplit('/').next().unwrap_or(&m.full_name);
                         let selector = format!("grpc-method-{}", m.full_name);
                         let pick = m.clone();
-                        listbox_option(SharedString::from(selector.clone()), selected, c.accent, cx)
-                            .debug_selector(move || selector)
-                            .child(short.to_string())
-                            .when(m.streaming_type != GrpcStreamingType::Unary, |el| {
-                                el.child(streaming_badge(m.streaming_type, cx).ml_auto())
-                            })
-                            .on_click(cx.listener(move |this, _, _, cx| {
-                                this.select_grpc_method(pick.clone(), cx);
-                            }))
-                            .into_any_element()
+                        listbox_option(
+                            SharedString::from(selector.clone()),
+                            short.to_string(),
+                            selected,
+                            c.accent,
+                            cx,
+                        )
+                        .debug_selector(move || selector)
+                        .child(short.to_string())
+                        .when(m.streaming_type != GrpcStreamingType::Unary, |el| {
+                            el.child(streaming_badge(m.streaming_type, cx).ml_auto())
+                        })
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            this.select_grpc_method(pick.clone(), cx);
+                        }))
+                        .into_any_element()
                     })
                     .collect()
             }
         };
-        menu_surface(cx)
-            .id(match picker {
-                GrpcPicker::Service => "grpc-service-listbox",
-                GrpcPicker::Method => "grpc-method-listbox",
-            })
+        let id = match picker {
+            GrpcPicker::Service => "grpc-service-listbox",
+            GrpcPicker::Method => "grpc-method-listbox",
+        };
+        menu_surface(id, Role::ListBox, cx)
             .absolute()
             .top(px(sizes::INPUT_SM + 4.0))
             .left_0()

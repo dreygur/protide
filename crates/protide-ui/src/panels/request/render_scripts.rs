@@ -3,7 +3,7 @@
 use crate::components::code_editor;
 use gpui::{
     App, Axis, Context, Div, Entity, FontWeight, Hsla, IntoElement, MouseDownEvent, MouseMoveEvent,
-    ParentElement, Stateful, Styled, div, prelude::*, px,
+    ParentElement, Role, Stateful, Styled, div, prelude::*, px,
 };
 use gpui_component::input::InputState;
 
@@ -29,6 +29,9 @@ fn script_header(
     let c = theme::current(cx).colors;
     div()
         .id(id)
+        .role(Role::Button)
+        .aria_label(title)
+        .aria_expanded(open)
         .h(px(36.0))
         .flex_shrink_0()
         .w_full()
@@ -75,7 +78,7 @@ fn script_header(
 }
 
 /// An editor that fills the free space (`height` None) or keeps `height`.
-fn script_editor(state: &Entity<InputState>, height: Option<f32>) -> Div {
+fn script_editor(state: &Entity<InputState>, label: &'static str, height: Option<f32>) -> Div {
     div()
         .w_full()
         .overflow_hidden()
@@ -83,7 +86,7 @@ fn script_editor(state: &Entity<InputState>, height: Option<f32>) -> Div {
             Some(h) => el.h(px(h)).flex_shrink_0(),
             None => el.flex_1().min_h(px(SCRIPT_MIN_H)),
         })
-        .child(code_editor(state))
+        .child(code_editor(state, label))
 }
 
 /// The two script sections whose height a drag can change.
@@ -157,6 +160,7 @@ impl RequestPanel {
             .when(self.script_pre_open, |el| {
                 el.child(script_editor(
                     &self.pre_script_editor,
+                    "Pre Script",
                     height(self.script_pre_h),
                 ))
                 .when(!single_open, |el| {
@@ -180,6 +184,7 @@ impl RequestPanel {
             .when(self.script_post_open, |el| {
                 el.child(script_editor(
                     &self.post_script_editor,
+                    "Post Script",
                     height(self.script_post_h),
                 ))
                 .when(!single_open, |el| {
@@ -201,7 +206,7 @@ impl RequestPanel {
                 })),
             )
             .when(self.script_tests_open, |el| {
-                el.child(script_editor(&self.tests_editor, None))
+                el.child(script_editor(&self.tests_editor, "Tests", None))
             })
             .when(self.drag_script_pre.is_some(), |el| {
                 el.child(Self::script_drag_overlay(Resizable::Pre, cx))
@@ -216,7 +221,7 @@ impl RequestPanel {
     fn script_resize_handle(&mut self, pane: Resizable, cx: &mut Context<Self>) -> Stateful<Div> {
         let c = theme::current(cx).colors;
         let active = pane.state(self).0.is_some();
-        resize_handle(pane.id(), Axis::Vertical, active, cx)
+        resize_handle(pane.id(), "Resize script", Axis::Vertical, active, cx)
             .when(!active, |el| el.bg(c.bg_tertiary))
             .tooltip(tooltip_text("Drag to resize"))
             .on_mouse_down(
@@ -256,5 +261,27 @@ impl RequestPanel {
                 ),
         )
         .with_priority(2)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::a11y_tests::named;
+    use super::script_header;
+    use gpui::{Role, TestAppContext, hsla};
+
+    #[gpui::test]
+    fn a_script_header_reports_whether_it_is_open(cx: &mut TestAppContext) {
+        crate::test_support::init_theme(cx);
+        cx.update(|cx| {
+            let badge = ("", hsla(0.0, 0.0, 0.0, 1.0));
+            for open in [true, false] {
+                let header = script_header("h", open, badge, "Tests", "", cx);
+                assert_eq!(
+                    named(&header, Role::Button, "Tests").is_expanded(),
+                    Some(open)
+                );
+            }
+        });
     }
 }

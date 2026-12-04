@@ -6,13 +6,14 @@ use crate::components::icons::{ICON_COPY, ICON_ELLIPSIS, ICON_MD, icon};
 use crate::components::ui_kit::{menu_item, menu_popup, menu_separator, menu_surface};
 use crate::theme::{self, text};
 
-/// A menu row that copies `text` and closes the menu.
+/// A menu row named `label` that copies `text` and closes the menu.
 fn copy_item(
     id: &'static str,
+    label: &'static str,
     text: String,
     cx: &mut gpui::Context<ConsolePanel>,
 ) -> Stateful<gpui::Div> {
-    menu_item(id, cx)
+    menu_item(id, label, cx)
         .debug_selector(move || id.to_string())
         .on_click(cx.listener(move |this, _, _, cx| {
             cx.write_to_clipboard(ClipboardItem::new_string(text.clone()));
@@ -30,7 +31,7 @@ fn labelled_item(
     cx: &mut gpui::Context<ConsolePanel>,
 ) -> Stateful<gpui::Div> {
     let muted = theme::current(cx).colors.text_secondary;
-    copy_item(id, text, cx)
+    copy_item(id, label, text, cx)
         .child(icon(icon_name, ICON_MD, muted))
         .child(label)
 }
@@ -50,7 +51,7 @@ pub(super) fn render_context_menu(
     let error_detail = entry.error.is_some().then(|| entry.error_details());
 
     let menu = gpui::anchored().position(pos).child(
-        menu_surface(cx)
+        menu_surface("console-ctx-menu", gpui::Role::Menu, cx)
             .w(px(210.0))
             .when_some(selected, |el, text| {
                 el.child(labelled_item(
@@ -93,7 +94,7 @@ pub(super) fn render_context_menu(
             })
             .when_some(hint, |el, hint| {
                 el.child(menu_separator(cx)).child(
-                    copy_item("console-ctx-troubleshoot", hint, cx)
+                    copy_item("console-ctx-troubleshoot", "Troubleshoot", hint, cx)
                         .h_auto()
                         .py(px(6.0))
                         .flex_col()

@@ -46,7 +46,7 @@ impl MainWindow {
                 cx.notify();
             }),
         );
-        let close_btn = icon_btn_sized(id, ICON_CLOSE, ICON_SM, cx)
+        let close_btn = icon_btn_sized(id, "Close", ICON_CLOSE, ICON_SM, cx)
             .tooltip(tooltip_text("Close"))
             .on_click(cx.listener(move |this, _, _, cx| {
                 close(this);
@@ -193,7 +193,7 @@ impl MainWindow {
                 )
                 .child(
                     dialog_footer(cx).child(
-                        button("about-ok", ButtonKind::Primary, cx)
+                        button("about-ok", "Close", ButtonKind::Primary, cx)
                             .h(px(sizes::DIALOG_BUTTON))
                             .px(px(28.0))
                             .on_click(cx.listener(|this, _, _, cx| {

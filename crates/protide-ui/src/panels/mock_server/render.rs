@@ -55,13 +55,13 @@ impl MockServerPanel {
                         .child("Port:"),
                 )
                 .child(
-                    input_field(&self.port_input)
+                    input_field(&self.port_input, "Port")
                         .w(px(70.0))
                         .font_family(MONO_FONT),
                 )
             })
             .child(
-                button("toggle-server", ButtonKind::Outline(Some(tone)), cx)
+                button("toggle-server", label, ButtonKind::Outline(Some(tone)), cx)
                     .h(px(24.0))
                     .child(label)
                     .on_click(cx.listener(|this, _, _, cx| this.toggle_server(cx))),
@@ -135,7 +135,7 @@ impl MockServerPanel {
                     .text_color(c.bg_primary),
             )
             .child(
-                danger_remove_btn(("delete", i), cx)
+                danger_remove_btn(("delete", i), "Remove route", cx)
                     .size(px(22.0))
                     .tooltip(tooltip_text("Remove route"))
                     .on_click(cx.listener(move |this, _, _, cx| this.remove_route(i, cx))),

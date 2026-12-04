@@ -70,7 +70,7 @@ pub(super) fn payload_box(editor: &Entity<InputState>, cx: &impl gpui::AppContex
         .border_1()
         .border_color(c.border_control)
         .overflow_hidden()
-        .child(code_editor(editor))
+        .child(code_editor(editor, "Payload"))
 }
 
 /// A secondary button ("Add", "Join"), disabled while `enabled` is false.
@@ -86,7 +86,7 @@ pub(super) fn action_button(
     } else {
         ButtonKind::Disabled
     };
-    button(id, kind, cx).child(label)
+    button(id, label, kind, cx).child(label)
 }
 
 /// The primary send button with its keys; disabled, and borderless, while
@@ -102,7 +102,7 @@ pub(super) fn send_button(
     } else {
         (ButtonKind::Disabled, KbdStyle::Normal)
     };
-    button(id, kind, cx)
+    button(id, label, kind, cx)
         .pl(px(space::XL))
         .pr(px(space::SM))
         .gap(px(10.0))
@@ -210,6 +210,7 @@ impl RequestPanel {
             .child(
                 resize_handle(
                     SharedString::from(format!("{id}-divider")),
+                    "Resize composer",
                     Axis::Vertical,
                     self.compose_drag.is_some(),
                     cx,

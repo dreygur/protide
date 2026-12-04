@@ -11,6 +11,7 @@ impl ExplorerPanel {
         let start_w = self.env_col_key_w;
         resize_handle(
             "env-col-drag-handle",
+            "Resize key column",
             Axis::Horizontal,
             self.env_col_drag.is_some(),
             cx,

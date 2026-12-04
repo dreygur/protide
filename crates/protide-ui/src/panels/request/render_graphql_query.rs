@@ -40,13 +40,16 @@ pub(super) fn field_frame(focused: bool, cx: &impl AppContext) -> Div {
 }
 
 /// A code editor filling the rest of a tab, flush to its edges.
-fn editor_pane(editor: &gpui::Entity<gpui_component::input::InputState>) -> Div {
+fn editor_pane(
+    editor: &gpui::Entity<gpui_component::input::InputState>,
+    label: &'static str,
+) -> Div {
     div()
         .flex_1()
         .min_h(px(150.0))
         .w_full()
         .overflow_hidden()
-        .child(code_editor(editor))
+        .child(code_editor(editor, label))
 }
 
 impl RequestPanel {
@@ -91,7 +94,7 @@ impl RequestPanel {
                             ))
                     }),
             )
-            .child(editor_pane(&self.graphql_query_editor))
+            .child(editor_pane(&self.graphql_query_editor, "Query"))
             .into_any_element()
     }
 
@@ -109,7 +112,7 @@ impl RequestPanel {
                 "JSON object with query variables",
                 cx,
             ))
-            .child(editor_pane(&self.graphql_variables_editor))
+            .child(editor_pane(&self.graphql_variables_editor, "Variables"))
             .into_any_element()
     }
 }

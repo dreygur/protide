@@ -58,7 +58,7 @@ impl RequestPanel {
                     .items_center()
                     .gap(px(8.0))
                     .child(
-                        button("data-csv-btn", ButtonKind::Secondary, cx)
+                        button("data-csv-btn", "Browse CSV", ButtonKind::Secondary, cx)
                             .h(px(26.0))
                             .px(px(10.0))
                             .bg(c.bg_chip)
@@ -82,7 +82,7 @@ impl RequestPanel {
                     ),
             )
             .child(
-                button("data-run-btn", run_kind, cx)
+                button("data-run-btn", "Run with CSV", run_kind, cx)
                     .debug_selector(|| "data-run-btn".to_string())
                     .w_full()
                     .on_mouse_down(

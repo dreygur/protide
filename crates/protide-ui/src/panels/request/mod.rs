@@ -77,6 +77,8 @@ mod url_metrics;
 mod url_sync;
 
 #[cfg(test)]
+mod a11y_tests;
+#[cfg(test)]
 mod tests;
 #[cfg(test)]
 mod tests_gpui;

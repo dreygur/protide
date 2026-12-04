@@ -4,7 +4,8 @@ use crate::components::ui_kit::{count_chip, status_dot, tooltip_keys};
 use crate::panels::format_size;
 use crate::theme::{MONO_FONT, sizes, text};
 use gpui::{
-    Context, FontWeight, IntoElement, ParentElement, SharedString, Styled, div, prelude::*, px,
+    Context, FontWeight, IntoElement, ParentElement, Role, SharedString, Styled, Toggled, div,
+    prelude::*, px,
 };
 
 impl MainWindow {
@@ -73,6 +74,9 @@ impl MainWindow {
             .child(
                 div()
                     .id("toggle-console-btn")
+                    .role(Role::Switch)
+                    .aria_label("Console")
+                    .aria_toggled(Toggled::from(console_on))
                     .debug_selector(|| "toggle-console-btn".to_string())
                     .h(px(22.0))
                     .px(px(8.0))

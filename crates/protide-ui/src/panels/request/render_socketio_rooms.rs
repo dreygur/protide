@@ -1,7 +1,7 @@
 //! Socket.IO rooms section: room name, the join and leave event names, Join,
 //! and the chips of joined rooms.
 
-use gpui::{Context, IntoElement, ParentElement, SharedString, Styled, div, prelude::*, px};
+use gpui::{Context, IntoElement, ParentElement, Role, SharedString, Styled, div, prelude::*, px};
 
 use super::super::request_types::EditTarget;
 use super::RequestPanel;
@@ -47,19 +47,27 @@ impl RequestPanel {
                 )),
             ))
             .when(!active_rooms.is_empty(), |el| {
-                el.child(div().flex().flex_wrap().gap(px(space::SM)).children(
-                    active_rooms.into_iter().map(|room| {
-                        let remove_id = SharedString::from(format!("leave-room-{room}"));
-                        let chip_id = SharedString::from(format!("sio-room-{room}"));
-                        sio_chip(&theme, chip_id, &room, false).child(
-                            sio_chip_remove(&theme, remove_id).on_click(cx.listener(
-                                move |this, _, _, cx| {
-                                    this.leave_socketio_room(room.clone(), cx);
-                                },
-                            )),
-                        )
-                    }),
-                ))
+                el.child(
+                    div()
+                        .id("sio-rooms")
+                        .role(Role::List)
+                        .aria_label("Joined rooms")
+                        .flex()
+                        .flex_wrap()
+                        .gap(px(space::SM))
+                        .children(active_rooms.into_iter().map(|room| {
+                            let remove_id = SharedString::from(format!("leave-room-{room}"));
+                            let chip_id = SharedString::from(format!("sio-room-{room}"));
+                            let label = format!("Leave room {room}");
+                            sio_chip(&theme, chip_id, &room, None).child(
+                                sio_chip_remove(&theme, remove_id, label).on_click(cx.listener(
+                                    move |this, _, _, cx| {
+                                        this.leave_socketio_room(room.clone(), cx);
+                                    },
+                                )),
+                            )
+                        })),
+                )
             })
     }
 }

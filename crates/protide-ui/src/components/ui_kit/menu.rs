@@ -5,7 +5,7 @@ use crate::theme::{self, sizes, text};
 use gpui::prelude::*;
 use gpui::{
     AnyElement, App, AppContext, Div, ElementId, FontWeight, Hsla, MouseButton, MouseDownEvent,
-    PlatformInput, Stateful, Window, anchored, deferred, div, point, px,
+    PlatformInput, Role, SharedString, Stateful, Window, anchored, deferred, div, point, px,
 };
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
@@ -55,10 +55,13 @@ pub fn close_popups_on_escape(cx: &mut App) {
 
 /// The floating surface of a menu or listbox. Caller positions it (anchored
 /// to its button), sets `.w()` and adds rows. It occludes the mouse so a
-/// click inside never reaches what lies under it.
-pub fn menu_surface(cx: &impl AppContext) -> Div {
+/// click inside never reaches what lies under it. `role` is `Role::Menu`
+/// around `menu_item`s and `Role::ListBox` around `listbox_option`s.
+pub fn menu_surface(id: impl Into<ElementId>, role: Role, cx: &impl AppContext) -> Stateful<Div> {
     let c = theme::current(cx).colors;
     div()
+        .id(id.into())
+        .role(role)
         .occlude()
         .py(px(4.0))
         .flex()
@@ -69,13 +72,20 @@ pub fn menu_surface(cx: &impl AppContext) -> Div {
         .shadow(popover_shadow(&theme::current(cx)))
 }
 
-/// A 28px menu item. Caller adds an optional 14px icon, the label, an
-/// optional `kbd(...).ml_auto()` and `.on_click()`. For a destructive item
-/// set `.text_color(colors.error)` and draw its icon in the same colour.
-pub fn menu_item(id: impl Into<ElementId>, cx: &impl AppContext) -> Stateful<Div> {
+/// A 28px menu item, announced as a menu item named `label`. Caller adds an
+/// optional 14px icon, the visible label, an optional `kbd(...).ml_auto()`
+/// and `.on_click()`. For a destructive item set `.text_color(colors.error)`
+/// and draw its icon in the same colour.
+pub fn menu_item(
+    id: impl Into<ElementId>,
+    label: impl Into<SharedString>,
+    cx: &impl AppContext,
+) -> Stateful<Div> {
     let c = theme::current(cx).colors;
     div()
         .id(id.into())
+        .role(Role::MenuItem)
+        .aria_label(label)
         .h(px(sizes::MENU_ROW))
         .px(px(12.0))
         .flex()
@@ -100,10 +110,12 @@ pub fn menu_separator(cx: &impl AppContext) -> Div {
 
 /// A 32px listbox option. When `selected` a 6px square dot in `color` leads
 /// it over a `color` tint; otherwise the dot's space stays empty so labels
-/// line up. Caller adds the label (in `color` for method lists) and
-/// `.on_click()`.
+/// line up. Screen readers hear an option named `label`, selected as
+/// `selected`. Caller adds the visible label (in `color` for method lists)
+/// and `.on_click()`.
 pub fn listbox_option(
     id: impl Into<ElementId>,
+    label: impl Into<SharedString>,
     selected: bool,
     color: Hsla,
     cx: &impl AppContext,
@@ -111,6 +123,9 @@ pub fn listbox_option(
     let c = theme::current(cx).colors;
     div()
         .id(id.into())
+        .role(Role::ListBoxOption)
+        .aria_label(label)
+        .aria_selected(selected)
         .h(px(sizes::INPUT_MD))
         .mx(px(4.0))
         .px(px(12.0))
@@ -213,13 +228,17 @@ mod tests {
                         .on_action(cx.listener(|t, _: &InputEscape, _, _| t.input_escapes += 1)),
                 )
                 .when(self.open, |el| {
-                    el.children(menu_popup(window, menu_surface(cx), move |_, cx| {
-                        this.update(cx, |t, cx| {
-                            t.open = false;
-                            cx.notify();
-                        })
-                        .ok();
-                    }))
+                    el.children(menu_popup(
+                        window,
+                        menu_surface("menu", Role::Menu, cx),
+                        move |_, cx| {
+                            this.update(cx, |t, cx| {
+                                t.open = false;
+                                cx.notify();
+                            })
+                            .ok();
+                        },
+                    ))
                 })
         }
     }

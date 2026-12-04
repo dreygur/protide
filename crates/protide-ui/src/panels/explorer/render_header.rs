@@ -2,7 +2,7 @@ use super::render::aside_header;
 use super::*;
 use crate::components::ui_kit::{menu_item, menu_popup, menu_separator, menu_surface};
 use crate::theme::sizes;
-use gpui::{Context, Hsla, IntoElement, ParentElement, Styled, Window, div, px};
+use gpui::{Context, Hsla, IntoElement, ParentElement, Role, Styled, Window, div, px};
 
 /// Width of the Collections "..." menu.
 const MENU_W: f32 = 180.0;
@@ -30,7 +30,7 @@ impl ExplorerPanel {
             .pr(px(6.0))
             .child(div().flex_1().min_w(px(0.0)).truncate().child(name))
             .child(
-                icon_btn("new-request-btn", ICON_PLUS, cx)
+                icon_btn("new-request-btn", "New request", ICON_PLUS, cx)
                     .tooltip(tooltip_text("New request"))
                     .on_click(cx.listener(|this, _, _, cx| {
                         this.create_new_request(cx);
@@ -40,7 +40,7 @@ impl ExplorerPanel {
                 div()
                     .relative()
                     .child(
-                        icon_btn("collections-menu-btn", ICON_ELLIPSIS, cx)
+                        icon_btn("collections-menu-btn", "More actions", ICON_ELLIPSIS, cx)
                             .debug_selector(|| "collections-menu-btn".into())
                             .when(open, |el| el.bg(theme.colors.bg_chip))
                             .when(!open, |el| el.tooltip(tooltip_text("More actions")))
@@ -76,7 +76,7 @@ impl ExplorerPanel {
                     label: &'static str,
                     tone: Hsla,
                     action: fn(&mut Self, &mut Context<Self>)| {
-            menu_item(id, cx)
+            menu_item(id, label, cx)
                 .debug_selector(move || id.to_string())
                 .text_color(if tone == c.error {
                     tone
@@ -92,7 +92,7 @@ impl ExplorerPanel {
                 }))
         };
 
-        menu_surface(cx)
+        menu_surface("collections-menu", Role::Menu, cx)
             .absolute()
             .top(px(sizes::ICON_BUTTON + MENU_GAP))
             .right_0()

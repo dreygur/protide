@@ -11,10 +11,12 @@ const MIN_SPLIT_SIDE: f32 = 280.0;
 impl MainWindow {
     /// A 1px divider that drags: `Axis::Horizontal` between columns,
     /// `Axis::Vertical` between rows. Its 4px grab area straddles the line
-    /// and lies over both neighbours; `on_down` starts the drag.
+    /// and lies over both neighbours; `on_down` starts the drag. Screen
+    /// readers see a splitter named `label`.
     pub(super) fn split_handle(
         &self,
         id: impl Into<ElementId>,
+        label: &'static str,
         axis: Axis,
         active: bool,
         on_down: impl Fn(&mut Self, &MouseDownEvent) + 'static,
@@ -24,7 +26,7 @@ impl MainWindow {
             .relative()
             .flex_none()
             .bg(theme::current(cx).colors.border);
-        let grab = resize_handle(id, axis, active, cx)
+        let grab = resize_handle(id, label, axis, active, cx)
             .absolute()
             .on_mouse_down(
                 MouseButton::Left,

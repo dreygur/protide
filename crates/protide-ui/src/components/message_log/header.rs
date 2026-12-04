@@ -2,7 +2,7 @@
 //! folded, a preview of the body, all one selectable line.
 
 use gpui::{
-    ClickEvent, Context, Div, Hsla, IntoElement, MouseButton, ParentElement, SharedString,
+    ClickEvent, Context, Div, Hsla, IntoElement, MouseButton, ParentElement, Role, SharedString,
     Stateful, Styled, div, prelude::*, px,
 };
 
@@ -163,7 +163,7 @@ impl<T: LogEntry> MessageLog<T> {
         let prefix = self.prefix;
         let head = surface(seq, Part::Head);
         let items = entry.header();
-        let (_, starts) = self.head_text(seq, entry, &items);
+        let (line, starts) = self.head_text(seq, entry, &items);
         let preview_at = starts.get(items.len()).copied();
         let paint = self.selection.paint(head, 0, &theme.colors);
         let colors = &theme.colors;
@@ -173,6 +173,9 @@ impl<T: LogEntry> MessageLog<T> {
             .track(div())
             .id(SharedString::from(format!("{prefix}-msg-head-{seq}")))
             .debug_selector(move || format!("{prefix}-msg-head-{seq}"))
+            .role(Role::Button)
+            .aria_label(line)
+            .aria_expanded(!folded)
             .h(px(HEAD_H))
             .flex()
             .items_center()

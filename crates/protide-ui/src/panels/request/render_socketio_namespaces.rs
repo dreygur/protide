@@ -1,7 +1,7 @@
 //! Socket.IO namespaces section: a field to connect another namespace, then
 //! chips of the connected ones; the selected one is where Emit sends.
 
-use gpui::{Context, IntoElement, ParentElement, SharedString, Styled, div, prelude::*, px};
+use gpui::{Context, IntoElement, ParentElement, Role, SharedString, Styled, div, prelude::*, px};
 
 use super::super::request_types::EditTarget;
 use super::RequestPanel;
@@ -38,28 +38,37 @@ impl RequestPanel {
                     ),
             )
             .when(!namespaces.is_empty(), |el| {
-                el.child(div().flex().flex_wrap().gap(px(space::SM)).children(
-                    namespaces.into_iter().enumerate().map(|(i, ns)| {
-                        let chip_id = SharedString::from(format!("sio-ns-{ns}"));
-                        let selected = ns.clone();
-                        sio_chip(&theme, chip_id, &ns, ns == emit_ns)
-                            .cursor_pointer()
-                            .on_click(cx.listener(move |this, _, _, cx| {
-                                this.sio.emit_namespace = selected.clone();
-                                cx.notify();
-                            }))
-                            // The first namespace is the connection itself; Disconnect closes it.
-                            .when(i > 0, |chip| {
-                                let remove_id = SharedString::from(format!("sio-ns-close-{ns}"));
-                                chip.child(sio_chip_remove(&theme, remove_id).on_click(
-                                    cx.listener(move |this, _, _, cx| {
-                                        cx.stop_propagation();
-                                        this.disconnect_socketio_namespace(ns.clone(), cx);
-                                    }),
-                                ))
-                            })
-                    }),
-                ))
+                el.child(
+                    div()
+                        .id("sio-namespaces")
+                        .role(Role::ListBox)
+                        .aria_label("Namespaces")
+                        .flex()
+                        .flex_wrap()
+                        .gap(px(space::SM))
+                        .children(namespaces.into_iter().enumerate().map(|(i, ns)| {
+                            let chip_id = SharedString::from(format!("sio-ns-{ns}"));
+                            let selected = ns.clone();
+                            sio_chip(&theme, chip_id, &ns, Some(ns == emit_ns))
+                                .cursor_pointer()
+                                .on_click(cx.listener(move |this, _, _, cx| {
+                                    this.sio.emit_namespace = selected.clone();
+                                    cx.notify();
+                                }))
+                                // The first namespace is the connection itself; Disconnect closes it.
+                                .when(i > 0, |chip| {
+                                    let remove_id =
+                                        SharedString::from(format!("sio-ns-close-{ns}"));
+                                    let label = format!("Close namespace {ns}");
+                                    chip.child(sio_chip_remove(&theme, remove_id, label).on_click(
+                                        cx.listener(move |this, _, _, cx| {
+                                            cx.stop_propagation();
+                                            this.disconnect_socketio_namespace(ns.clone(), cx);
+                                        }),
+                                    ))
+                                })
+                        })),
+                )
             })
     }
 }

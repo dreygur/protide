@@ -113,6 +113,9 @@ pub(super) fn render_json_row_content(
                     .child(
                         div()
                             .id(SharedString::from(format!("str-toggle-{}", i + 1)))
+                            .role(gpui::Role::Button)
+                            .aria_label(if expanded { "Collapse" } else { "Show more" })
+                            .aria_expanded(expanded)
                             .cursor_pointer()
                             .text_size(px(crate::theme::text::META))
                             .text_color(c_secondary)

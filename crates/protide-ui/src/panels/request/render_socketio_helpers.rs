@@ -1,7 +1,7 @@
 //! Socket.IO helpers: field labels, the namespace and room chips, and what
 //! an event card's header shows.
 
-use gpui::{ParentElement, SharedString, Styled, div, prelude::*, px};
+use gpui::{ParentElement, Role, SharedString, Styled, div, prelude::*, px};
 
 use crate::components::icons::{ICON_ARROW_LEFT, ICON_ARROW_RIGHT, ICON_CLOSE, ICON_SM, icon};
 use crate::components::message_log::{HeaderItem, LogEntry, Tint, direction_label, meta_label};
@@ -16,16 +16,24 @@ pub(super) fn sio_section_label(theme: &Theme, text: &'static str) -> gpui::Div 
         .child(text)
 }
 
-/// A 24px namespace or room chip; `active` marks the selected one.
+/// A 24px namespace or room chip named `label`. `selected` is None for a
+/// chip that cannot be picked (a list item), else whether it is the picked
+/// option.
 pub(super) fn sio_chip(
     theme: &Theme,
     id: SharedString,
     label: &str,
-    active: bool,
+    selected: Option<bool>,
 ) -> gpui::Stateful<gpui::Div> {
     let c = &theme.colors;
+    let active = selected == Some(true);
     div()
         .id(id)
+        .aria_label(label.to_string())
+        .map(|el| match selected {
+            Some(on) => el.role(Role::ListBoxOption).aria_selected(on),
+            None => el.role(Role::ListItem),
+        })
         .h(px(24.0))
         .flex()
         .items_center()
@@ -45,11 +53,17 @@ pub(super) fn sio_chip(
         .child(label.to_string())
 }
 
-/// The 18px X on a chip that leaves the room or closes the namespace.
-pub(super) fn sio_chip_remove(theme: &Theme, id: SharedString) -> gpui::Stateful<gpui::Div> {
+/// The 18px X on a chip that leaves the room or closes the namespace, named `label`.
+pub(super) fn sio_chip_remove(
+    theme: &Theme,
+    id: SharedString,
+    label: String,
+) -> gpui::Stateful<gpui::Div> {
     let c = &theme.colors;
     div()
         .id(id)
+        .role(Role::Button)
+        .aria_label(label)
         .size(px(18.0))
         .flex()
         .items_center()

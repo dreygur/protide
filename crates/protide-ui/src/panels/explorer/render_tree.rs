@@ -55,6 +55,7 @@ impl ExplorerPanel {
             .child(
                 button(
                     "open-folder-empty-btn",
+                    "Open Folder",
                     ButtonKind::Outline(Some(theme.colors.accent)),
                     cx,
                 )

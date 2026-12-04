@@ -79,7 +79,7 @@ impl RequestPanel {
                     .border_1()
                     .border_color(c.border_control)
                     .overflow_hidden()
-                    .child(code_editor(&self.grpc_message_editor)),
+                    .child(code_editor(&self.grpc_message_editor, "Message")),
             )
             .when(self.grpc_proto_path.is_none(), |el| {
                 el.child(

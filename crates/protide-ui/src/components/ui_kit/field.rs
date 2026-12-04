@@ -5,8 +5,8 @@ use crate::components::icons::{ICON_CHEVRON_DOWN, ICON_CHEVRON_UP, ICON_SM, icon
 use crate::theme::{self, Colors, sizes, text};
 use gpui::prelude::*;
 use gpui::{
-    AnyElement, App, AppContext, Div, ElementId, Entity, Focusable, Refineable, RenderOnce,
-    Stateful, StyleRefinement, Svg, Window, div, px,
+    AnyElement, App, AppContext, Div, ElementId, Entity, Focusable, Refineable, RenderOnce, Role,
+    SharedString, Stateful, StyleRefinement, Svg, Window, div, px,
 };
 use gpui_component::input::{Input, InputState};
 
@@ -16,13 +16,15 @@ use gpui_component::input::{Input, InputState};
 #[derive(IntoElement)]
 pub struct InputField {
     state: Entity<InputState>,
+    label: SharedString,
     style: StyleRefinement,
 }
 
-/// An `InputField` over `state`.
-pub fn input_field(state: &Entity<InputState>) -> InputField {
+/// An `InputField` over `state`, an `input_group` named `label`.
+pub fn input_field(state: &Entity<InputState>, label: impl Into<SharedString>) -> InputField {
     InputField {
         state: state.clone(),
+        label: label.into(),
         style: StyleRefinement::default(),
     }
 }
@@ -38,7 +40,8 @@ impl RenderOnce for InputField {
         let focused = self.state.read(cx).focus_handle(cx).is_focused(window);
         // The Input sets its own 14px text, so hand it the frame's size.
         let size = self.style.text.font_size.unwrap_or(px(text::BODY).into());
-        let mut frame = field(focused, cx);
+        let id = ElementId::View(self.state.entity_id());
+        let mut frame = input_group(field(focused, cx), id, self.label);
         frame.style().refine(&self.style);
         frame.child(
             Input::new(&self.state)
@@ -48,6 +51,17 @@ impl RenderOnce for InputField {
                 .text_size(size),
         )
     }
+}
+
+/// `frame`, the box around a text `Input`, as a group named `label`: the
+/// `Input` names nothing itself, so screen readers announce the group as
+/// focus enters the field.
+pub fn input_group(
+    frame: Div,
+    id: impl Into<ElementId>,
+    label: impl Into<SharedString>,
+) -> Stateful<Div> {
+    frame.id(id).role(Role::Group).aria_label(label)
 }
 
 /// The frame of a 28px text field: put an `Input` with `.appearance(false)`
@@ -78,9 +92,18 @@ fn chevron(open: bool, c: &Colors) -> Svg {
     }
 }
 
-fn trigger(id: ElementId, label: AnyElement, open: bool, c: &Colors) -> Stateful<Div> {
+fn trigger(
+    id: ElementId,
+    name: SharedString,
+    content: AnyElement,
+    open: bool,
+    c: &Colors,
+) -> Stateful<Div> {
     div()
         .id(id)
+        .role(Role::ComboBox)
+        .aria_label(name)
+        .aria_expanded(open)
         .flex_none()
         .h(px(sizes::INPUT_SM))
         .flex()
@@ -89,21 +112,23 @@ fn trigger(id: ElementId, label: AnyElement, open: bool, c: &Colors) -> Stateful
         .text_size(px(text::BODY))
         .whitespace_nowrap()
         .cursor_pointer()
-        .child(label)
+        .child(content)
         .child(chevron(open, c).flex_none().ml_auto())
 }
 
-/// A 28px select showing `label` and a chevron; while `open` it takes the
-/// accent border and the chevron points up. Caller adds `.on_click()` and
-/// `.w()`, and draws the listbox (see `menu_surface`, `listbox_option`).
+/// A 28px select showing `content` and a chevron; while `open` it takes the
+/// accent border and the chevron points up. Screen readers hear a combo box
+/// named `name`, expanded while `open`. Caller adds `.on_click()` and `.w()`,
+/// and draws the listbox (see `menu_surface`, `listbox_option`).
 pub fn select_trigger(
     id: impl Into<ElementId>,
-    label: impl IntoElement,
+    name: impl Into<SharedString>,
+    content: impl IntoElement,
     open: bool,
     cx: &impl AppContext,
 ) -> Stateful<Div> {
     let c = theme::current(cx).colors;
-    trigger(id.into(), label.into_any_element(), open, &c)
+    trigger(id.into(), name.into(), content.into_any_element(), open, &c)
         .pl(px(10.0))
         .pr(px(8.0))
         .bg(c.bg_tertiary)
@@ -114,14 +139,16 @@ pub fn select_trigger(
 
 /// A 24px select with no frame, for pickers inside a bar ("JSON", "Pretty").
 /// While `open` it takes the raised fill and a border, as the boards show.
+/// Named and expanded for screen readers as `select_trigger` is.
 pub fn ghost_select(
     id: impl Into<ElementId>,
-    label: impl IntoElement,
+    name: impl Into<SharedString>,
+    content: impl IntoElement,
     open: bool,
     cx: &impl AppContext,
 ) -> Stateful<Div> {
     let c = theme::current(cx).colors;
-    trigger(id.into(), label.into_any_element(), open, &c)
+    trigger(id.into(), name.into(), content.into_any_element(), open, &c)
         .h(px(sizes::INPUT_XS))
         .px(px(8.0))
         .border_1()

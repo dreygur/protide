@@ -87,13 +87,18 @@ impl Render for RunnerPanel {
                     .child(div().flex_1())
                     .when(running, |el| {
                         el.child(
-                            button("runner-stop-btn", ButtonKind::Outline(Some(c.error)), cx)
-                                .h(px(24.0))
-                                .on_mouse_down(
-                                    MouseButton::Left,
-                                    cx.listener(|this, _, _, cx| this.stop(cx)),
-                                )
-                                .child("Stop"),
+                            button(
+                                "runner-stop-btn",
+                                "Stop",
+                                ButtonKind::Outline(Some(c.error)),
+                                cx,
+                            )
+                            .h(px(24.0))
+                            .on_mouse_down(
+                                MouseButton::Left,
+                                cx.listener(|this, _, _, cx| this.stop(cx)),
+                            )
+                            .child("Stop"),
                         )
                     }),
             )

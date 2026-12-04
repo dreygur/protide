@@ -68,17 +68,19 @@ impl AlertButtons {
     }
 }
 
-/// A labelled alert button, `DIALOG_BUTTON` tall as the boards draw it.
+/// A labelled alert button, `DIALOG_BUTTON` tall as the boards draw it, that
+/// screen readers hear as a button named `label`.
 pub fn alert_button(
     id: &'static str,
     label: impl Into<SharedString>,
     kind: ButtonKind,
     cx: &impl AppContext,
 ) -> Stateful<Div> {
-    button(id, kind, cx)
+    let label: SharedString = label.into();
+    button(id, label.clone(), kind, cx)
         .h(px(sizes::DIALOG_BUTTON))
         .debug_selector(move || id.to_string())
-        .child(label.into())
+        .child(label)
 }
 
 /// The footer row of `buttons`: right aligned, gap 8.

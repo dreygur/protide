@@ -32,18 +32,22 @@ impl RequestPanel {
             .child(
                 sub_strip(cx)
                     .px(px(4.0))
-                    .child(tab_row("auth-types").children(AUTH_TYPES.iter().map(
-                        |&(at, label)| {
-                            tab_item(
-                                SharedString::from(format!("auth-type-{at:?}")),
-                                label,
-                                at == auth_type,
-                                cx,
-                            )
-                            .px(px(14.0))
-                            .on_click(cx.listener(move |this, _, _, cx| this.set_auth_type(at, cx)))
-                        },
-                    ))),
+                    .child(
+                        tab_row("auth-types", "Auth type").children(AUTH_TYPES.iter().map(
+                            |&(at, label)| {
+                                tab_item(
+                                    SharedString::from(format!("auth-type-{at:?}")),
+                                    label,
+                                    at == auth_type,
+                                    cx,
+                                )
+                                .px(px(14.0))
+                                .on_click(
+                                    cx.listener(move |this, _, _, cx| this.set_auth_type(at, cx)),
+                                )
+                            },
+                        )),
+                    ),
             )
             .child(
                 div()

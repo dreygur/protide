@@ -2,24 +2,29 @@ use crate::components::icons::{ICON_LG, icon};
 use crate::components::ui_kit::{ButtonKind, KbdStyle, bottom_bar, button, kbd, tooltip_shadow};
 use crate::theme::{self, sizes, text};
 use gpui::prelude::*;
-use gpui::{App, AppContext, Div, ElementId, Entity, SharedString, Stateful, Window, div, px};
+use gpui::{
+    App, AppContext, Div, ElementId, Entity, Role, SharedString, Stateful, Window, div, px,
+};
 use gpui_component::input::{Input, InputState};
 
 /// 28px icon only button: a 16px icon in the secondary text colour that
-/// turns primary on a hover ground. Caller adds `.on_click()` and labels it
-/// with `.tooltip(tooltip_text(..))` or `.tooltip(tooltip_keys(..))`.
+/// turns primary on a hover ground, announced as a button named `label`.
+/// Caller adds `.on_click()` and any `.tooltip(tooltip_text(..))` or
+/// `.tooltip(tooltip_keys(..))`.
 pub fn icon_btn(
     id: impl Into<ElementId>,
+    label: impl Into<SharedString>,
     icon_src: &'static str,
     cx: &impl AppContext,
 ) -> Stateful<Div> {
-    icon_btn_sized(id, icon_src, ICON_LG, cx)
+    icon_btn_sized(id, label, icon_src, ICON_LG, cx)
 }
 
 /// An `icon_btn` whose icon is `icon_size` px, for row actions drawn
 /// smaller than the toolbar's (the 12px edit environment pencil).
 pub fn icon_btn_sized(
     id: impl Into<ElementId>,
+    label: impl Into<SharedString>,
     icon_src: &'static str,
     icon_size: f32,
     cx: &impl AppContext,
@@ -27,6 +32,8 @@ pub fn icon_btn_sized(
     let c = theme::current(cx).colors;
     div()
         .id(id.into())
+        .role(Role::Button)
+        .aria_label(label)
         .group("icon-btn")
         .flex_none()
         .size(px(sizes::ICON_BUTTON))
@@ -41,15 +48,21 @@ pub fn icon_btn_sized(
         )
 }
 
-/// 32px neutral outline button (Save, the "..." More menu). Caller adds
-/// children for icon and label and `.on_click()`.
-pub fn toolbar_btn(id: impl Into<ElementId>, cx: &impl AppContext) -> Stateful<Div> {
-    button(id, ButtonKind::Outline(None), cx).h(px(sizes::INPUT_MD))
+/// 32px neutral outline button (Save, the "..." More menu), announced as a
+/// button named `label`. Caller adds children for icon and visible label and
+/// `.on_click()`.
+pub fn toolbar_btn(
+    id: impl Into<ElementId>,
+    label: impl Into<SharedString>,
+    cx: &impl AppContext,
+) -> Stateful<Div> {
+    button(id, label, ButtonKind::Outline(None), cx).h(px(sizes::INPUT_MD))
 }
 
 /// A tab in a `tab_strip` or `sub_strip`, so every tab bar looks alike: 12px
 /// text, secondary until hovered, primary with a 2px accent underline when
-/// active. Caller adds `.on_click()` and any count chip.
+/// active. Screen readers hear a tab named `label`, selected while active.
+/// Caller adds `.on_click()` and any count chip.
 pub fn tab_item(
     id: impl Into<ElementId>,
     label: impl Into<SharedString>,
@@ -61,6 +74,9 @@ pub fn tab_item(
     let selector = format!("tab-{label}");
     div()
         .id(id.into())
+        .role(Role::Tab)
+        .aria_label(label.clone())
+        .aria_selected(is_active)
         .debug_selector(move || selector.clone())
         .flex_none()
         .h_full()
@@ -84,9 +100,13 @@ pub fn tab_item(
 /// The row a strip's `tab_item`s sit in, so tabs that do not fit scroll
 /// sideways under a trackpad or a mouse wheel: gpui moves a vertical wheel
 /// along the one axis that scrolls, so it must not scroll vertically too.
-pub fn tab_row(id: impl Into<ElementId>) -> Stateful<Div> {
+/// It is the tab list screen readers see around those tabs, named `label`
+/// so the request and response strips can be told apart.
+pub fn tab_row(id: impl Into<ElementId>, label: impl Into<SharedString>) -> Stateful<Div> {
     div()
         .id(id.into())
+        .role(Role::TabList)
+        .aria_label(label)
         .flex_1()
         .min_w_0()
         .h_full()

@@ -4,7 +4,8 @@ use super::*;
 use crate::components::code_input;
 use crate::components::icons::{ICON_ALERT, ICON_SEARCH};
 use crate::components::selection::selectable_code;
-use crate::components::ui_kit::{ButtonKind, button, empty_state};
+use crate::components::ui_kit::{ButtonKind, button, empty_state, input_group};
+use gpui::Role;
 
 /// The patterns the Quick chips fill in and run.
 const QUICK: [&str; 4] = ["$.data", "$[0]", "$.id", "$.token"];
@@ -36,14 +37,16 @@ impl ResponsePanel {
             .gap(px(8.0))
             .text_size(px(theme::text::BODY))
             .child(div().text_color(c.text_soft).child("JSONPath:"))
-            .child(
+            .child(input_group(
                 div()
                     .flex_1()
                     .h(px(theme::sizes::INPUT_MD))
                     .child(code_input(&self.jsonpath_input)),
-            )
+                "jsonpath-input",
+                "JSONPath",
+            ))
             .child(
-                button("extract-btn", ButtonKind::Primary, cx)
+                button("extract-btn", "Extract", ButtonKind::Primary, cx)
                     .h(px(theme::sizes::INPUT_MD))
                     .on_click(cx.listener(|this, _, _, cx| this.run_extraction(cx)))
                     .child("Extract"),
@@ -59,6 +62,8 @@ impl ResponsePanel {
             .children(QUICK.map(|pattern| {
                 div()
                     .id(SharedString::from(format!("pattern-{pattern}")))
+                    .role(Role::Button)
+                    .aria_label(pattern)
                     .px(px(8.0))
                     .py(px(3.0))
                     .bg(c.bg_elevated)

@@ -3,8 +3,8 @@ use super::*;
 use crate::components::ui_kit::{count_chip, counted, icon_btn_sized, status_dot};
 use crate::theme::{sizes, text};
 use gpui::{
-    Context, Div, FontWeight, IntoElement, MouseButton, ParentElement, SharedString, Stateful,
-    Styled, Window, div, px,
+    Context, Div, FontWeight, IntoElement, MouseButton, ParentElement, Role, SharedString,
+    Stateful, Styled, Window, div, px,
 };
 
 /// Side of the environment dot.
@@ -62,7 +62,7 @@ impl ExplorerPanel {
     }
 
     /// "No Environment", one row per environment and "New Environment".
-    pub(super) fn render_env_list(&self, place: EnvRowPlace, cx: &Context<Self>) -> Div {
+    pub(super) fn render_env_list(&self, place: EnvRowPlace, cx: &Context<Self>) -> Stateful<Div> {
         let c = theme::current(cx).colors;
         let rows: Vec<_> = self
             .env_state
@@ -74,7 +74,15 @@ impl ExplorerPanel {
         let last = rows.len();
         let in_menu = place == EnvRowPlace::Menu;
 
+        // In the picker the menu surface around it is the listbox already.
         div()
+            .id(match place {
+                EnvRowPlace::View => "env-list",
+                EnvRowPlace::Menu => "env-picker-list",
+            })
+            .when(!in_menu, |el| {
+                el.role(Role::ListBox).aria_label("Environments")
+            })
             .flex()
             .flex_col()
             .child(self.env_row(None, "No Environment".into(), None, place, cx))
@@ -88,6 +96,8 @@ impl ExplorerPanel {
                         EnvRowPlace::View => "env-add-btn",
                         EnvRowPlace::Menu => "env-picker-add-btn",
                     })
+                    .role(Role::Button)
+                    .aria_label("New Environment")
                     .h(px(sizes::INPUT_MD))
                     .flex()
                     .items_center()
@@ -143,6 +153,9 @@ impl ExplorerPanel {
 
         div()
             .id(id)
+            .role(Role::ListBoxOption)
+            .aria_label(name.clone())
+            .aria_selected(is_active)
             .flex_none()
             .h(px(sizes::INPUT_MD))
             .flex()
@@ -188,6 +201,7 @@ impl ExplorerPanel {
                 el.child(
                     icon_btn_sized(
                         SharedString::from(format!("{prefix}-edit-{i}")),
+                        "Edit environment",
                         ICON_EDIT,
                         ICON_SM,
                         cx,
@@ -204,5 +218,34 @@ impl ExplorerPanel {
                     ),
                 )
             })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use gpui::accesskit::Node;
+    use gpui::{Element, TestAppContext, WeakEntity};
+    use protide_core::models::Environment;
+
+    #[gpui::test]
+    fn an_environment_row_is_an_option_selected_while_active(cx: &mut TestAppContext) {
+        crate::test_support::init_theme(cx);
+        let panel = cx.new(|cx| ExplorerPanel::new(cx, WeakEntity::new_invalid()));
+        panel.update(cx, |p, cx| {
+            p.env_state.add_environment(Environment::new("Staging"));
+            let last = p.env_state.environments.len() - 1;
+            p.env_state.set_active(Some(last));
+            for (index, selected) in [(Some(last), true), (None, false)] {
+                let row = p.env_row(index, "Staging".into(), None, EnvRowPlace::View, cx);
+                let mut node = Node::new(Role::Unknown);
+                row.write_a11y_info(&mut node);
+                assert_eq!(row.a11y_role(), Some(Role::ListBoxOption));
+                assert_eq!(node.label(), Some("Staging"));
+                assert_eq!(node.is_selected(), Some(selected));
+            }
+            let list = p.render_env_list(EnvRowPlace::View, cx);
+            assert_eq!(list.a11y_role(), Some(Role::ListBox));
+        });
     }
 }
