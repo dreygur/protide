@@ -4,7 +4,7 @@
 use super::*;
 use crate::components::icons::ICON_CLOSE;
 use crate::components::ui_kit::{
-    count_chip, icon_btn, status_dot, tab_item, tab_strip, tooltip_text,
+    count_chip, icon_btn, status_dot, tab_item, tab_row, tab_strip, tooltip_text,
 };
 use gpui::{AnyElement, Axis, Context, IntoElement, ParentElement, Styled, div, prelude::*, px};
 
@@ -58,8 +58,7 @@ impl MainWindow {
                 .child(
                     tab_strip(cx)
                         .px(px(4.0))
-                        .children(tabs)
-                        .child(div().flex_1())
+                        .child(tab_row("dock-tabs").children(tabs))
                         .children(tools)
                         .child(
                             icon_btn("dock-close", ICON_CLOSE, cx)

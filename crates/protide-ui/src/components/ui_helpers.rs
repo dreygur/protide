@@ -81,6 +81,19 @@ pub fn tab_item(
         .child(label)
 }
 
+/// The row a strip's `tab_item`s sit in, so tabs that do not fit scroll
+/// sideways under a trackpad or a mouse wheel: gpui moves a vertical wheel
+/// along the one axis that scrolls, so it must not scroll vertically too.
+pub fn tab_row(id: impl Into<ElementId>) -> Stateful<Div> {
+    div()
+        .id(id.into())
+        .flex_1()
+        .min_w_0()
+        .h_full()
+        .flex()
+        .overflow_x_scroll()
+}
+
 /// Input set in the mono font, for every code editor and text body view.
 pub fn code_input(state: &Entity<InputState>) -> Input {
     Input::new(state)

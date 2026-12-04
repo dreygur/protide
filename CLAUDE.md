@@ -172,7 +172,8 @@ protide/
 ### GPUI Gotchas
 - `overflow_scroll()` requires `.id()` on the element
 - `overflow_scroll()` must have explicit dimensions (`w_full()` + `flex_1()`, or `size_full()`) - without `w_full()`, percentage-based child widths don't resolve, breaking `ml_auto()`, `w_full()` on children, and `absolute().right_0()` alignment
-- No `overflow_y_scroll()` or `overflow_x_scroll()` - only `overflow_scroll()`
+- A row that should scroll sideways uses `overflow_x_scroll()`, not `overflow_scroll()`: gpui turns a
+  vertical wheel into horizontal scroll only when x is the one axis that scrolls (`tab_row`)
 - Theme colors: `theme::current(cx).colors.*`
 - Method colors: `theme.method_color("GET")` returns `Hsla`
 - `ScrollWheelEvent` / `on_scroll_wheel` in `gpui::interactive`
@@ -193,7 +194,7 @@ make verify     # fmt-check -> clippy (-D warnings) -> test -> audit
 make hooks      # one-time: enable .githooks (pre-commit fmt+clippy, pre-push verify)
 ```
 
-- **1074 tests** (110 http-parser + 457 protide-core + 387 protide-ui + 113 lsp + 7 mcp),
+- **1075 tests** (110 http-parser + 457 protide-core + 388 protide-ui + 113 lsp + 7 mcp),
   none `#[ignore]`d — the five recorded defects are fixed, see **Fixed Defects** below.
   `protide-core` drops tests without `--features full-sync`; the PAKE tests are
   `#![cfg(feature = "pake-auth")]`.

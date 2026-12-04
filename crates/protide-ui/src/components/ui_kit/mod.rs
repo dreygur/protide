@@ -9,6 +9,7 @@
 //! - `icon_btn`: 28px icon button, 16px icon; label it with a tooltip.
 //! - `toolbar_btn`: 32px neutral outline button (Save, the "..." More menu).
 //! - `tab_item`: a tab in a `tab_strip` or `sub_strip`, accent underline when active.
+//! - `tab_row`: the row tabs sit in; tabs that do not fit scroll sideways.
 //! - `tooltip_text` / `tooltip_live` / `tooltip_keys`: the tooltip, optionally with kbd chips.
 //!
 //! Buttons (`button`):
@@ -86,7 +87,7 @@ mod surface;
 mod table;
 
 pub use super::ui_helpers::{
-    counted, icon_btn, icon_btn_sized, tab_item, tooltip_keys, tooltip_live, tooltip_text,
+    counted, icon_btn, icon_btn_sized, tab_item, tab_row, tooltip_keys, tooltip_live, tooltip_text,
 };
 pub use alert::{alert_layer, close_alert, open_alert};
 pub use button::{ButtonKind, button, checkbox};

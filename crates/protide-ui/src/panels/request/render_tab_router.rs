@@ -9,7 +9,7 @@ use super::super::request_types::{
 };
 use super::RequestPanel;
 use crate::components::tab_item;
-use crate::components::ui_kit::{count_chip, status_dot, tab_strip};
+use crate::components::ui_kit::{count_chip, status_dot, tab_row, tab_strip};
 use crate::theme::{self, Colors, text};
 
 fn active_count(pairs: &[KeyValuePair]) -> usize {
@@ -63,27 +63,29 @@ impl RequestPanel {
 
         tab_strip(cx)
             .px(px(4.0))
-            .children(tab_labels.iter().enumerate().map(|(i, label)| {
-                let count = self.tab_count(label);
-                tab_item(
-                    SharedString::from(format!("req-tab-{}", i)),
-                    *label,
-                    i == active_tab,
-                    cx,
-                )
-                .on_click(cx.listener(move |this, _, _, cx| {
-                    this.set_tab(i, cx);
-                }))
-                .when(count > 0, |el| {
-                    el.child(count_chip(count.to_string(), None, cx))
-                })
-            }))
+            .child(
+                tab_row("req-tabs").children(tab_labels.iter().enumerate().map(|(i, label)| {
+                    let count = self.tab_count(label);
+                    tab_item(
+                        SharedString::from(format!("req-tab-{}", i)),
+                        *label,
+                        i == active_tab,
+                        cx,
+                    )
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.set_tab(i, cx);
+                    }))
+                    .when(count > 0, |el| {
+                        el.child(count_chip(count.to_string(), None, cx))
+                    })
+                })),
+            )
             .when_some(self.connection_state(), |el, state| {
                 let (label, color, alpha, dot) = connection_badge(state, &c);
                 el.child(
                     div()
                         .id("connection-badge")
-                        .ml_auto()
+                        .flex_none()
                         .mr(px(12.0))
                         .px(px(8.0))
                         .py(px(2.0))

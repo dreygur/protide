@@ -715,4 +715,39 @@ mod chrome_tests {
             .expect("the body menu");
         assert!((item.left() - at.x).abs() < px(2.0), "{item:?} vs {at:?}");
     }
+
+    /// The panel squeezed to 200px, as beside the code panel.
+    struct Narrow(Entity<ResponsePanel>);
+
+    impl Render for Narrow {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            div().h_full().w(px(200.0)).child(self.0.clone())
+        }
+    }
+
+    // FIXED: a narrow response panel clipped its last tabs, and a mouse
+    // wheel could not reach them: the strip scrolled on both axes, so the
+    // wheel moved the empty vertical one.
+    #[gpui::test]
+    async fn a_wheel_scrolls_tabs_that_do_not_fit_into_view(cx: &mut TestAppContext) {
+        init_theme(cx);
+        let (_, cx) =
+            cx.add_window_view(|window, cx| Narrow(cx.new(|cx| ResponsePanel::new(window, cx))));
+        cx.run_until_parked();
+        let strip = cx.debug_bounds("tab-Body").expect("the Body tab");
+        let hidden = cx.debug_bounds("tab-Extract").expect("the Extract tab");
+        assert!(hidden.right() > px(200.0), "Extract fits: {hidden:?}");
+
+        cx.simulate_event(gpui::ScrollWheelEvent {
+            position: strip.center(),
+            delta: gpui::ScrollDelta::Pixels(gpui::point(px(0.0), px(-500.0))),
+            ..Default::default()
+        });
+        cx.run_until_parked();
+        let shown = cx.debug_bounds("tab-Extract").expect("the Extract tab");
+        assert!(
+            shown.right() <= px(200.0),
+            "Extract still clipped: {shown:?}"
+        );
+    }
 }

@@ -1,6 +1,6 @@
 use super::*;
 use crate::components::icons::{ICON_PANEL_CLOSE, ICON_PANEL_OPEN};
-use crate::components::ui_kit::{count_chip, icon_btn, tab_item, tab_strip, tooltip_text};
+use crate::components::ui_kit::{count_chip, icon_btn, tab_item, tab_row, tab_strip, tooltip_text};
 use gpui::{App, ClickEvent};
 
 impl ResponsePanel {
@@ -24,14 +24,8 @@ impl ResponsePanel {
             .pl(px(4.0))
             .pr(px(8.0))
             .child(
-                div()
-                    .id("response-tabs")
-                    .flex_1()
-                    .min_w_0()
-                    .h_full()
-                    .flex()
-                    .overflow_scroll()
-                    .children(Tab::ALL.iter().copied().enumerate().map(|(i, tab)| {
+                tab_row("response-tabs").children(Tab::ALL.iter().copied().enumerate().map(
+                    |(i, tab)| {
                         tab_item(
                             SharedString::from(format!("response-tab-{i}")),
                             tab.label(),
@@ -42,7 +36,8 @@ impl ResponsePanel {
                             el.child(tests_chip(cx))
                         })
                         .on_click(cx.listener(move |this, _, _, cx| this.set_tab(tab, cx)))
-                    })),
+                    },
+                )),
             )
             .child(
                 icon_btn("response-collapse", ICON_PANEL_CLOSE, cx)

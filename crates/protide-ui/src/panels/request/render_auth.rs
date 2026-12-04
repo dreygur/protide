@@ -6,7 +6,7 @@ use gpui::{Context, IntoElement, ParentElement, SharedString, Styled, div, prelu
 use super::super::request_types::{AuthType, EditTarget};
 use super::RequestPanel;
 use super::render_kv_input::AUTH_FRAME;
-use crate::components::ui_kit::{sub_strip, tab_item};
+use crate::components::ui_kit::{sub_strip, tab_item, tab_row};
 use crate::theme::{self, text};
 
 /// Auth fields grow with the card but stop at this width.
@@ -32,16 +32,18 @@ impl RequestPanel {
             .child(
                 sub_strip(cx)
                     .px(px(4.0))
-                    .children(AUTH_TYPES.iter().map(|&(at, label)| {
-                        tab_item(
-                            SharedString::from(format!("auth-type-{at:?}")),
-                            label,
-                            at == auth_type,
-                            cx,
-                        )
-                        .px(px(14.0))
-                        .on_click(cx.listener(move |this, _, _, cx| this.set_auth_type(at, cx)))
-                    })),
+                    .child(tab_row("auth-types").children(AUTH_TYPES.iter().map(
+                        |&(at, label)| {
+                            tab_item(
+                                SharedString::from(format!("auth-type-{at:?}")),
+                                label,
+                                at == auth_type,
+                                cx,
+                            )
+                            .px(px(14.0))
+                            .on_click(cx.listener(move |this, _, _, cx| this.set_auth_type(at, cx)))
+                        },
+                    ))),
             )
             .child(
                 div()
