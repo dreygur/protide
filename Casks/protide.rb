@@ -22,6 +22,24 @@ cask "protide" do
     depends_on arch: :x86_64
 
     binary "protide-v#{version}-x86_64-linux/protide"
+
+    # Menu entry and icon for the launcher. Exec points at the brew prefix
+    # because a launcher does not inherit the shell's PATH.
+    postflight_steps do
+      mkdir_p ".local/share/applications", base: :home
+      mkdir_p ".local/share/icons/hicolor/256x256/apps", base: :home
+      copy "protide-v{{version}}-x86_64-linux/assets/protide-logo.png",
+           ".local/share/icons/hicolor/256x256/apps/protide.png", target_base: :home
+      copy "protide-v{{version}}-x86_64-linux/protide.desktop",
+           ".local/share/applications/protide.desktop", target_base: :home
+      inreplace ".local/share/applications/protide.desktop", "Exec=protide",
+                "Exec={{HOMEBREW_PREFIX}}/bin/protide", base: :home
+    end
+
+    uninstall_postflight_steps do
+      remove [".local/share/applications/protide.desktop",
+              ".local/share/icons/hicolor/256x256/apps/protide.png"], base: :home
+    end
   end
 
   url "https://github.com/dreygur/protide/releases/download/v#{version}/protide-v#{version}-#{os}"
