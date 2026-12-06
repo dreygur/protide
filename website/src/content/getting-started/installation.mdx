@@ -42,7 +42,7 @@ xattr -dr com.apple.quarantine /Applications/Protide.app
 
 ## Linux
 
-<Tabs items={['Install script', 'Debian / Ubuntu', 'Fedora / RHEL', 'Tarball']}>
+<Tabs items={['Install script', 'Homebrew', 'Debian / Ubuntu', 'Fedora / RHEL', 'Tarball']}>
   <Tabs.Tab>
 The script detects your architecture, downloads the matching release tarball, and installs the
 binary into `/usr/local/bin` (using `sudo` only if that directory is not writable):
@@ -53,6 +53,18 @@ curl -fsSL https://raw.githubusercontent.com/dreygur/protide/main/install.sh | b
 
 It reads three optional environment variables: `PROTIDE_VERSION` (default `latest`),
 `PROTIDE_INSTALL_DIR` (default `/usr/local/bin`), and `PROTIDE_REPO`.
+  </Tabs.Tab>
+  <Tabs.Tab>
+The macOS cask also installs on Linux (`x86_64`) and puts `protide` on your PATH. Homebrew asks
+you to trust a third party tap once before it installs from it:
+
+```bash
+brew tap dreygur/protide https://github.com/dreygur/protide
+brew trust dreygur/protide
+brew install --cask dreygur/protide/protide
+```
+
+It installs the binary only. For a menu entry and icon, use the tarball's `install-desktop.sh`.
   </Tabs.Tab>
   <Tabs.Tab>
 Release assets are named `protide-<tag>-amd64.deb`, so with tag `v0.1.0-rc.1`:

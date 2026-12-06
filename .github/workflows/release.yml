@@ -61,8 +61,8 @@ jobs:
           mkdir -p "$ARCHIVE"
           cp target/release/protide "$ARCHIVE/"
           cp -r crates/protide/assets "$ARCHIVE/"
-          cp packaging/protide.desktop "$ARCHIVE/"
-          cp packaging/install-desktop.sh "$ARCHIVE/"
+          cp packaging/linux/protide.desktop "$ARCHIVE/"
+          cp packaging/linux/install-desktop.sh "$ARCHIVE/"
           tar czf "${ARCHIVE}.tar.gz" "$ARCHIVE"
 
           # .deb
@@ -76,7 +76,7 @@ jobs:
             --package "protide-${VERSION}-amd64.deb" \
             target/release/protide=/usr/bin/protide \
             crates/protide/assets/=/usr/share/protide/assets/ \
-            packaging/protide.desktop=/usr/share/applications/protide.desktop \
+            packaging/linux/protide.desktop=/usr/share/applications/protide.desktop \
             crates/protide/assets/protide-logo.png=/usr/share/icons/hicolor/256x256/apps/protide.png
 
           # .rpm
@@ -89,7 +89,7 @@ jobs:
             --package "protide-${VERSION}-x86_64.rpm" \
             target/release/protide=/usr/bin/protide \
             crates/protide/assets/=/usr/share/protide/assets/ \
-            packaging/protide.desktop=/usr/share/applications/protide.desktop \
+            packaging/linux/protide.desktop=/usr/share/applications/protide.desktop \
             crates/protide/assets/protide-logo.png=/usr/share/icons/hicolor/256x256/apps/protide.png
 
       - uses: actions/upload-artifact@v7
@@ -184,19 +184,25 @@ jobs:
         with:
           ref: main
 
-      - uses: actions/download-artifact@v8
-        with:
-          name: macos
-          path: dist
-
       - name: Commit the new version, checksum and docs
         run: |
           VERSION="${GITHUB_REF_NAME#v}"
           [[ "$VERSION" =~ ^[0-9A-Za-z.-]+$ ]] || { echo "odd tag: $VERSION"; exit 1; }
-          SHA=$(sha256sum dist/protide-*.dmg | cut -d' ' -f1)
+
+          # The digest GitHub computed for the published asset, so the cask
+          # pins what users download rather than what the build produced.
+          digest() {
+            gh api "repos/${GITHUB_REPOSITORY}/releases/tags/${GITHUB_REF_NAME}" \
+              --jq ".assets[] | select(.name == \"protide-${GITHUB_REF_NAME}-$1\") | .digest | ltrimstr(\"sha256:\")"
+          }
+          SHA_MACOS=$(digest macos-arm64.dmg)
+          SHA_LINUX=$(digest x86_64-linux.tar.gz)
+          [[ -n "$SHA_MACOS" && -n "$SHA_LINUX" ]] || { echo "missing asset digest"; exit 1; }
+
           sed -i -E \
             -e "s/^  version \".*\"/  version \"${VERSION}\"/" \
-            -e "s/^  sha256 \".*\"/  sha256 \"${SHA}\"/" \
+            -e "s/(arm: +)\".*\"/\1\"${SHA_MACOS}\"/" \
+            -e "s/(x86_64_linux: +)\".*\"/\1\"${SHA_LINUX}\"/" \
             Casks/protide.rb
 
           # The docs name the release the site's APP_VERSION last pointed at.

@@ -105,6 +105,14 @@ Install script (downloads the release tarball into `/usr/local/bin`):
 curl -fsSL https://raw.githubusercontent.com/dreygur/protide/main/install.sh | bash
 ```
 
+Or with Homebrew (`x86_64`). The same cask as macOS; on Linux it puts `protide` on your PATH:
+
+```bash
+brew tap dreygur/protide https://github.com/dreygur/protide
+brew trust dreygur/protide
+brew install --cask dreygur/protide/protide
+```
+
 Or a package from the release:
 
 ```bash
